@@ -359,6 +359,7 @@ export const HoldingsPositionsTab: React.FC<{
               <button
                 key={id}
                 type="button"
+                aria-pressed={posFilter === id}
                 onClick={() => onPosFilter(id)}
                 className={`px-2.5 py-1 rounded-[2px] transition-colors ${
                   posFilter === id

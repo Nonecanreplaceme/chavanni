@@ -67,7 +67,13 @@ export const HoldingsPage: React.FC<HoldingsPageProps> = ({
   const [subTab, setSubTab] = useState<"positions" | "lots" | "events">("positions");
   // Kept here so the chosen filter is still set after a visit to another tab.
   const [posFilter, setPosFilter] = useState<PosFilter>("all");
-  const ev = useHoldingsEvents({ events, subTab, privacy, onDeleteEvent });
+  const ev = useHoldingsEvents({
+    events,
+    subTab,
+    privacy,
+    scopeKey: `${selectedPan ?? ""}|${bucket}`,
+    onDeleteEvent,
+  });
   const {
     actionMsg,
     actionErr,
@@ -90,6 +96,7 @@ export const HoldingsPage: React.FC<HoldingsPageProps> = ({
             <button
               key={t}
               type="button"
+              aria-pressed={subTab === t}
               onClick={() => setSubTab(t)}
               className={`px-3 py-1 rounded-[2px] text-[13px] transition-colors ${
                 subTab === t

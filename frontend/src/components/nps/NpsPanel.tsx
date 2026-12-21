@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiJson } from "../../lib/api";
 import { NpsAccountForm } from "./NpsAccountForm";
 import { NpsChargeForm } from "./NpsChargeForm";
@@ -21,33 +21,48 @@ const NpsPanel: React.FC<NpsPanelProps> = ({ privacy, selectedPan, onChanged }) 
   const [open, setOpen] = useState(false);
   const [formTab, setFormTab] = useState<FormTab>("account");
   const [meta, setMeta] = useState<MetaResponse | null>(null);
-  const [summary, setSummary] = useState<NpsSummaryResponse | null>(null);
+  const [summary, setSummary] = useState<{ pan: string; data: NpsSummaryResponse } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [feedBusy, setFeedBusy] = useState(false);
+  const requestSeq = useRef(0);
 
-  const load = useCallback(async () => {
-    try {
-      const qs = selectedPan ? `?pan_id=${encodeURIComponent(selectedPan)}` : "";
-      const [m, s] = await Promise.all([
-        apiJson<MetaResponse>("/api/meta"),
-        apiJson<NpsSummaryResponse>(`/api/nps/summary${qs}`),
-      ]);
-      setMeta(m);
-      setSummary(s);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load NPS data");
-    }
-  }, [selectedPan]);
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      const seq = ++requestSeq.current;
+      const pan = selectedPan ?? "";
+      try {
+        const qs = pan ? `?pan_id=${encodeURIComponent(pan)}` : "";
+        const [m, s] = await Promise.all([
+          apiJson<MetaResponse>("/api/meta", signal ? { signal } : undefined),
+          apiJson<NpsSummaryResponse>(`/api/nps/summary${qs}`, signal ? { signal } : undefined),
+        ]);
+        if (signal?.aborted || seq !== requestSeq.current) return;
+        setMeta(m);
+        setSummary({ pan, data: s });
+        setError(null);
+      } catch (err) {
+        if (signal?.aborted || seq !== requestSeq.current) return;
+        if ((err as { name?: string } | null)?.name === "AbortError") return;
+        setError(err instanceof Error ? err.message : "Could not load NPS data");
+      }
+    },
+    [selectedPan]
+  );
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    setError(null);
+    void load(controller.signal);
+    return () => controller.abort();
   }, [load]);
 
   const pans = meta?.pans ?? [];
-  const accounts = summary?.accounts ?? [];
-  const holdings = summary?.holdings ?? [];
-  const events = summary?.events ?? [];
+  const currentSummary =
+    summary && summary.pan === (selectedPan ?? "") ? summary.data : null;
+  const accounts = currentSummary?.accounts ?? [];
+  const holdings = currentSummary?.holdings ?? [];
+  const events = currentSummary?.events ?? [];
   const fallbackPan = useCallback(
     (m: MetaResponse | null) => {
       if (!m) return "";
@@ -122,8 +137,8 @@ const NpsPanel: React.FC<NpsPanelProps> = ({ privacy, selectedPan, onChanged }) 
         holdings={holdings}
         events={events}
         privacy={privacy}
-        taxNote={summary?.tax_note || "NPS tax isn't supported yet"}
-        feedEnabled={!!summary?.nav_feed_enabled}
+        taxNote={currentSummary?.tax_note || "NPS tax isn't supported yet"}
+        feedEnabled={!!currentSummary?.nav_feed_enabled}
         feedBusy={feedBusy}
         onToggleFeed={toggleFeed}
       />

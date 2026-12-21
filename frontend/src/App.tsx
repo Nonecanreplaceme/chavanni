@@ -5,7 +5,7 @@ import { PageLoadErrorBoundary } from "./components/common/PageLoadError";
 import { QualityUiContext } from "./components/common/QualityBadge";
 import type { EventEditPayload } from "./lib/eventEdit";
 import type { ManualPrefill } from "./components/holdings/ManualEventPanel";
-import { AppShell, type NavBadge, type NavTab } from "./components/shell/AppShell";
+import { AppShell, ASSET_BUCKETS, type NavBadge, type NavTab } from "./components/shell/AppShell";
 import { RightPanel } from "./components/shell/RightPanel";
 import { hasOpenFocusTrap } from "./hooks/useFocusTrap";
 import { useAuthStatus } from "./hooks/useAuthStatus";
@@ -13,7 +13,7 @@ import { useHoldingDetail } from "./hooks/useHoldingDetail";
 import { useLedgerData } from "./hooks/useLedgerData";
 import { useThemeMode } from "./hooks/useThemeMode";
 import type { InboxSubTab } from "./pages/InboxPage";
-import { panById, setKnownPans, splitPanFromHash, splitPanFromSearch } from "./lib/pan";
+import { panById, panOptionLabel, setKnownPans, splitPanFromHash, splitPanFromSearch } from "./lib/pan";
 import { buildSameOriginUrl } from "./lib/url";
 import { currentFyIst } from "./lib/istDate";
 import { apiJson, setApiDataMode } from "./lib/api";
@@ -75,6 +75,37 @@ const TAB_LOADING_LABELS: Record<NavTab, string> = {
   overlap: "Computing fund overlap & look-through exposure…",
   settings: "Loading settings & access configuration…",
 };
+
+function scopeLabel(
+  panId: string,
+  bucket: string,
+  pans: Array<{ pan: string; pan_id: string; label: string }>
+): string {
+  const pan = panById(pans, panId);
+  const panLabel = pan ? panOptionLabel(pan) : panId ? "Selected PAN" : "Family (All PANs)";
+  const bucketLabel = ASSET_BUCKETS.find((b) => b.id === bucket)?.label ?? bucket;
+  return `${panLabel} · ${bucketLabel}`;
+}
+
+const PageErrorCard: React.FC<{ message: string; onRetry: () => void }> = ({ message, onRetry }) => (
+  <div role="alert" className="cv-card p-6 max-w-xl mx-auto space-y-3 text-center">
+    <h2 className="text-[17px] font-semibold text-[var(--cv-ink)]">
+      {message.includes("can't be reached") ? "Chavanni can't be reached" : "This page could not be loaded"}
+    </h2>
+    <p className="text-[13px] text-[var(--cv-ink-muted)] leading-relaxed">
+      {message.includes("can't be reached")
+        ? "Check that the server is running, then try again."
+        : message}
+    </p>
+    <button
+      type="button"
+      onClick={onRetry}
+      className="inline-flex items-center justify-center px-4 py-2 rounded-[2px] bg-[var(--cv-accent)] hover:bg-[var(--cv-accent-hover)] text-[var(--cv-accent-ink)] text-[13px] font-semibold"
+    >
+      Try again
+    </button>
+  </div>
+);
 
 const LoadingCard: React.FC<{ message: string }> = ({ message }) => (
   <div role="status" aria-live="polite" className="space-y-4 animate-pulse">
@@ -304,6 +335,7 @@ export const App: React.FC = () => {
     tabLoading,
     tabError,
     tabDataStaleForChoice,
+    loadedScope,
     dataEpoch,
     loadedTabs,
     refreshData,
@@ -697,6 +729,22 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedInstrumentId, manualPanelOpen]);
 
+  // Close a holding detail panel when the person or asset filter changes: it belonged to the
+  // old scope and must not stay interactive while the new scope loads. A deep-link that opens a
+  // panel together with the new scope (previous panel closed) is kept.
+  const prevScopePanelRef = useRef({ scope: `${selectedPan}|${selectedBucket}`, instrument: selectedInstrumentId });
+  useEffect(() => {
+    const prev = prevScopePanelRef.current;
+    const next = { scope: `${selectedPan}|${selectedBucket}`, instrument: selectedInstrumentId };
+    prevScopePanelRef.current = next;
+    if (prev.scope === next.scope) return;
+    if (prev.instrument === null && next.instrument !== null) return;
+    setSelectedInstrumentId(null);
+    setPendingEditEventId(null);
+    setPendingFmvOpen(false);
+    setBonusCreditOpen(null);
+  }, [selectedPan, selectedBucket, selectedInstrumentId]);
+
   if (auth === null) {
     if (authError) {
       return (
@@ -859,6 +907,16 @@ export const App: React.FC = () => {
     </PageLoadErrorBoundary>
   ) : undefined;
 
+  const loadedScopeParams = new URLSearchParams(loadedScope || "");
+  const loadedScopePan = loadedScopeParams.get("pan_id") || "";
+  const loadedScopeBucket = loadedScopeParams.get("bucket") || "all";
+  const staleScopeName = tabDataStaleForChoice
+    ? scopeLabel(loadedScopePan, loadedScopeBucket, pans)
+    : "";
+  const currentScopeName = scopeLabel(selectedPan, selectedBucket, pans);
+  const pagePan = tabDataStaleForChoice ? loadedScopePan : selectedPan;
+  const pageBucket = tabDataStaleForChoice ? loadedScopeBucket : selectedBucket;
+
   return (
     <QualityUiContext.Provider value={qualityUi}>
     <AppShell
@@ -908,7 +966,7 @@ export const App: React.FC = () => {
       loading={tabLoading}
       dataMode={dataMode}
       onLeaveSample={handleLeaveSample}
-      rightPanel={activeRightPanel}
+      rightPanel={tabDataStaleForChoice ? undefined : activeRightPanel}
     >
       <CommandPalette
         open={paletteOpen}
@@ -955,31 +1013,33 @@ export const App: React.FC = () => {
 
       <PageLoadErrorBoundary resetKey={tab}>
         <React.Suspense fallback={<LoadingCard message={TAB_LOADING_LABELS[tab]} />}>
-          {(!loadedTabs[tab] || tabDataStaleForChoice) && tabError ? (
-            <>
-              <div role="alert" className="cv-card p-6 max-w-xl mx-auto space-y-3 text-center">
-                <h2 className="text-[17px] font-semibold text-[var(--cv-ink)]">
-                  {tabError.includes("can't be reached") ? "Chavanni can't be reached" : "This page could not be loaded"}
-                </h2>
-                <p className="text-[13px] text-[var(--cv-ink-muted)] leading-relaxed">
-                  {tabError.includes("can't be reached")
-                    ? "Check that the server is running, then try again."
-                    : tabError}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void refreshData()}
-                  className="inline-flex items-center justify-center px-4 py-2 rounded-[2px] bg-[var(--cv-accent)] hover:bg-[var(--cv-accent-hover)] text-[var(--cv-accent-ink)] text-[13px] font-semibold"
-                >
-                  Try again
-                </button>
-              </div>
-            </>
-          ) : !loadedTabs[tab] || tabDataStaleForChoice ? (
-            <LoadingCard message={TAB_LOADING_LABELS[tab]} />
+          {!loadedTabs[tab] ? (
+            tabError ? (
+              <PageErrorCard message={tabError} onRetry={() => void refreshData()} />
+            ) : (
+              <LoadingCard message={TAB_LOADING_LABELS[tab]} />
+            )
           ) : (
             <>
-          {tabError && (
+          {tabDataStaleForChoice && tabError ? (
+            <PageErrorCard message={tabError} onRetry={() => void refreshData()} />
+          ) : null}
+          {tabDataStaleForChoice && !tabError && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mb-4 p-2.5 rounded-[2px] border border-[var(--cv-warning)]/60 bg-[var(--cv-warning-soft)] text-[12px] text-[var(--cv-ink)] flex items-center gap-2"
+            >
+              <span
+                aria-hidden="true"
+                className="inline-block w-3 h-3 shrink-0 rounded-full border-2 border-[var(--cv-accent)] border-t-transparent animate-spin"
+              />
+              <span>
+                Showing <strong>{staleScopeName}</strong> — loading <strong>{currentScopeName}</strong>…
+              </span>
+            </div>
+          )}
+          {tabError && !tabDataStaleForChoice && (
             <div
               role="alert"
               className="mb-4 p-3 rounded-[2px] border border-[var(--cv-error)] bg-[var(--cv-error-soft)] text-[var(--cv-error)] text-[13px] flex flex-wrap items-center justify-between gap-3"
@@ -1005,6 +1065,16 @@ export const App: React.FC = () => {
               </button>
             </div>
           )}
+          <div
+            hidden={tabDataStaleForChoice && Boolean(tabError)}
+            inert={tabDataStaleForChoice && !tabError ? true : undefined}
+            aria-busy={tabDataStaleForChoice && !tabError ? true : undefined}
+            className={
+              tabDataStaleForChoice && !tabError
+                ? "opacity-60 pointer-events-none transition-opacity"
+                : undefined
+            }
+          >
           {tab === "overview" && overview && (
             <OverviewPage
               data={overview}
@@ -1061,9 +1131,9 @@ export const App: React.FC = () => {
               lots={lots}
               events={events}
               unmatchedSales={unmatchedSales}
-              selectedPan={selectedPan}
+              selectedPan={pagePan}
               selectedInstrumentId={selectedInstrumentId}
-              bucket={selectedBucket}
+              bucket={pageBucket}
               privacy={privacy}
               sampleMode={dataMode === "sample"}
               onSelectInstrument={(id) => {
@@ -1098,7 +1168,7 @@ export const App: React.FC = () => {
           {tab === "tax" && (
             <TaxPage
               pans={pans}
-              selectedPan={selectedPan}
+              selectedPan={pagePan}
               onSelectPan={setSelectedPan}
               availableFys={
                 meta?.available_fys && meta.available_fys.length > 0
@@ -1374,6 +1444,7 @@ export const App: React.FC = () => {
               onRefresh={refreshData}
             />
           )}
+          </div>
             </>
           )}
         </React.Suspense>

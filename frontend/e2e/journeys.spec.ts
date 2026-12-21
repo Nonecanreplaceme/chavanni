@@ -729,3 +729,111 @@ test("saves, edits and deletes a share merger from either company's page", async
   await expect(oldRow).toBeVisible();
   await expect(oldRow).toContainText(unitsLabel(HOLDING.initialUnits));
 });
+
+test("switching asset filter keeps page state and handles a failed load", async ({
+  page,
+  appServer,
+}) => {
+  await signInWithCreateSession(appServer, page.context());
+  await page.goto(appServer.url);
+  await selectPan(page, panLabel(HOLDING.pan));
+  await primaryNav(page).getByRole("button", { name: "Holdings" }).click();
+  await expectHoldingRow(page, HOLDING.initialUnits);
+  const profitFilter = page.getByRole("button", { name: "In profit", exact: true });
+  await profitFilter.click();
+  await expect(profitFilter).toHaveAttribute("aria-pressed", "true");
+
+  let mode: "pass" | "hold" | "fail" = "pass";
+  let release: (() => void) | null = null;
+  let holdStarted: (() => void) | null = null;
+  const beginHold = () => {
+    mode = "hold";
+    return new Promise<void>((resolve) => {
+      holdStarted = resolve;
+    });
+  };
+  await page.route("**/api/holdings?*", async (route) => {
+    if (mode === "hold") {
+      holdStarted?.();
+      holdStarted = null;
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    }
+    if (mode === "fail") {
+      mode = "pass";
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "Simulated failure" }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  // While the new scope loads, the page and its filters stay put and say what is shown.
+  const holdStartedPromise = beginHold();
+  await page.getByRole("button", { name: "Stocks", exact: true }).click();
+  await holdStartedPromise;
+  const staleStatus = page.getByRole("status").filter({ hasText: "Showing" });
+  await expect(staleStatus).toBeVisible();
+  await expect(staleStatus).toContainText("All");
+  await expect(staleStatus).toContainText("Stocks");
+  await expect(profitFilter).toHaveAttribute("aria-pressed", "true");
+  await expectHoldingRow(page, HOLDING.initialUnits);
+  mode = "pass";
+  release?.();
+  await expect(staleStatus).toHaveCount(0);
+  await expect(profitFilter).toHaveAttribute("aria-pressed", "true");
+  await expectHoldingRow(page, HOLDING.initialUnits);
+
+  // Keep the Open lots sub-tab across a failed switch: the error replaces the old figures,
+  // and Try again restores the page with the chosen sub-tab still open.
+  const lotsTab = page.getByRole("button", { name: /Open lots/ });
+  await lotsTab.click();
+  await expect(lotsTab).toHaveAttribute("aria-pressed", "true");
+  mode = "fail";
+  const mfResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/holdings?") &&
+      response.url().includes("bucket=mutual_funds") &&
+      response.status() === 200
+  );
+  await page.getByRole("button", { name: "MFs", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("This page could not be loaded");
+  await expect(staleStatus).toHaveCount(0);
+  await expect(lotsTab).toBeHidden();
+  await expect(page.getByRole("row", { name: new RegExp(HOLDING.name) })).toBeHidden();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await mfResponse;
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(staleStatus).toHaveCount(0);
+  await expect(lotsTab).toBeVisible();
+  await expect(lotsTab).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("No open lots yet")).toBeVisible();
+});
+
+test("switching asset filter clears selected ledger events", async ({ page, appServer }) => {
+  await signInWithCreateSession(appServer, page.context());
+  await page.goto(appServer.url);
+  await selectPan(page, panLabel(HOLDING.pan));
+  await primaryNav(page).getByRole("button", { name: "Holdings" }).click();
+  await expectHoldingRow(page, HOLDING.initialUnits);
+  await page.getByRole("button", { name: /Ledger events/ }).click();
+  const checkbox = page.getByRole("checkbox", { name: /Select transaction/ }).first();
+  await expect(checkbox).toBeVisible();
+  await checkbox.check();
+  await expect(checkbox).toBeChecked();
+
+  const stocksResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/holdings?") &&
+      response.url().includes("bucket=stocks") &&
+      response.status() === 200
+  );
+  await page.getByRole("button", { name: "Stocks", exact: true }).click();
+  await stocksResponse;
+  await expect(page.getByRole("status").filter({ hasText: "Showing" })).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: /Select transaction/ }).first()).not.toBeChecked();
+});

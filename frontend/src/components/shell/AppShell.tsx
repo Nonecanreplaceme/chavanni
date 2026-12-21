@@ -106,7 +106,7 @@ const NAV_GROUPS: Array<{
 
 const FLAT_NAV = NAV_GROUPS.flatMap((g) => g.items);
 
-const BUCKETS = [
+export const ASSET_BUCKETS = [
   { id: "all", label: "All" },
   { id: "mutual_funds", label: "MFs" },
   { id: "stocks", label: "Stocks" },
@@ -323,7 +323,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   role="group"
                   aria-label="Asset type"
                 >
-                  {BUCKETS.map((b) => (
+                  {ASSET_BUCKETS.map((b) => (
                     <button
                       key={b.id}
                       type="button"
@@ -460,7 +460,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               role="group"
               aria-label="Asset type filter"
             >
-              {BUCKETS.map((b) => (
+              {ASSET_BUCKETS.map((b) => (
                 <button
                   key={b.id}
                   type="button"

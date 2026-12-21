@@ -79,9 +79,10 @@ export function useLedgerData({
   const [secretNames, setSecretNames] = useState<string[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [tabLoading, setTabLoading] = useState(false);
-  const [tabError, setTabError] = useState<string | null>(null);
+  const [tabErrorState, setTabErrorState] = useState<{ key: string; message: string } | null>(null);
   const [dataEpoch, setDataEpoch] = useState(0);
   const [loadedTabs, setLoadedTabs] = useState<Partial<Record<NavTab, boolean>>>({});
+  const [loadedKeys, setLoadedKeys] = useState<Partial<Record<NavTab, string>>>({});
 
   const epochRef = useRef(0);
   const metaEpochRef = useRef(-1);
@@ -192,7 +193,7 @@ export function useLedgerData({
             ? `${epoch}|${qs}|${provisionalFy}`
             : `${epoch}`)
       ) {
-        if (targetTab === activeTabRef.current) setTabError(null);
+        if (targetTab === activeTabRef.current) setTabErrorState(null);
         return;
       }
 
@@ -237,7 +238,7 @@ export function useLedgerData({
         };
         let tabSig = provisionalSig;
         setBannerError(null);
-        if (targetTab === activeTabRef.current) setTabError(null);
+        if (targetTab === activeTabRef.current) setTabErrorState(null);
         activeLoadCountRef.current += 1;
         setTabLoading(true);
         const reqInit: RequestInit | undefined = signal ? { signal } : undefined;
@@ -384,11 +385,14 @@ export function useLedgerData({
             }
 
             tabKeyRef.current[targetTab] = tabSig;
+            setLoadedKeys((prev) =>
+              prev[targetTab] === tabSig ? prev : { ...prev, [targetTab]: tabSig }
+            );
           }
 
           markAnswered();
           setLoadedTabs((prev) => (prev[targetTab] ? prev : { ...prev, [targetTab]: true }));
-          if (targetTab === activeTabRef.current) setTabError(null);
+          if (targetTab === activeTabRef.current) setTabErrorState(null);
         } catch (err) {
           if ((err as { name?: string })?.name === "AbortError") return;
           if (!canApply()) return;
@@ -397,7 +401,12 @@ export function useLedgerData({
           const message =
             err instanceof Error ? err.message : "Chavanni can't be reached.";
           // A background refresh for another tab must not put its error over the open page.
-          if (targetTab === activeTabRef.current) setTabError(message);
+          if (targetTab === activeTabRef.current) {
+            const errorKey = `${targetTab}|${qs}|${selectedPeriod}|${
+              selectedFy || metaRef.current?.current_fy || currentFyIst()
+            }`;
+            setTabErrorState({ key: errorKey, message });
+          }
         } finally {
           if (inflightTabPromiseRef.current.get(provisionalSig) === entry) {
             inflightTabPromiseRef.current.delete(provisionalSig);
@@ -483,8 +492,9 @@ export function useLedgerData({
     healthPromiseRef.current.clear();
     setDataEpoch(0);
     setLoadedTabs({});
+    setLoadedKeys({});
     setTabLoading(false);
-    setTabError(null);
+    setTabErrorState(null);
     setSyncing(false);
     setMeta(null);
     setOverview(null);
@@ -512,7 +522,7 @@ export function useLedgerData({
   }, []);
 
   const currentQscope = scopeQs();
-  const loadedKey = tabKeyRef.current[tab];
+  const loadedKey = loadedKeys[tab];
   const loadedParts = loadedKey === undefined ? null : loadedKey.split("|");
   // The loaded scope is the person + bucket query (index 1 of the key) for scoped tabs.
   const loadedScope =
@@ -530,6 +540,11 @@ export function useLedgerData({
     loadedTabs[tab] === true &&
     loadedScope !== null &&
     loadedScope !== currentQscope;
+  const currentErrorKey = `${tab}|${currentQscope}|${selectedPeriod}|${
+    selectedFy || meta?.current_fy || currentFyIst()
+  }`;
+  const tabError =
+    tabErrorState && tabErrorState.key === currentErrorKey ? tabErrorState.message : null;
 
   return {
     meta,
@@ -559,6 +574,7 @@ export function useLedgerData({
     tabLoading,
     tabError,
     tabDataStaleForChoice,
+    loadedScope,
     dataEpoch,
     loadedTabs,
     refreshData,

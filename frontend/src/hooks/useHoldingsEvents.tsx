@@ -18,11 +18,13 @@ export function useHoldingsEvents({
   events,
   subTab,
   privacy,
+  scopeKey,
   onDeleteEvent,
 }: {
   events: RecentEventDto[];
   subTab: "positions" | "lots" | "events";
   privacy: boolean;
+  scopeKey: string;
   onDeleteEvent: (eventId: number, confirmShortfall?: boolean) => Promise<void>;
 }) {
   const [evFilter, setEvFilter] = useState<EvFilter>("all");
@@ -71,6 +73,19 @@ export function useHoldingsEvents({
     setConfirmDeleteEvId(null);
     setConfirmBulkDelete(false);
   }, [subTab]);
+
+  // A different PAN/bucket has different events: clear selections, drafts and confirmations so
+  // an action can never be applied to rows from the previous scope.
+  useEffect(() => {
+    setSelectedEventIds(new Set());
+    setEditingEv(null);
+    setEditShortfall(null);
+    setDeleteShortfall(null);
+    setActionErr(null);
+    setActionMsg(null);
+    setConfirmDeleteEvId(null);
+    setConfirmBulkDelete(false);
+  }, [scopeKey]);
 
   const selectedHasSchemeChange = useMemo(
     () => events.some((e) => selectedEventIds.has(e.id) && e.nps_scheme_change),
