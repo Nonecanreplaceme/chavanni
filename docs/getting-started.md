@@ -1,16 +1,14 @@
-# Getting Started
+# Getting started
 
-Chavanni runs on Linux. Use either a direct install with `uv` and `pnpm`, or Docker Compose with a `web` container and a `scheduler` container.
+Chavanni runs on Linux. Pick a direct install (`uv` + `pnpm`) or Docker Compose (`web` + `scheduler`). No paid APIs or external accounts are needed.
 
 ## Requirements
 
 - `git`
-- Direct install: [`uv`](https://docs.astral.sh/uv/) (downloads Python 3.12 if needed), Node.js 24 or newer, and [`pnpm`](https://pnpm.io/installation)
-- Docker install: Docker Engine with Compose v2 (plus Caddy or another TLS reverse proxy for HTTPS)
+- Direct install: [`uv`](https://docs.astral.sh/uv/) (Python 3.12 is provisioned automatically), Node.js 24+, and [`pnpm`](https://pnpm.io/installation)
+- Docker install: Docker Engine with Compose v2, plus Caddy or another TLS reverse proxy for network access
 
-No paid APIs or accounts are required.
-
-## Option 1: Direct install (`uv` + `pnpm`)
+## Direct install
 
 ```bash
 git clone https://github.com/shantanugoel/chavanni.git
@@ -19,69 +17,52 @@ uv sync --python 3.12
 pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend build
 uv run chavanni migrate
-uv run chavanni auth bootstrap   # prints a 15-minute, single-use passkey registration token
+uv run chavanni auth bootstrap   # 15-minute, single-use registration token
 CHAVANNI_COOKIE_SECURE=0 uv run chavanni web --host 127.0.0.1 --port 8765
 ```
 
-Open `http://localhost:8765` — use `localhost`, not `127.0.0.1` or another IP address, because WebAuthn only works with `localhost` or a domain name. Paste the bootstrap token on the setup screen, create your first passkey, and save the recovery key shown once.
+Open `http://localhost:8765` — use `localhost`, not an IP address; WebAuthn rejects IP addresses as relying parties. Paste the bootstrap token, create a passkey, and save the recovery key shown once.
 
-Press Ctrl+C to stop the server. Start it again later with:
+Stop with Ctrl+C. Start later with the same `chavanni web` command. You only need a new bootstrap token if the previous one expired. Change `--port` if 8765 is busy.
 
-```bash
-CHAVANNI_COOKIE_SECURE=0 uv run chavanni web --host 127.0.0.1 --port 8765
-```
+`CHAVANNI_COOKIE_SECURE=0` is only for local plain HTTP. Leave the default Secure cookie for HTTPS deployments.
 
-You do not need a new bootstrap token unless the previous one expired, in which case run `uv run chavanni auth bootstrap` again. If port 8765 is busy, pass another number to `--port` and open that one.
+Data defaults to `~/.local/share/chavanni` (`CHAVANNI_DATA_DIR`) and config to `~/.config/chavanni` (`CHAVANNI_CONFIG_DIR`). Set both before every command if you move them.
 
-`CHAVANNI_COOKIE_SECURE=0` is only for local plain HTTP. Leave the default `Secure` cookie setting for HTTPS deployments.
-
-Data defaults to `~/.local/share/chavanni` and settings to `~/.config/chavanni`. Set `CHAVANNI_DATA_DIR` and `CHAVANNI_CONFIG_DIR` before every `chavanni` command and before starting the server to use other folders. A variable set to an empty or whitespace-only value is refused with a clear error rather than silently falling back to the default.
-
-For a command-line demo portfolio instead of the first-screen sample mode:
+To seed a made-up portfolio from the CLI:
 
 ```bash
 uv run chavanni seed-demo
 ```
 
-This writes the made-up portfolio into your **real** ledger (it prints `Data source: real data`). Use it only in a data folder you do not plan to keep; otherwise choose **Explore with sample data** on the first screen.
+This writes into your **real** ledger. Prefer **Explore with sample data** on the first screen unless the data folder is disposable.
 
-## Option 2: Docker Compose (web + scheduler)
+## Docker Compose
 
 ```bash
 git clone https://github.com/shantanugoel/chavanni.git
 cd chavanni
 mkdir -p ~/.local/share/chavanni ~/.config/chavanni
 cp .env.example .env
-# Edit .env with your HTTPS hostname settings:
-# CHAVANNI_HOSTNAME, CHAVANNI_RP_ID, CHAVANNI_ORIGIN
+# Set CHAVANNI_HOSTNAME, CHAVANNI_RP_ID and CHAVANNI_ORIGIN to your HTTPS domain.
 docker compose up -d --build
-docker compose exec web chavanni auth bootstrap   # paste this token on the setup screen
+docker compose exec web chavanni auth bootstrap
 ```
 
-With the default `.env`, open `https://chavanni.home.example.com` through Caddy. The `web` and `scheduler` services share the same image and host bind mounts. The scheduler starts with `docker compose up`; start only the web app with `docker compose up -d web`.
+Open your configured domain and paste the token. The `web` and `scheduler` services share the same image and host bind mounts; start only the web app with `docker compose up -d web`.
 
-### Published container image
-
-Releases publish a public multi-arch (`linux/amd64`, `linux/arm64`) image to GitHub Container Registry as `ghcr.io/shantanugoel/chavanni`, tagged with the version (`0.3.3`), major/minor (`0.3`) and `latest`. To run the published image instead of building from source:
+Releases publish multi-arch images (`linux/amd64`, `linux/arm64`) at `ghcr.io/shantanugoel/chavanni`, tagged with version, major/minor, and `latest`:
 
 ```bash
 docker pull ghcr.io/shantanugoel/chavanni:0.3.3
-# In .env: CHAVANNI_IMAGE=ghcr.io/shantanugoel/chavanni:0.3.3
+# Set CHAVANNI_IMAGE=ghcr.io/shantanugoel/chavanni:0.3.3 in .env
 docker compose up -d --no-build
 docker compose exec web chavanni auth bootstrap
 ```
 
-On first install, `docker compose up -d` also creates the host data and config folders if they do not exist; set `CHAVANNI_UID` and `CHAVANNI_GID` in `.env` for non-1000 host users as described below.
+### Local HTTP trial
 
-The optional demo seed inside Docker also writes your **real** ledger and should only be used in a disposable data folder:
-
-```bash
-docker compose exec web chavanni seed-demo
-```
-
-### Local plain-HTTP trial without Caddy
-
-Set these four values in `.env` (or export them before `docker compose up`):
+For a local plain-HTTP trial without Caddy, set:
 
 ```bash
 CHAVANNI_HOSTNAME=localhost
@@ -90,61 +71,49 @@ CHAVANNI_ORIGIN=http://localhost:8765
 CHAVANNI_COOKIE_SECURE=0
 ```
 
-Then run `docker compose up -d --build`, open `http://localhost:8765`, and paste the bootstrap token there. Passkeys work on `localhost`; these are the address values the server expects for that trial.
+Then run `docker compose up -d --build` and open `http://localhost:8765`.
 
-### Host UID/GID on Linux bind mounts
+### Host UID/GID
 
-If your host user is not UID 1000, write the numbers for your user into `.env` so the containers can write the bind mounts. Compose reads plain values and does not run commands in `.env`:
+Compose reads `.env` as plain values. If your host user is not UID/GID 1000, add your IDs so bind mounts are writable:
 
 ```bash
 echo "CHAVANNI_UID=$(id -u)" >> .env
 echo "CHAVANNI_GID=$(id -g)" >> .env
 ```
 
-For rootless Docker or Podman bind mounts, set `CHAVANNI_UID=0` and `CHAVANNI_GID=0` instead, because container UID 0 maps directly to your host user.
+For rootless Docker or Podman, use `CHAVANNI_UID=0` and `CHAVANNI_GID=0`.
 
 ## First run and sample data
 
-After signing in, an empty installation opens with two choices:
+An empty installation starts with two choices:
 
-- **Import statements** — recommended when you are ready to load your own portfolio. Use a detailed CAMS/KFintech CAS with folio dates and transactions; a summary CAS lacks dates and prices.
-- **Explore with sample data** — opens a made-up family portfolio with a permanent **Sample data** banner and a one-click **Leave** button.
+- **Import statements** — recommended for your own portfolio. Use a **detailed** CAMS/KFintech CAS with folio dates and transactions; a summary CAS lacks dates and prices.
+- **Explore with sample data** — opens a made-up household portfolio with a permanent **Sample data** banner and a one-click **Leave** button.
 
-Sample data lives under `<data_dir>/sample/` with its own database, imports, backups, locks and master key. It never changes your real ledger; leaving deletes only the sample folder. While sample data is shown, imports, edits, jobs, backups, restore, secrets and exports stay inside the sample folder, and scheduled jobs and network feeds do not run.
+Sample data lives under `<data_dir>/sample/` with its own database, imports, backups, locks, and master key. Leaving deletes only that folder. While sample mode is active, writes, jobs, backups, and exports stay in the sample folder and feeds do not run.
 
-CLI commands and MCP use real data unless `--sample` is passed, and print which data set they are using. Read-only `--sample` commands do not create sample data. Sign-in and MCP tokens always belong to the real installation, so `--sample` is refused for them.
+CLI and MCP default to real data and print the data source; pass `--sample` to use sample data. Auth and MCP tokens always belong to the real installation.
 
 ## HTTPS, hostname and passkeys
 
-Passkeys are tied to the site address and WebAuthn never allows an IP address as the relying party. For network access:
+Passkeys bind to a site address, and WebAuthn requires `localhost` or a domain name — never an IP.
 
-1. Give the machine a permanent DNS name, for example `chavanni.home.example.com`, that resolves from your browser (local DNS or `/etc/hosts`).
-2. Set the address environment variables (direct/systemd) or `.env` values (Docker):
-   - `CHAVANNI_HOSTNAME` — the hostname, for example `chavanni.home.example.com`
-   - `CHAVANNI_RP_ID` — the same bare hostname, with no scheme or port
+1. Give the host a permanent DNS name (for example `chavanni.home.example.com`) reachable from your browser.
+2. Configure the address:
+   - `CHAVANNI_HOSTNAME` — hostname, e.g. `chavanni.home.example.com`
+   - `CHAVANNI_RP_ID` — same bare hostname, no scheme or port
    - `CHAVANNI_ORIGIN` — `https://` plus the hostname
-   - `CHAVANNI_COOKIE_SECURE=1` — the default `Secure`, `__Host-` session cookie
-3. Terminate HTTPS on port 443 in a reverse proxy and forward to `127.0.0.1:8765`. `deploy/Caddyfile` is a Caddy example using Cloudflare DNS-01 to issue a certificate for a private hostname without proxying traffic through the cloud. It needs a Caddy build with the Cloudflare DNS module and a `CLOUDFLARE_API_TOKEN` with DNS edit rights:
+   - `CHAVANNI_COOKIE_SECURE=1` — default Secure `__Host-` cookie
+3. Terminate HTTPS on port 443 and forward to `127.0.0.1:8765`. `deploy/Caddyfile` is a Caddy example using Cloudflare DNS-01 so TLS is issued without proxying LAN traffic through the cloud. It needs a Caddy build with the Cloudflare DNS module and a `CLOUDFLARE_API_TOKEN` with DNS edit rights.
+4. Open the HTTPS URL, register a passkey with the bootstrap token, and save the recovery key.
+5. After a hostname change or restore at a different address, sign in with the recovery key under **Settings → Security & Secrets**, or run `chavanni auth create-session` from a host shell and register a new passkey.
 
-   ```bash
-   export CLOUDFLARE_API_TOKEN=...
-   caddy run --config deploy/Caddyfile
-   ```
+Never expose plain HTTP on a network without a TLS proxy.
 
-4. Open `https://chavanni.home.example.com`, register a passkey with the bootstrap token, and store the recovery key shown once.
-5. If you later move to a different hostname, sign in with the recovery key under Settings → Security & Secrets, or run `uv run chavanni auth create-session` (inside Docker: `docker compose exec web chavanni auth create-session`) and register a new passkey. The same applies after restoring a backup at a different address.
+## Native systemd
 
-Never expose plain HTTP on a network without a TLS proxy. For a local trial, `CHAVANNI_COOKIE_SECURE=0` over `http://localhost:8765` is sufficient.
-
-## Native systemd and internal HTTPS
-
-For bare-metal Linux hosts instead of Docker, `deploy/` provides:
-
-- `deploy/Caddyfile` — LAN HTTPS with Cloudflare DNS-01 and no cloud proxying
-- `deploy/systemd/chavanni-web.service`
-- `deploy/systemd/chavanni-scheduler.service`
-
-The units run `~/.local/bin/chavanni`, so they work wherever you cloned the repository. After `uv sync` and `pnpm --dir frontend build`, point that path at your clone's virtual environment once:
+`deploy/` also provides `deploy/Caddyfile` and systemd user units for `chavanni-web.service` and `chavanni-scheduler.service`.
 
 ```bash
 mkdir -p ~/.local/bin ~/.config/systemd/user
@@ -152,16 +121,12 @@ ln -sf "$PWD/.venv/bin/chavanni" ~/.local/bin/chavanni
 cp deploy/systemd/chavanni-web.service deploy/systemd/chavanni-scheduler.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now chavanni-web.service chavanni-scheduler.service
-loginctl enable-linger "$USER"   # keep services running while logged out
+loginctl enable-linger "$USER"   # keep running while logged out
 ```
 
-Both units read optional `KEY=value` lines from `~/.config/chavanni/chavanni.env` (for example `CHAVANNI_DATA_DIR=...` or `CHAVANNI_HOSTNAME=...`). To use a `chavanni` installed elsewhere, override `ExecStart` with `systemctl --user edit <unit>`.
+Both units read optional `KEY=value` lines from `~/.config/chavanni/chavanni.env`. Job times come from **Settings → Sync & Backups** and need no restart. To use another `chavanni` binary, override `ExecStart` with `systemctl --user edit <unit>`.
 
-The scheduler is the same `chavanni scheduler` used by Docker Compose. Job times come from **Settings → Sync & Backups** and take effect without a restart.
-
-### Switching from old systemd timers
-
-Earlier versions shipped `chavanni-{sync-nav,sync-bhavcopy,sync-mf-portfolios,backup}.{service,timer}` with a built-in clone path. They ignored job times in Settings and would run jobs twice alongside the scheduler. Remove them before installing the units:
+Earlier releases shipped separate `chavanni-{sync-nav,sync-bhavcopy,sync-mf-portfolios,backup}.{service,timer}` units. They ignore Settings and would double-run jobs. Remove them before using the scheduler:
 
 ```bash
 systemctl --user disable --now chavanni-sync-nav.timer chavanni-sync-bhavcopy.timer \
@@ -170,15 +135,13 @@ rm -f ~/.config/systemd/user/chavanni-{sync-nav,sync-bhavcopy,sync-mf-portfolios
 systemctl --user daemon-reload
 ```
 
-If you changed a timer's `OnCalendar`, set the same time in Settings. Docker images no longer include `supercronic` or `deploy/crontab`.
-
 ## Upgrading
 
-Only `chavanni migrate` and the long-running services (`web`, `scheduler`, `mcp`, including `mcp --http`) may upgrade the schema. Other commands refuse an out-of-date existing database, tell you to run `chavanni migrate`, and leave the database folder untouched.
+Only `chavanni migrate` and long-running services (`web`, `scheduler`, `mcp`, `mcp --http`) may upgrade the schema. Other commands refuse an out-of-date database and leave it untouched.
 
-- **Direct clone:** stop the web server and scheduler, then run `git pull --ff-only`, `uv sync --python 3.12`, `pnpm --dir frontend install --frozen-lockfile`, and `pnpm --dir frontend build`. Start the services again; they back up and upgrade on start. To migrate explicitly first, run `uv run chavanni migrate`.
-- **Docker Compose:** run `git pull --ff-only` (or pull the new image), then `docker compose up -d --build` (or `docker compose up -d` with a published image). The services upgrade on start, backing up first. Explicit upgrade: `docker compose run --rm web chavanni migrate --yes`.
-- **systemd:** pull the new code and rebuild the frontend as for the direct clone, then `systemctl --user restart chavanni-web chavanni-scheduler`. Each service upgrades on start.
-- **CLI/scripts:** `uv run chavanni migrate` asks for confirmation on an existing older database and prints the schema versions and `backups/pre-migration` folder. Non-interactive runs refuse unless you pass `--yes`, for example `uv run chavanni migrate --yes`.
+- **Direct:** stop services, `git pull --ff-only`, `uv sync --python 3.12`, rebuild the frontend (`pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend build`), then start again. Services back up and migrate on start; or run `uv run chavanni migrate` first.
+- **Docker:** `git pull --ff-only` (or pull a new image), then `docker compose up -d --build` (or `up -d`). Services upgrade on start after backing up. Explicit upgrade: `docker compose run --rm web chavanni migrate --yes`.
+- **systemd:** pull and rebuild as for a direct install, then `systemctl --user restart chavanni-web chavanni-scheduler`.
+- **CLI/scripts:** `uv run chavanni migrate` confirms before upgrading an older database and prints the schema versions and pre-migration backup folder. Non-interactive runs need `--yes`.
 
-Migration writes a checked pre-migration backup under `backups/pre-migration/`. A failed migration rolls back completely. Your data, saved statements, settings and passkeys remain across upgrades. See [Backups & restore](operations.md#backups-and-restore) for recovery.
+Migrations write a checked copy under `backups/pre-migration/` and roll back completely on failure. Your data, statements, settings, and passkeys survive upgrades. See [Operations](operations.md#backups-and-restore).

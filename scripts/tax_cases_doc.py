@@ -129,118 +129,84 @@ def _totals_lines(totals: dict) -> list[str]:
     return lines
 
 
+def _present(items: list[dict], keys: tuple[str, ...]) -> list[str]:
+    """Keep a column when at least one row has a non-empty value."""
+    return [k for k in keys if any(item.get(k) not in (None, "", {}, []) for item in items)]
+
+
+def _facts_cell(value: object) -> str:
+    if not isinstance(value, dict) or not value:
+        return ""
+    return _facts_text(value)
+
+
 def render_case(case: dict, headings: dict[str, str]) -> list[str]:
     lines: list[str] = []
     lines.append(f"## {case['title']}")
     lines.append("")
-    lines.append(f"`{case['id']}` · **Financial year:** {case['financial_year']} · **Rules:** {_rule_links(case.get('rules', []), headings)}")
+    lines.append(
+        f"`{case['id']}` · **FY:** {case['financial_year']} · "
+        f"**Rules:** {_rule_links(case.get('rules', []), headings)}"
+    )
     lines.append("")
     inputs = case.get("inputs", {})
-    lines.append("### Inputs")
-    lines.append("")
     people = inputs.get("people", [])
-    lines.append("**People:** " + (", ".join(f"{p.get('name', '')} (`{p['pan']}`)" for p in people) or "—"))
-    lines.append("")
-    accounts = inputs.get("accounts", [])
-    if accounts:
-        lines.append("**Accounts:**")
+    if people:
+        lines.append("**People:** " + ", ".join(f"{p.get('name', '')} (`{p['pan']}`)" for p in people))
         lines.append("")
-        lines.extend(
-            _table(
-                ["id", "PAN", "kind", "institution", "number", "facts"],
-                [
-                    [
-                        a.get("id"),
-                        a.get("pan"),
-                        a.get("kind"),
-                        a.get("institution"),
-                        a.get("number"),
-                        _facts_text(a.get("facts")),
-                    ]
-                    for a in accounts
-                ],
-            )
-        )
+
+    def add_table(title: str, keys: tuple[str, ...], rows: list[dict], formatters: dict | None = None) -> None:
+        if not rows:
+            return
+        cols = _present(rows, keys)
+        formatted = []
+        for row in rows:
+            out = []
+            for col in cols:
+                value = row.get(col)
+                if col == "facts":
+                    out.append(_facts_cell(value))
+                elif formatters and col in formatters:
+                    out.append(formatters[col](value))
+                else:
+                    out.append(value)
+            formatted.append(out)
+        lines.append(f"**{title}:**")
         lines.append("")
-    instruments = inputs.get("instruments", [])
-    if instruments:
-        lines.append("**Instruments:**")
+        lines.extend(_table(cols, formatted))
         lines.append("")
-        lines.extend(
-            _table(
-                ["id", "kind", "name", "ISIN", "facts"],
-                [
-                    [
-                        i.get("id"),
-                        i.get("kind"),
-                        i.get("name"),
-                        i.get("isin"),
-                        _facts_text(i.get("facts")),
-                    ]
-                    for i in instruments
-                ],
-            )
-        )
-        lines.append("")
-    transactions = inputs.get("transactions", [])
-    if transactions:
-        lines.append("**Transactions:**")
-        lines.append("")
-        lines.extend(
-            _table(
-                ["id", "date", "account", "instrument", "type", "units", "amount", "charges", "STT", "facts"],
-                [
-                    [
-                        t.get("id"),
-                        t.get("date"),
-                        t.get("account"),
-                        t.get("instrument"),
-                        t.get("type"),
-                        t.get("units"),
-                        t.get("amount"),
-                        t.get("charges"),
-                        t.get("stt"),
-                        _facts_text(t.get("facts")),
-                    ]
-                    for t in transactions
-                ],
-            )
-        )
-        lines.append("")
-    actions = inputs.get("corporate_actions", [])
-    if actions:
-        lines.append("**Corporate actions:**")
-        lines.append("")
-        lines.extend(
-            _table(
-                [
-                    "id",
-                    "instrument",
-                    "kind",
-                    "ex date",
-                    "record date",
-                    "allotment date",
-                    "ratio",
-                    "resulting instrument",
-                    "cost share %",
-                ],
-                [
-                    [
-                        c.get("id"),
-                        c.get("instrument"),
-                        c.get("kind"),
-                        c.get("ex_date"),
-                        c.get("record_date"),
-                        c.get("allotment_date"),
-                        c.get("ratio"),
-                        c.get("resulting_instrument"),
-                        c.get("cost_share_percent"),
-                    ]
-                    for c in actions
-                ],
-            )
-        )
-        lines.append("")
+
+    add_table(
+        "Accounts",
+        ("id", "pan", "kind", "institution", "number", "facts"),
+        inputs.get("accounts", []),
+    )
+    add_table(
+        "Instruments",
+        ("id", "kind", "name", "ISIN", "facts"),
+        inputs.get("instruments", []),
+    )
+    add_table(
+        "Transactions",
+        ("id", "date", "account", "instrument", "type", "units", "amount", "charges", "stt", "facts"),
+        inputs.get("transactions", []),
+    )
+    add_table(
+        "Corporate actions",
+        (
+            "id",
+            "instrument",
+            "kind",
+            "ex_date",
+            "record_date",
+            "allotment_date",
+            "ratio",
+            "resulting_instrument",
+            "cost_share_percent",
+            "facts",
+        ),
+        inputs.get("corporate_actions", []),
+    )
 
     expected = case.get("expected", {})
     lines.append("### Expected")
@@ -252,22 +218,24 @@ def render_case(case: dict, headings: dict[str, str]) -> list[str]:
     else:
         lines.append("_No gain rows (income only)._")
     lines.append("")
-    lines.append("**Totals:**")
-    lines.append("")
-    lines.extend(_totals_lines(expected.get("totals", {})))
-    lines.append("")
-
-    for label, key in (("Agent A", "working"), ("Agent B", "working_b")):
-        steps = case.get(key) or []
-        lines.append(f"### Working ({label})")
+    totals = expected.get("totals", {})
+    if totals:
+        lines.append("**Totals:**")
         lines.append("")
-        if steps:
-            lines.extend(f"{i}. {step}" for i, step in enumerate(steps, 1))
-        else:
-            lines.append("_Not provided._")
+        lines.extend(_totals_lines(totals))
+        lines.append("")
+
+    steps = case.get("working") or []
+    if steps:
+        lines.append("<details>")
+        lines.append("<summary>Working</summary>")
+        lines.append("")
+        lines.extend(f"{i}. {step}" for i, step in enumerate(steps, 1))
+        lines.append("")
+        lines.append("A second independent working is kept in the fixture JSON.")
+        lines.append("</details>")
         lines.append("")
     return lines
-
 
 def render_document(fixtures_dir: Path = DEFAULT_FIXTURES, rules_doc: Path = DEFAULT_RULES) -> str:
     headings = _rule_headings(rules_doc)
@@ -280,10 +248,10 @@ def render_document(fixtures_dir: Path = DEFAULT_FIXTURES, rules_doc: Path = DEF
         "working independently of the app, and then agreed. **No tax professional has reviewed "
         "them.** All people, PANs, accounts and instruments are made up.",
         "",
-        "The same JSON files under `tests/fixtures/tax_cases/` are loaded into an empty database "
-        "and checked by `tests/tax/test_tax_cases.py`; the independent calculator in "
-        "`tests/support/independent_tax_calculator.py` is checked against them too. This page is generated from those "
-        "files by `uv run python scripts/tax_cases_doc.py`; edit the JSON files, not this page.",
+        "The same JSON files under `tests/fixtures/tax_cases/` are loaded into an empty database and "
+        "checked by `tests/tax/test_tax_cases.py`; the independent calculator in "
+        "`tests/support/independent_tax_calculator.py` is checked against them too. This page is "
+        "generated by `uv run python scripts/tax_cases_doc.py` — edit the JSON fixtures, not this page.",
         "",
         "## Contents",
         "",
