@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 from fastapi import APIRouter, HTTPException, Request
 
 from chavanni.core.data_mode import DataModeController, DataModeError, sample_config
@@ -15,14 +17,27 @@ from chavanni.web.schemas import DataModeResponse
 router = APIRouter()
 
 
+def _ledger_version(ctx) -> str:
+    try:
+        return ctx.ledger_cache.version()
+    except (OSError, sqlite3.Error):
+        # A missing/damaged sample database must not make the lightweight mode poll fail.
+        return ""
+
+
 def _response(controller: DataModeController) -> DataModeResponse:
-    mode = controller.current_mode()
-    return DataModeResponse(
-        data_mode=mode,
-        sample_database_path=(
-            str(sample_config(controller.real_config).db_path) if mode == "sample" else None
-        ),
-    )
+    ctx = controller.pin()
+    try:
+        mode = ctx.mode
+        return DataModeResponse(
+            data_mode=mode,
+            sample_database_path=(
+                str(sample_config(controller.real_config).db_path) if mode == "sample" else None
+            ),
+            ledger_version=_ledger_version(ctx),
+        )
+    finally:
+        controller.unpin(ctx)
 
 
 @router.get("/api/data-mode", response_model=DataModeResponse, tags=["sample"])

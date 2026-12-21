@@ -2928,6 +2928,11 @@ export interface components {
              * @description Where the disposable sample database lives, when active.
              */
             sample_database_path?: string | null;
+            /**
+             * Ledger Version
+             * @description Content version of the active ledger; changes when a ledger input changes, so an open tab can revalidate its in-memory cache.
+             */
+            ledger_version: string;
         };
         /** DeleteEventRequest */
         DeleteEventRequest: {
@@ -4823,6 +4828,11 @@ export interface components {
              * @description How many days after today a bonus's allotment date may be (from the backend).
              */
             corporate_action_allotment_lead_days: number;
+            /**
+             * Ledger Version
+             * @description Content version of the active ledger; changes when a ledger input changes, so an open tab can baseline and revalidate its in-memory cache.
+             */
+            ledger_version: string;
         };
         /** MonthlyCashflowDto */
         MonthlyCashflowDto: {

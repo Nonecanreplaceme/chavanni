@@ -287,35 +287,6 @@ export const App: React.FC = () => {
     setApiDataMode(dataMode);
   }, [dataMode]);
 
-  // Another tab or a restart can change the active data set. Ask when this tab regains focus
-  // and otherwise at most every 30 s; the server refuses a stale write anyway.
-  useEffect(() => {
-    if (!auth?.authenticated || auth.scope !== "full") return;
-    let stopped = false;
-    const check = async () => {
-      try {
-        const res = await apiJson<{ data_mode: string }>("/api/data-mode");
-        if (!stopped && res.data_mode !== dataMode) {
-          window.location.reload();
-        }
-      } catch {
-        // The next poll or focus event tries again.
-      }
-    };
-    const onFocus = () => void check();
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void check();
-    };
-    const timer = window.setInterval(() => void check(), 30_000);
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      stopped = true;
-      window.clearInterval(timer);
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [auth?.authenticated, auth?.scope, dataMode]);
   const {
     meta,
     overview,
@@ -349,6 +320,7 @@ export const App: React.FC = () => {
     loadedTabs,
     refreshData,
     refreshAfterWrite,
+    noteLedgerVersion,
     prefetchBucket,
     cancelBucketPrefetch,
     prefetchPanChoices,
@@ -366,7 +338,50 @@ export const App: React.FC = () => {
     setSelectedFy,
     setBannerError,
   });
+  const noteLedgerVersionRef = useRef(noteLedgerVersion);
+  noteLedgerVersionRef.current = noteLedgerVersion;
 
+  // Another tab, MCP, a scheduled job or a restart can change the data set or ledger. Ask when
+  // this tab regains focus and otherwise at most every 30 s; the server refuses a stale write too.
+  useEffect(() => {
+    if (!auth?.authenticated || auth.scope !== "full") return;
+    let stopped = false;
+    let checking = false;
+    const check = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const res = await apiJson<{ data_mode: string; ledger_version?: string }>(
+          "/api/data-mode"
+        );
+        if (!stopped && res.data_mode !== dataMode) {
+          window.location.reload();
+          return;
+        }
+        if (!stopped && res.ledger_version) {
+          noteLedgerVersionRef.current(res.ledger_version);
+        }
+      } catch {
+        // The next poll or focus event tries again.
+      } finally {
+        checking = false;
+      }
+    };
+    void check();
+    const onFocus = () => void check();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    const timer = window.setInterval(() => void check(), 30_000);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [auth?.authenticated, auth?.scope, dataMode]);
   useEffect(() => {
     setKnownPans((meta?.pans || []).map((p) => p.pan));
   }, [meta]);

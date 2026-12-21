@@ -234,12 +234,24 @@ class MetaResponse(BaseModel):
     corporate_action_allotment_lead_days: int = Field(
         description="How many days after today a bonus's allotment date may be (from the backend)."
     )
+    ledger_version: str = Field(
+        description=(
+            "Content version of the active ledger; changes when a ledger input changes, so an "
+            "open tab can baseline and revalidate its in-memory cache."
+        )
+    )
 
 
 class DataModeResponse(BaseModel):
     data_mode: str = Field(description="real or sample")
     sample_database_path: str | None = Field(
         default=None, description="Where the disposable sample database lives, when active."
+    )
+    ledger_version: str = Field(
+        description=(
+            "Content version of the active ledger; changes when a ledger input changes, so an "
+            "open tab can revalidate its in-memory cache."
+        )
     )
 
 

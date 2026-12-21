@@ -828,4 +828,38 @@ describe("useLedgerData scoped cache", () => {
       else delete (navigator as Navigator & { connection?: unknown }).connection;
     }
   });
+  it("revalidates when the server reports a changed ledger version", async () => {
+    const requests = mockResponses();
+    let call = 0;
+    apiJsonMock.mockImplementation(async (url: string) => {
+      requests.push(url);
+      if (url === "/api/meta") {
+        return { current_fy: TEST_FY, pans: [], accounts: [], ledger_version: "v1" };
+      }
+      if (url.startsWith("/api/data-health")) return { scope: "Family" };
+      if (url.startsWith("/api/holdings/summary")) return {};
+      if (url.startsWith("/api/holdings")) {
+        call += 1;
+        return [holding(call, call === 1 ? "First Fund" : "Second Fund")];
+      }
+      if (url.startsWith("/api/lots")) return [];
+      if (url.startsWith("/api/events")) return [];
+      if (url.startsWith("/api/unmatched-sales")) return [];
+      throw new Error(`Unhandled ${url}`);
+    });
+    const { result } = renderHook((props) => useLedgerData(props), {
+      initialProps: params(),
+    });
+    await waitFor(() =>
+      expect(result.current.holdings.map((h) => h.name)).toEqual(["First Fund"])
+    );
+    act(() => result.current.noteLedgerVersion("v1"));
+    act(() => result.current.noteLedgerVersion("v1"));
+    expect(call).toBe(1);
+    act(() => result.current.noteLedgerVersion("v2"));
+    await waitFor(() =>
+      expect(result.current.holdings.map((h) => h.name)).toEqual(["Second Fund"])
+    );
+    expect(call).toBe(2);
+  });
 });

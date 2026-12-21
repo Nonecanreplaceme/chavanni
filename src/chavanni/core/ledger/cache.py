@@ -187,6 +187,32 @@ class LedgerCache:
             self._file_identity = identity
         return self._conn
 
+    def _refresh_fingerprint(self, conn: sqlite3.Connection) -> None:
+        """Rehash the ledger inputs when SQLite reports a commit since the last check."""
+        version = int(conn.execute("PRAGMA data_version").fetchone()[0])
+        if version != self._version:
+            fingerprint = _fingerprint(conn)
+            if fingerprint != self._fingerprint:
+                self._entries.clear()
+                self._derived.clear()
+                self._fingerprint = fingerprint
+            self._version = version
+
+    def version(self) -> str:
+        """Return a cheap content token for the current ledger snapshot.
+
+        The token changes only when a table read by `load_ledger` changes, so a polling client
+        can detect writes from another tab, MCP or the scheduler without loading the ledger.
+        """
+        with self._lock:
+            conn = self._connection()
+            conn.execute("BEGIN")
+            try:
+                self._refresh_fingerprint(conn)
+                return self._fingerprint.hex() if self._fingerprint is not None else ""
+            finally:
+                conn.execute("COMMIT")
+
     def get(self, as_of: date | None = None) -> Ledger:
         """Return a shared, read-only Ledger for `as_of` (default today in IST)."""
         key = as_of or today_ist()
@@ -195,14 +221,7 @@ class LedgerCache:
             # One consistent snapshot across the version check, fingerprint and load_ledger.
             conn.execute("BEGIN")
             try:
-                version = int(conn.execute("PRAGMA data_version").fetchone()[0])
-                if version != self._version:
-                    fingerprint = _fingerprint(conn)
-                    if fingerprint != self._fingerprint:
-                        self._entries.clear()
-                        self._derived.clear()
-                        self._fingerprint = fingerprint
-                    self._version = version
+                self._refresh_fingerprint(conn)
                 cached = self._entries.get(key)
                 if cached is None:
                     cached = load_ledger(conn, as_of=key)

@@ -283,7 +283,8 @@ def get_meta(request: Request, conn: DbDep) -> MetaResponse:
     from chavanni.core.ledger.account_links import account_links, account_role
     from chavanni.core.log_redaction import register_known_pran
 
-    ledger = get_ledger_cache(request).get()
+    ledger_cache = get_ledger_cache(request)
+    ledger = ledger_cache.get()
     links = account_links(ledger)
     account_rows = conn.execute(
         "SELECT * FROM accounts WHERE status = 'active' ORDER BY institution, external_id"
@@ -392,6 +393,7 @@ def get_meta(request: Request, conn: DbDep) -> MetaResponse:
         as_of=today.isoformat(),
         data_mode=controller.current_mode(),
         corporate_action_allotment_lead_days=corp_actions.MAX_ALLOTMENT_LEAD_DAYS,
+        ledger_version=ledger_cache.version(),
     )
 
 

@@ -478,3 +478,28 @@ def test_replay_lots_runs_once_per_ledger_snapshot_across_holdings_routes(
         conn.close()
         assert client.get("/api/holdings").status_code == 200
         assert len(calls) == 2
+
+
+def test_ledger_version_changes_only_when_ledger_inputs_change(tmp_path: Path) -> None:
+    cfg, client = _setup(tmp_path)
+    with client:
+        first = client.get("/api/data-mode").json()
+        assert first["ledger_version"]
+        assert client.get("/api/data-mode").json()["ledger_version"] == first["ledger_version"]
+
+        conn = connect_rw(cfg.db_path)
+        with write_tx(conn):
+            conn.execute(
+                "INSERT INTO job_runs (job_name, status, started_at, finished_at, summary) "
+                "VALUES ('unrelated', 'ok', '2026-12-20T00:00:00+00:00', "
+                "'2026-12-20T00:00:00+00:00', '{}')"
+            )
+        conn.close()
+        assert client.get("/api/data-mode").json()["ledger_version"] == first["ledger_version"]
+
+        conn = connect_rw(cfg.db_path)
+        with write_tx(conn):
+            conn.execute("UPDATE prices SET price = '150'")
+        conn.close()
+        changed = client.get("/api/data-mode").json()["ledger_version"]
+        assert changed and changed != first["ledger_version"]
