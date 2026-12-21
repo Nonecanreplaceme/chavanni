@@ -487,7 +487,7 @@ def _rule_ids_gains(
                 and "custom_asset_tax_by_hand" in row.rule_ids
             ):
                 # A custom asset sale is left out of every total, so its by-hand rule is not a
-                # rule behind a section total's counted figure (Review B note).
+                # rule behind a section total's counted figure.
                 continue
             ids.extend(row.rule_ids)
     if include_speculative:

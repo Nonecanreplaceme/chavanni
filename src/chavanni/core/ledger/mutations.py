@@ -591,7 +591,7 @@ def _require_positive_quantity(event_type: str, quantity: Decimal) -> None:
 
 # Custom asset rows that must carry an explicit amount/value. A transfer may leave it blank
 # (a gift with no amount is a known move without money); every priced row names its value, and
-# an explicit 0 is a real value while blank is refused (Review B finding 3).
+# an explicit 0 is a real value while blank is refused.
 CUSTOM_AMOUNT_REQUIRED_EVENT_TYPES = frozenset(
     {
         "OPENING_LOT",
@@ -1629,7 +1629,7 @@ def edit_event(
         ):
             # An edit that turns the amount/fees to zero means cost unknown unless the user
             # explicitly says it is known (#165). For a custom asset, entering 0 says nothing
-            # was paid and is a known cost of 0 (Review B note). Edits that leave an
+            # was paid and is a known cost of 0. Edits that leave an
             # already-known zero cost untouched keep it.
             new_cost_known = bool(
                 instrument_kind == "custom"

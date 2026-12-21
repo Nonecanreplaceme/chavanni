@@ -28,7 +28,7 @@ const accounts = [
 const ids = (pan: string, kind: string) =>
   manualAccountChoices(accounts, pan, kind).map((a) => a.id);
 
-describe("accounts offered in the manual entry form (issue #153)", () => {
+describe("accounts offered in the manual entry form", () => {
   it("lists only this person's accounts that can hold the asset", () => {
     expect(ids(A, "equity")).toEqual([1]);
     expect(ids(A, "mutual_fund")).toEqual([1, 4]);

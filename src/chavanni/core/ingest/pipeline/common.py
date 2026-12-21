@@ -426,7 +426,7 @@ def _cross_source_conflicts(
     ev_detail = getattr(ev, "detail", None) or {}
     if isinstance(ev_detail, Mapping) and _is_opening_only(ev_detail):
         # A statement balance is a fact for its date; replay works out what it adds. It is never
-        # a possible copy of a purchase (fix122d point 4).
+        # a possible copy of a purchase.
         return []
     placeholders = ",".join("?" for _ in target_types)
     group = tuple(group_ids) if group_ids is not None else instrument_group_ids(conn, int(instrument_id))
@@ -983,7 +983,7 @@ def _covering_folio_duplicates(
 
     A folio number without a suffix and its suffixed folios are separate accounts at import; a
     transaction that appears once under the short number and once under its full number is the
-    same transaction (fix122d point 3).
+    same transaction.
     """
     if incoming.kind != "mf_folio" or _is_opening_only(ev.detail):
         return []

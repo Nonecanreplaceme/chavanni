@@ -531,7 +531,7 @@ describe("ManualEventPanel form layout and conditional fields", () => {
   });
 });
 
-describe("ManualEventPanel review fixes", () => {
+describe("ManualEventPanel edge cases", () => {
   const renderPanel = (
     props: Partial<Parameters<typeof ManualEventPanel>[0]> = {}
   ) => {

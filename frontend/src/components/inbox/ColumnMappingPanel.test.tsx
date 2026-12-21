@@ -153,7 +153,7 @@ describe("ColumnMappingPanel", () => {
   });
 });
 
-describe("ColumnMappingPanel review fixes", () => {
+describe("ColumnMappingPanel edge cases", () => {
   beforeEach(() => {
     apiJson.mockReset();
   });

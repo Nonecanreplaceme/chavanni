@@ -237,7 +237,7 @@ def statement_display_amount(
     """The statement amount for the units actually added (zero when the balance adds nothing).
 
     A statement balance event stores the statement's full amount and Q units, while replay stores
-    the added units in `quantity`. Screens show the amount for those added units (fix122d point 5).
+    the added units in `quantity`. Screens show the amount for those added units.
     """
     if statement_units is None or statement_units <= Decimal("0"):
         return amount
@@ -1948,7 +1948,7 @@ def _mismatch_value(ledger, row) -> Decimal | None:
     scope: dict[str, object] = {}
     if inst is not None and inst.kind == "custom":
         # Price the mismatch in the same holding scope as the holding: per account without an
-        # ISIN, per person with one (Review B finding 2).
+        # ISIN, per person with one.
         if inst.isin:
             scope = {
                 "pan": getattr(row, "owner_pan", None),

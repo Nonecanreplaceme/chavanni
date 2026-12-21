@@ -1,0 +1,1 @@
+"""Test collection: frontend."""

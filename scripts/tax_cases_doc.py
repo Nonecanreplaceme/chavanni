@@ -281,8 +281,8 @@ def render_document(fixtures_dir: Path = DEFAULT_FIXTURES, rules_doc: Path = DEF
         "them.** All people, PANs, accounts and instruments are made up.",
         "",
         "The same JSON files under `tests/fixtures/tax_cases/` are loaded into an empty database "
-        "and checked by `tests/test_tax_cases.py`; the independent calculator in "
-        "`tests/tax_calculator.py` is checked against them too. This page is generated from those "
+        "and checked by `tests/tax/test_tax_cases.py`; the independent calculator in "
+        "`tests/support/independent_tax_calculator.py` is checked against them too. This page is generated from those "
         "files by `uv run python scripts/tax_cases_doc.py`; edit the JSON files, not this page.",
         "",
         "## Contents",

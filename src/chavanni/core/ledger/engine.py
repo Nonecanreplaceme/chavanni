@@ -4092,7 +4092,7 @@ def _solve_demat_balances(
     effects: list[BonusEffect],
     statement_dates: Mapping[int, date] | None = None,
 ) -> dict[int, tuple[Decimal, Decimal, Decimal]]:
-    """Work out every demat statement balance on one day together (fix122c rule 2)."""
+    """Work out every demat statement balance on one day together."""
     decisions: dict[int, tuple[Decimal, Decimal, Decimal]] = {}
     by_account: dict[int, list[LedgerEvent]] = defaultdict(list)
     for ev in day_events:
@@ -5225,7 +5225,7 @@ def _replay_core(
             continue
         grouped_events[(ev.account_id, ev.instrument_id)].append(ev)
     # Accounts with a statement snapshot but no event yet (a detailed CAS balance) still take part
-    # in the group: replaying their balance lets covering folios move lots (fix122d point 3).
+    # in the group: replaying their balance lets covering folios move lots.
     for snap in ledger.snapshots:
         if snap.as_of > cutoff:
             continue
@@ -5739,7 +5739,7 @@ def _replay_core(
         # Detailed CAS statements have closing balance snapshots but no opening-balance events.
         # Replay those balances too (only in memory) so covering folios move lots to the more
         # exact folio and a duplicate transaction does not depend on which file came first
-        # (fix122d point 3). Summary balances already have their opening event and are skipped.
+        #. Summary balances already have their opening event and are skipped.
         existing_statement_keys = {
             (ev.account_id, ev.instrument_id, ev.printed_date or ev.trade_date)
             for ev in events_all
@@ -5790,7 +5790,7 @@ def _replay_core(
                 )
             )
         # A complete depository CAS lists every share of every demat account in it; an account in
-        # the list without this share has a balance of 0 on that date (fix122d point 1). The zero
+        # the list without this share has a balance of 0 on that date. The zero
         # participates in the same-day solve and never removes units by itself.
         for listed in ledger.statement_account_lists:
             if (
@@ -6773,7 +6773,7 @@ def _replay_core(
                         "SWITCH_OUT_MERGER",
                     ):
                         # A redemption or switch-out in a more exact folio can use the lots of the
-                        # less exact folios that cover it (fix122d point 3 / note B-2).
+                        # less exact folios that cover it.
                         target_acc = ledger.accounts[aid]
                         target_exact = folio_exactness(target_acc.external_id)
                         donors = [
@@ -7370,7 +7370,7 @@ def _replay_with_links(
     opening_adjustments: dict[int, tuple[Decimal, Decimal]] | None = None,
     carry_moves: bool = True,
 ) -> tuple[ReplayResult, dict[tuple[int, int], list[Checkpoint]]]:
-    """Replay with statement cut points resolved against settlement and holidays (fix122d point 2)."""
+    """Replay with statement cut points resolved against settlement and holidays."""
     plan = _build_statement_cut_plan(ledger, cutoff, links)
     schedule = dict(plan.schedule)
     nps_passes = _nps_replay_passes(ledger)
@@ -8221,7 +8221,7 @@ def _replay(
     carry_moves: bool = True,
     verify_links: bool = True,
 ) -> tuple[ReplayResult, dict[tuple[int, int], list[Checkpoint]]]:
-    """Replay with statement cut points and unknown demat links (fix122d point 2, issue #154)."""
+    """Replay with statement cut points and unknown demat links (issue #154)."""
     base_links = account_links(ledger)
     baseline, baseline_cp = _replay_with_links(
         ledger,
@@ -9614,7 +9614,7 @@ def compute_reconcile(
         return acc is not None and acc.status != "superseded" and acc.superseded_by is None
 
     # A complete depository CAS listing a demat account without a share gives that account a
-    # balance of 0 on the statement date (fix122d point 1). Use it as the account's latest
+    # balance of 0 on the statement date. Use it as the account's latest
     # balance when it is not older than the snapshot already known.
     touched_pairs: set[tuple[int, int]] = {
         (sn.account_id, sn.instrument_id) for sn in ledger.snapshots
@@ -9651,7 +9651,7 @@ def compute_reconcile(
             )
 
     # Complete CAS files of a person/depository, to tell when an older balance's demat is not in
-    # the later statement at all (fix122d point 1): such a row cannot say "match".
+    # the later statement at all: such a row cannot say "match".
     cas_files: dict[int, tuple[date, set[int]]] = {}
     for listed in ledger.statement_account_lists:
         if not listed.complete or listed.source_kind not in ("cas_cdsl", "cas_nsdl"):
