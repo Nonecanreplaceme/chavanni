@@ -2,7 +2,7 @@
 
 Notable, user-readable changes for each Chavanni release, newest first. Each version's section is also used as the GitHub Release notes.
 
-## [Unreleased]
+## [0.3.3] - 2026-12-21
 
 ### Changed
 - Redesigned the manual transaction form so asset kind and event type come first, catalog search appears only for market assets, and the fields shown match the selected asset and event.
