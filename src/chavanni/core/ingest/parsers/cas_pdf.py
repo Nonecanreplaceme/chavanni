@@ -38,6 +38,7 @@ from chavanni.core.ledger.disclosure_rows import isin_security_kind
 from chavanni.core.ledger.models import is_etf_instrument
 
 PARSER_VERSION = "cas-v3"
+_FOF_NAME_RE = re.compile(r"\b(?:fof|fund\s+of\s+funds?|fund-of-funds?|feeder)\b", re.IGNORECASE)
 
 TXN_MAP: dict[str, str] = {
     "PURCHASE": "BUY",
@@ -342,17 +343,24 @@ def _parse_demat_cas(cas_data: dict[str, Any], file_type: str) -> ParsedStatemen
                     amfi = str(mf.get("amfi") or "").strip() or None
                     scheme_type = mf.get("type") or None
                     rows = isin_db.direct_isin_lookup(isin)
+                    etf_name = name
+                    known_fof = False
                     if rows:
                         amfi = amfi or str(rows[0]["amfi_code"] or "") or None
                         scheme_type = scheme_type or rows[0]["type"]
+                        local_name = str(rows[0]["name"] or name)
+                        known_fof = bool(_FOF_NAME_RE.search(local_name))
+                        etf_name = f"{local_name} {name}" if name and name != local_name else local_name
                     plan_t, opt_t = _infer_plan_option(name)
                     if isin not in instruments:
                         inst_kind = kind_for_isin(
                             "etf"
                             if is_etf_instrument(
                                 kind="mutual_fund",
-                                name=name,
+                                name=etf_name,
                                 category=scheme_type,
+                                isin=isin,
+                                allow_plain_index_name=not rows,
                             )
                             else "mutual_fund",
                             isin,
@@ -368,6 +376,7 @@ def _parse_demat_cas(cas_data: dict[str, Any], file_type: str) -> ParsedStatemen
                             category=scheme_type,
                             plan_type=plan_t,
                             option_type=opt_t,
+                            metadata={"fund_of_funds": True} if known_fof else {},
                         )
 
                     folio_ext = normalize_folio(str(mf.get("folio") or "")) or "SOA-MF"
@@ -440,19 +449,30 @@ def _parse_demat_cas(cas_data: dict[str, Any], file_type: str) -> ParsedStatemen
                 if (dp_id or client_id)
                 else (acc_name or "DEMAT")
             )
+            holdings_sum = (
+                sum((abs(_dec(row.get("value"))) for row in equities), Decimal("0"))
+                + sum((abs(_dec(row.get("value"))) for row in mutual_funds), Decimal("0"))
+                + sum((abs(_dec(row.get("value"))) for row in bonds), Decimal("0"))
+            )
+            reported_balance = abs(_dec(acc.get("balance")))
             if source_kind == "cas_nsdl" or inst_label == "NSDL":
-                holdings_sum = (
-                    sum((abs(_dec(row.get("value"))) for row in equities), Decimal("0"))
-                    + sum((abs(_dec(row.get("value"))) for row in mutual_funds), Decimal("0"))
-                    + sum((abs(_dec(row.get("value"))) for row in bonds), Decimal("0"))
-                )
-                reported_balance = abs(_dec(acc.get("balance")))
                 if reported_balance - holdings_sum > Decimal("1.00"):
                     warnings.append(
                         f"{inst_label} Demat Account ({acc_name or ext_id}): the holdings read "
                         f"add up to ₹{holdings_sum} but the statement total is ₹{reported_balance}. "
                         "A holding row or a whole section may not have been read."
                     )
+            elif (
+                not equities
+                and not mutual_funds
+                and not bonds
+                and reported_balance > Decimal("1.00")
+            ):
+                warnings.append(
+                    f"{inst_label} Demat Account ({acc_name or ext_id}): the statement reports "
+                    f"₹{reported_balance} but no holdings rows were read. "
+                    "A holding row or a whole section may not have been read."
+                )
             acc_key = account_key("demat", inst_label, ext_id)
             if acc_key not in accounts_by_key:
                 accounts_by_key[acc_key] = ParsedAccount(
@@ -547,17 +567,24 @@ def _parse_demat_cas(cas_data: dict[str, Any], file_type: str) -> ParsedStatemen
                 amfi = str(mf.get("amfi") or "").strip() or None
                 scheme_type = mf.get("type") or None
                 rows = isin_db.direct_isin_lookup(isin)
+                etf_name = name
+                known_fof = False
                 if rows:
                     amfi = amfi or str(rows[0]["amfi_code"] or "") or None
                     scheme_type = scheme_type or rows[0]["type"]
+                    local_name = str(rows[0]["name"] or name)
+                    known_fof = bool(_FOF_NAME_RE.search(local_name))
+                    etf_name = f"{local_name} {name}" if name and name != local_name else local_name
                 plan_t, opt_t = _infer_plan_option(name)
                 if isin not in instruments:
                     inst_kind = kind_for_isin(
                         "etf"
                         if is_etf_instrument(
                             kind="mutual_fund",
-                            name=name,
+                            name=etf_name,
                             category=scheme_type,
+                            isin=isin,
+                            allow_plain_index_name=not rows,
                         )
                         else "mutual_fund",
                         isin,
@@ -573,6 +600,7 @@ def _parse_demat_cas(cas_data: dict[str, Any], file_type: str) -> ParsedStatemen
                         category=scheme_type,
                         plan_type=plan_t,
                         option_type=opt_t,
+                        metadata={"fund_of_funds": True} if known_fof else {},
                     )
                 qty = abs(_dec(mf.get("balance")))
                 nav = abs(_dec(mf.get("nav")))
@@ -697,6 +725,20 @@ def _parse_demat_cas(cas_data: dict[str, Any], file_type: str) -> ParsedStatemen
                     )
 
     nps = cas_data.get("nps") or {}
+    nps_schemes = nps.get("schemes") if isinstance(nps, dict) else None
+    if not accounts_by_key:
+        issuer = "CDSL" if source_kind == "cas_cdsl" else "NSDL"
+        if nps_schemes:
+            raise IngestionError(
+                f"This {issuer} CAS PDF contains only NPS holdings. "
+                "NPS holdings in a depositary CAS are not supported yet."
+            )
+        raise IngestionError(
+            f"Could not read any accounts or holdings from this {issuer} CAS PDF. "
+            "Its layout may not be supported, or its holdings pages could not be read. "
+            "Download the statement again or import a CSV/tradebook instead."
+        )
+
     if isinstance(nps, dict) and (nps.get("schemes") or []):
         warnings.append(
             f"NPS holdings ({len(nps['schemes'])} schemes) detected in Demat CAS; "
@@ -887,11 +929,19 @@ def _parse_cas_pdf_local(data: bytes, *, password: str | None = None) -> ParsedS
                 amfi = str(scheme.get("amfi")).strip() if scheme.get("amfi") else None
                 scheme_type = scheme.get("type") or None
 
-                if isin and (not amfi or not scheme_type):
-                    rows = isin_db.direct_isin_lookup(isin)
-                    if rows:
-                        amfi = amfi or str(rows[0]["amfi_code"] or "") or None
-                        scheme_type = scheme_type or rows[0]["type"]
+                rows = isin_db.direct_isin_lookup(isin) if isin else []
+                etf_name = scheme_name
+                known_fof = False
+                if rows:
+                    amfi = amfi or str(rows[0]["amfi_code"] or "") or None
+                    scheme_type = scheme_type or rows[0]["type"]
+                    local_name = str(rows[0]["name"] or scheme_name)
+                    known_fof = bool(_FOF_NAME_RE.search(local_name))
+                    etf_name = (
+                        f"{local_name} {scheme_name}"
+                        if scheme_name and scheme_name != local_name
+                        else local_name
+                    )
 
                 if not isin and not amfi and not scheme_name:
                     warnings.append(f"Skipped unnamed scheme without ISIN/AMFI in folio {folio_no}.")
@@ -903,8 +953,10 @@ def _parse_cas_pdf_local(data: bytes, *, password: str | None = None) -> ParsedS
                         "etf"
                         if is_etf_instrument(
                             kind="mutual_fund",
-                            name=scheme_name,
+                            name=etf_name,
                             category=scheme_type,
+                            isin=isin,
+                            allow_plain_index_name=not rows,
                         )
                         else "mutual_fund",
                         isin,
@@ -921,6 +973,7 @@ def _parse_cas_pdf_local(data: bytes, *, password: str | None = None) -> ParsedS
                         category=scheme_type,
                         plan_type=plan_type,
                         option_type=option_type,
+                        metadata={"fund_of_funds": True} if known_fof else {},
                     )
 
                 txns = scheme.get("transactions") or []

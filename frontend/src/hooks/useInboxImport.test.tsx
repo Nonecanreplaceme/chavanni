@@ -52,6 +52,27 @@ async function opened(detected: string | null) {
   return { hook, sentPan };
 }
 
+describe("fresh database detected PAN", () => {
+  it("does not mark the PAN from the file as a manual custom PAN account", async () => {
+    const onPreview = vi.fn(async (_form: FormData) => previewOf(ASHA));
+    const hook = renderHook(() =>
+      useInboxImport({
+        onPreview,
+        onCommit: vi.fn(),
+        onBatchComplete: vi.fn(),
+        onRereadImport: vi.fn(),
+        pans: [],
+      } as unknown as Parameters<typeof useInboxImport>[0])
+    );
+    act(() => hook.result.current.addFiles([new File(["x"], "fresh.csv")]));
+    await act(async () =>
+      hook.result.current.handlePreview({ preventDefault: () => {} } as React.FormEvent)
+    );
+    expect(hook.result.current.panMap[`${KEY}|${ASHA}`]).toBe(ASHA);
+    expect(hook.result.current.customPanAccounts).toEqual({});
+  });
+});
+
 describe("linking a file to an existing account", () => {
   it("brings back the PAN of the file when the link is taken back", async () => {
     const card = `${KEY}|${ASHA}`;

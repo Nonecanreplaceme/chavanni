@@ -1,8 +1,8 @@
 import { CheckCircle2, ChevronDown, ChevronRight, Eye, EyeOff } from "lucide-react";
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { accountNameWithOwner, maskPan, panOptionLabel } from "../../lib/pan";
 import type { InboxImportState } from "../../hooks/useInboxImport";
-import { cardKey, type AccountDto, type PanDto } from "../../lib/inbox";
+import { PAN_PATTERN, cardKey, type AccountDto, type PanDto } from "../../lib/inbox";
 import { InboxPreviewItem } from "./InboxPreviewItem";
 import { sourceKindLabel } from "../../lib/sourceLabels";
 import { maskPanText } from "../../lib/pan";
@@ -13,12 +13,54 @@ export const InboxPreview: React.FC<{
   accounts: AccountDto[];
   privacy: boolean;
 }> = ({ s, pans, accounts, privacy }) => {
-  const { accountErrors = {}, accountOverrides, batchItems, choosePan, committableItems, committing, commitBlockedReason = "", confirmLostEdits, customPanAccounts, diffFilter, expandedIds, failedPreviewCount, handleCommit, linkAccount, lostEditMessages, mergedAccounts, missingPoints, needsLostEditConfirmation, panIdFor, panMap, previewFocusTick, previewing, previewReady, rereadHasChanges, rereadNothingChanges, repreviewWithPanMap, revealedPanInputs, setAnswers, setConfirmLostEdits, setCustomPanAccounts, setDiffFilter, setExpandedIds, setRevealedPanInputs, totalCommitCount, totalConflicts, totalSkippedBefore, totalDups, totalNew, totalQuestions, totalSettles, totalSnaps } = s;
+  const { accountErrors = {}, accountOverrides, batchItems, choosePan, choosePanForAccounts, committableItems, committing, commitBlockedReason = "", confirmLostEdits, customPanAccounts, diffFilter, expandedIds, failedPreviewCount, handleCommit, linkAccount, lostEditMessages, mergedAccounts, missingPoints, needsLostEditConfirmation, panIdFor, panMap, previewFocusTick, previewing, previewReady, rereadHasChanges, rereadNothingChanges, repreviewWithPanMap, revealedPanInputs, setAnswers, setConfirmLostEdits, setCustomPanAccounts, setDiffFilter, setExpandedIds, setRevealedPanInputs, totalCommitCount, totalConflicts, totalSkippedBefore, totalDups, totalNew, totalQuestions, totalSettles, totalSnaps } = s;
   const previewNotReady = previewReady === false;
   const previewHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const firstMissingRef = useRef<HTMLLIElement | null>(null);
   const missingCountRef = useRef(missingPoints.length);
   missingCountRef.current = missingPoints.length;
+  const [sharedPan, setSharedPan] = useState("");
+
+  const pendingSharedAccounts = mergedAccounts.filter((acc) => {
+    const key = cardKey(acc);
+    const panValue = panMap[key] || "";
+    const validTypedPan = PAN_PATTERN.test(panValue) ? panValue : "";
+    const knownPan =
+      validTypedPan ||
+      acc.existing_pan ||
+      acc.detected_pan ||
+      acc.confirmed_pan;
+    return (
+      acc.pan_required &&
+      !acc.owner_conflict &&
+      !acc.owner_choice_required &&
+      !acc.linked_account_without_pan &&
+      !customPanAccounts[key] &&
+      !knownPan
+    );
+  });
+  const pendingSharedKeys = new Set(pendingSharedAccounts.map(cardKey));
+  const pendingSourceIds = new Set(
+    batchItems
+      .filter((it) =>
+        (it.preview?.unconfirmed_accounts ?? []).some((a) =>
+          pendingSharedKeys.has(cardKey(a))
+        )
+      )
+      .map((it) => it.id)
+  );
+  const shareOnePan =
+    pans.length === 0 &&
+    pendingSharedAccounts.length > 1 &&
+    pendingSourceIds.size === 1;
+  const sharedKeys = shareOnePan ? pendingSharedKeys : new Set<string>();
+  const applySharedPan = () => {
+    const clean = sharedPan.trim().toUpperCase();
+    if (!PAN_PATTERN.test(clean) || sharedKeys.size === 0) return;
+    const nextMap = choosePanForAccounts([...sharedKeys], clean);
+    setSharedPan("");
+    void repreviewWithPanMap(nextMap);
+  };
   useEffect(() => {
     if (!previewFocusTick) return;
     if (missingCountRef.current > 0 && firstMissingRef.current) {
@@ -164,11 +206,96 @@ export const InboxPreview: React.FC<{
 
               {mergedAccounts.length > 0 && (
                 <div className="space-y-2">
-                  <h3 className="text-[13px] font-semibold">Whose account is this?</h3>
+                  <h3 className="text-[13px] font-semibold">
+                    {mergedAccounts.some((acc) => {
+                      const key = cardKey(acc);
+                      const rawPan = panMap[key] || "";
+                      const known =
+                        (PAN_PATTERN.test(rawPan) ? rawPan : "") ||
+                        acc.existing_pan ||
+                        acc.detected_pan ||
+                        acc.confirmed_pan;
+                      return (
+                        (acc.pan_required && !known) ||
+                        acc.linked_account_without_pan ||
+                        acc.owner_choice_required ||
+                        acc.owner_conflict ||
+                        !known ||
+                        pans.length > 0 ||
+                        !!customPanAccounts[key]
+                      );
+                    })
+                      ? "Whose account is this?"
+                      : "Accounts in this file"}
+                  </h3>
+                  {shareOnePan && (
+                    <div className="p-3 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] space-y-2">
+                      <div className="text-[12px] font-semibold">
+                        One PAN for {pendingSharedAccounts.length} accounts in this file
+                      </div>
+                      <div className="text-[11px] text-[var(--cv-ink-muted)]">
+                        Enter it once and apply it to every account that still needs a PAN; you can change one account later.
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          aria-label="PAN for all accounts in this file"
+                          autoComplete="off"
+                          value={sharedPan}
+                          onChange={(e) => setSharedPan(e.target.value.toUpperCase())}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              applySharedPan();
+                            }
+                          }}
+                          type={privacy ? "password" : "text"}
+                          placeholder="ABCDE1234F"
+                          className="w-32 px-2 py-1 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface-raised)] font-mono-code text-[12px]"
+                        />
+                        <button
+                          type="button"
+                          disabled={
+                            !PAN_PATTERN.test(sharedPan.trim().toUpperCase()) ||
+                            previewing ||
+                            committing
+                          }
+                          onClick={applySharedPan}
+                          className="inline-flex items-center justify-center min-h-6 px-2 rounded-[2px] bg-[var(--cv-accent)] hover:bg-[var(--cv-accent-hover)] text-[var(--cv-accent-ink)] text-[11px] font-semibold disabled:opacity-50"
+                        >
+                          Use for all
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {mergedAccounts.map((acc) => {
                       const key = cardKey(acc);
-                      const isCustom = !!customPanAccounts[key] || pans.length === 0;
+                      const panValue = panMap[key] || "";
+                      const panValid = PAN_PATTERN.test(panValue);
+                      const knownPan =
+                        (panValid ? panValue : "") ||
+                        acc.existing_pan ||
+                        acc.detected_pan ||
+                        acc.confirmed_pan;
+                      const needsPanAnswer =
+                        (acc.pan_required && !knownPan) ||
+                        acc.linked_account_without_pan ||
+                        acc.owner_choice_required ||
+                        acc.owner_conflict;
+                      const sharedPending = sharedKeys.has(key) && !customPanAccounts[key];
+                      const isCustom =
+                        !!customPanAccounts[key] ||
+                        pans.length === 0 ||
+                        (!!panValue && !pans.some((p) => p.pan === panValue));
+                      const showPanControl =
+                        (needsPanAnswer ||
+                          !knownPan ||
+                          pans.length > 0 ||
+                          !!customPanAccounts[key]) &&
+                        !sharedPending;
+                      const basePan =
+                        acc.existing_pan || acc.detected_pan || acc.confirmed_pan;
+                      const panChosen = panValid && panValue !== basePan;
                       return (
                         <div
                           key={key}
@@ -179,7 +306,7 @@ export const InboxPreview: React.FC<{
                               <div className="text-[13px] font-semibold break-words">
                                 {accountNameWithOwner(
                                   `${acc.institution} · ${acc.external_id}`,
-                                  panMap[key] ||
+                                  (panValid ? panValue : "") ||
                                     (acc.owner_choice_required ? "" : acc.existing_pan) ||
                                     acc.detected_pan ||
                                     acc.confirmed_pan
@@ -190,9 +317,17 @@ export const InboxPreview: React.FC<{
                                   ? "Secondary joint copy (skipped)"
                                   : acc.owner_choice_required
                                   ? "Choose whose file this is"
-                                  : acc.needs_confirmation
+                                  : sharedPending
+                                  ? "Use the shared PAN above"
+                                  : needsPanAnswer
                                   ? "Confirm PAN before commit"
-                                  : "Matched existing PAN"}
+                                  : panChosen
+                                  ? "PAN chosen before commit"
+                                  : acc.existing_pan
+                                  ? "Matched existing PAN"
+                                  : acc.detected_pan
+                                  ? "PAN detected in file"
+                                  : "PAN confirmed"}
                               </div>
                               {batchItems.length > 1 && (
                                 <div className="text-[11px] text-[var(--cv-ink-muted)] break-all">
@@ -211,7 +346,22 @@ export const InboxPreview: React.FC<{
                                 </div>
                               )}
                             </div>
-                            {!isCustom ? (
+                            {!showPanControl ? (
+                              <button
+                                type="button"
+                                disabled={previewing || committing}
+                                onClick={() =>
+                                  setCustomPanAccounts((p) => ({
+                                    ...p,
+                                    [key]: true,
+                                  }))
+                                }
+                                aria-label={`Change PAN for ${acc.institution} ${acc.external_id}`}
+                                className="inline-flex items-center justify-center min-h-6 px-1.5 rounded-[2px] text-[11px] text-[var(--cv-accent)] hover:underline disabled:opacity-50"
+                              >
+                                Change
+                              </button>
+                            ) : !isCustom ? (
                               <select
                                 aria-label={`PAN for ${acc.institution} ${acc.external_id}`}
                                 disabled={previewing || committing}

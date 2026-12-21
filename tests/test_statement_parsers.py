@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import openpyxl
+import pytest
 from casparser.enums import CASFileType, FileType, TransactionType
 from casparser.types import (
     Bond,
@@ -1127,4 +1128,209 @@ def test_zerodha_csv_spaced_headers_and_xls_error(tmp_path: Path) -> None:
             assert ".xlsx" in str(exc)
     finally:
         conn.close()
+
+
+def test_demat_cas_with_no_readable_accounts_is_refused() -> None:
+    empty_nsdl = NSDLCASData(
+        statement_period=StatementPeriod(**{"from": "01-Jan-2022", "to": "31-Jan-2022"}),
+        investor_info=InvestorInfo(
+            name="Test Investor",
+            email="test@example.com",
+            address="Test Address",
+            mobile="9999999999",
+        ),
+        file_type=FileType.NSDL,
+        accounts=[],
+    )
+    with patch(
+        "chavanni.core.ingest.parsers.cas_pdf.casparser.read_cas_pdf",
+        return_value=empty_nsdl,
+    ):
+        with pytest.raises(
+            IngestionError,
+            match="Could not read any accounts or holdings from this NSDL CAS PDF",
+        ):
+            parse_cas_pdf(b"%PDF-1.4 empty nsdl")
+
+
+def test_demat_cas_fof_is_not_misclassified_as_etf_from_truncated_name(tmp_path: Path) -> None:
+    cfg = Config.load(data_dir=tmp_path / "data", config_dir=tmp_path / "cfg")
+    cfg.ensure_dirs()
+    migrate(cfg.db_path)
+    conn = connect_rw(cfg.db_path)
+    data = NSDLCASData(
+        statement_period=StatementPeriod(**{"from": "01-Nov-2026", "to": "30-Nov-2026"}),
+        investor_info=InvestorInfo(
+            name="Test Investor",
+            email="test@example.com",
+            address="Test Address",
+            mobile="9999999999",
+        ),
+        file_type=FileType.CDSL,
+        accounts=[
+            DematAccount(
+                name="Test Broker",
+                type="CDSL Demat Account",
+                dp_id="12081600",
+                client_id="12345678",
+                folios=1,
+                balance=Decimal("2000"),
+                owners=[DematOwner(name="Test Investor", PAN="ABCDE1234F")],
+                equities=[],
+                mutual_funds=[
+                    MutualFund(
+                        name="MOTILAL OSWAL NASDAQ 100",
+                        isin="INF247L01718",
+                        balance=Decimal("10"),
+                        nav=Decimal("100"),
+                        value=Decimal("1000"),
+                    ),
+                    MutualFund(
+                        name="MOTILAL OSWAL NASDAQ 100 ETF",
+                        isin="INF247L01700",
+                        balance=Decimal("10"),
+                        nav=Decimal("100"),
+                        value=Decimal("1000"),
+                    ),
+                ],
+                bonds=[],
+            )
+        ],
+    )
+    with patch(
+        "chavanni.core.ingest.parsers.cas_pdf.casparser.read_cas_pdf",
+        return_value=data,
+    ):
+        raw = b"%PDF-1.4 cdsl fof"
+        prev = preview_import(conn, raw, "cdsl_fof.pdf")
+        commit_import(
+            conn,
+            cfg,
+            prev,
+            raw,
+            pan_confirmations={u.account_key: "ABCDE1234F" for u in prev.unconfirmed_accounts},
+        )
+    ledger = load_ledger(conn)
+    insts = [
+        i
+        for i in ledger.instruments.values()
+        if i.isin in ("INF247L01718", "INF247L01700")
+    ]
+    assert len(insts) == 2
+    assert all(i.kind == "mutual_fund" and i.effective_kind == "mutual_fund" for i in insts)
+    conn.close()
+
+
+def test_cams_cas_uses_known_isin_name_over_truncated_scheme_even_with_metadata() -> None:
+    cams = CASData(
+        statement_period=StatementPeriod(**{"from": "01-Nov-2026", "to": "30-Nov-2026"}),
+        investor_info=InvestorInfo(
+            name="Test Investor",
+            email="test@example.com",
+            address="Test Address",
+            mobile="9999999999",
+        ),
+        cas_type=CASFileType.DETAILED,
+        file_type=FileType.CAMS,
+        folios=[
+            Folio(
+                folio="12345678/0",
+                amc="Motilal Oswal Mutual Fund",
+                PAN="ABCDE1234F",
+                schemes=[
+                    Scheme(
+                        scheme="MOTILAL OSWAL NASDAQ 100",
+                        rta_code="MOTILAL OSWAL NASDAQ 100",
+                        rta="CAMS",
+                        isin="INF247L01718",
+                        amfi="145552",
+                        type="DEBT",
+                        open=Decimal("0"),
+                        close=Decimal("10"),
+                        close_calculated=Decimal("10"),
+                        valuation=SchemeValuation(
+                            date="30-Nov-2026",
+                            nav=Decimal("100"),
+                            cost=Decimal("1000"),
+                            value=Decimal("1000"),
+                        ),
+                        transactions=[],
+                    )
+                ],
+            )
+        ],
+    )
+    with patch(
+        "chavanni.core.ingest.parsers.cas_pdf.casparser.read_cas_pdf",
+        return_value=cams,
+    ):
+        parsed = parse_cas_pdf(b"%PDF-1.4 cams fof")
+    inst = parsed.instruments["INF247L01718"]
+    assert inst.kind == "mutual_fund"
+
+
+def test_cdsl_account_with_balance_but_no_holdings_warns() -> None:
+    data = NSDLCASData(
+        statement_period=StatementPeriod(**{"from": "01-Nov-2026", "to": "30-Nov-2026"}),
+        investor_info=InvestorInfo(
+            name="Test Investor",
+            email="test@example.com",
+            address="Test Address",
+            mobile="9999999999",
+        ),
+        file_type=FileType.CDSL,
+        accounts=[
+            DematAccount(
+                name="Test Broker",
+                type="CDSL Demat Account",
+                dp_id="12081600",
+                client_id="12345678",
+                folios=1,
+                balance=Decimal("1000"),
+                owners=[DematOwner(name="Test Investor", PAN="ABCDE1234F")],
+                equities=[],
+                mutual_funds=[],
+                bonds=[],
+            )
+        ],
+    )
+    with patch(
+        "chavanni.core.ingest.parsers.cas_pdf.casparser.read_cas_pdf",
+        return_value=data,
+    ):
+        parsed = parse_cas_pdf(b"%PDF-1.4 cdsl empty holdings")
+    assert any("no holdings rows were read" in w for w in parsed.warnings)
+
+
+def test_demat_cas_with_only_nps_holdings_is_refused_plainly() -> None:
+    nps_only = NSDLCASData(
+        statement_period=StatementPeriod(**{"from": "01-Jan-2022", "to": "31-Jan-2022"}),
+        investor_info=InvestorInfo(
+            name="Test Investor",
+            email="test@example.com",
+            address="Test Address",
+            mobile="9999999999",
+        ),
+        file_type=FileType.NSDL,
+        accounts=[],
+        nps=NPSAccount(
+            pran="110000000041",
+            nps_sp="PROT",
+            value=Decimal("1000"),
+            schemes=[
+                NPSScheme(
+                    scheme="Test Pension Tier I Scheme E",
+                    units=Decimal("10"),
+                    nav=Decimal("100"),
+                    value=Decimal("1000"),
+                )
+            ],
+        ),
+    )
+    with patch(
+        "chavanni.core.ingest.parsers.cas_pdf.casparser.read_cas_pdf",
+        return_value=nps_only,
+    ):
+        with pytest.raises(IngestionError, match="contains only NPS holdings"):
+            parse_cas_pdf(b"%PDF-1.4 nps only")
 

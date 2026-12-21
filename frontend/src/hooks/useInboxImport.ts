@@ -424,20 +424,30 @@ export function useInboxImport({
     return repreviewStateRef.current.promise;
   };
 
-  // A PAN the user picks also counts after a link is taken back.
-  const choosePan = (accountKey: string, pan: string) => {
+  const choosePanForAccounts = (accountKeys: string[], pan: string) => {
     bumpPreviewState();
-    const nextMap = { ...panMap, [accountKey]: pan };
+    const keys = new Set(accountKeys);
+    const nextMap = { ...panMap };
+    for (const key of keys) nextMap[key] = pan;
     setPanMap(nextMap);
     setAccountErrors((prev) => {
-      if (!(accountKey in prev)) return prev;
+      if (![...keys].some((key) => key in prev)) return prev;
       const next = { ...prev };
-      delete next[accountKey];
+      for (const key of keys) delete next[key];
       return next;
     });
-    if (accountKey in panBeforeLink) setPanBeforeLink({ ...panBeforeLink, [accountKey]: pan });
+    setPanBeforeLink((prev) => {
+      if (![...keys].some((key) => key in prev)) return prev;
+      const next = { ...prev };
+      for (const key of keys) if (key in next) next[key] = pan;
+      return next;
+    });
     return nextMap;
   };
+
+  // A PAN the user picks also counts after a link is taken back.
+  const choosePan = (accountKey: string, pan: string) =>
+    choosePanForAccounts([accountKey], pan);
 
   // Linking uses the PAN of the linked account's owner. Going back to "Auto" brings back the PAN
   // the file or the user gave, so a tried link never moves the file to somebody else.
@@ -573,7 +583,9 @@ export function useInboxImport({
           : panMap[key] ??
             (acc.existing_pan || acc.detected_pan || (pans.length === 1 ? pans[0].pan : ""));
       filled.panMap[key] = pan;
-      if (pan && !(key in panMap) && !pans.some((p) => p.pan === pan)) filled.customPan[key] = true;
+      if (pan && pans.length > 0 && !(key in panMap) && !pans.some((p) => p.pan === pan)) {
+        filled.customPan[key] = true;
+      }
     }
     return { res, filled };
   };
@@ -814,7 +826,7 @@ export function useInboxImport({
                     acc.detected_pan ||
                     (pans.length === 1 ? pans[0].pan : "");
               nextPanMap[cardKey(acc)] = candidate;
-              if (candidate && !pans.some((p) => p.pan === candidate)) {
+              if (candidate && pans.length > 0 && !pans.some((p) => p.pan === candidate)) {
                 nextCustomPan[cardKey(acc)] = true;
               }
             }
@@ -904,7 +916,7 @@ export function useInboxImport({
             ? ""
             : acc.confirmed_pan || acc.existing_pan || acc.detected_pan || "";
         nextPanMap[cardKey(acc)] = candidate;
-        if (candidate && !pans.some((p) => p.pan === candidate)) {
+        if (candidate && pans.length > 0 && !pans.some((p) => p.pan === candidate)) {
           nextCustomPan[cardKey(acc)] = true;
         }
       }
@@ -1358,6 +1370,7 @@ export function useInboxImport({
     repreviewWithPanMap,
     setAnswers,
     choosePan,
+    choosePanForAccounts,
     linkAccount,
     addFiles,
     removeFile,

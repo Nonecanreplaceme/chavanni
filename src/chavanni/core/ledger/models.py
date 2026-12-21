@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
@@ -32,6 +33,19 @@ def bonus_lot_id(action_id: int, account_id: int) -> int:
 _FOF_RE = re.compile(r"\b(?:fof|fund\s+of\s+funds?|fund-of-funds?|feeder)\b", re.IGNORECASE)
 _ETF_WORD_RE = re.compile(r"\b(?:etfs?|exchange\s+traded)\b", re.IGNORECASE)
 _BEES_NAME_RE = re.compile(r"(?:\bbees\b|[a-z0-9]bees\b)", re.IGNORECASE)
+# Depository statements can print a truncated ETF name without the word "ETF"
+# ("MOTILAL OSWAL NASDAQ 100"), and the offline ISIN list may not know a newer fund.
+# Only use an index/commodity name as a fallback when no ordinary-fund marker is present.
+_PLAIN_ETF_INDEX_RE = re.compile(
+    r"\b(?:nifty(?:\s*\d+)?|sensex(?:\s*\d+)?|nasdaq(?:\s*100)?|s&p\s*500|"
+    r"msci\s+[a-z0-9+]+|hang\s+seng|bharat\s+bond|gold|silver|liquid|gilt|overnight)\b",
+    re.IGNORECASE,
+)
+_PLAIN_FUND_WORD_RE = re.compile(
+    r"\b(?:fund|funds|fof|scheme|plan|growth|idcw|dividend|regular|direct|"
+    r"advantage|arbitrage|hybrid|savings|retirement|children|tax|index)\b",
+    re.IGNORECASE,
+)
 _KNOWN_NSE_ETF_TICKERS: frozenset[str] = frozenset(
     {
         "MON100",
@@ -119,6 +133,7 @@ def is_etf_instrument(
     category: str | None = None,
     sub_category: str | None = None,
     isin: str | None = None,
+    allow_plain_index_name: bool = False,
 ) -> bool:
     """Return True if an instrument represents an Exchange Traded Fund (excluding FoFs).
 
@@ -144,6 +159,16 @@ def is_etf_instrument(
         t = re.sub(r"(?:-EQ|-BE|\.NS|\.BO)$", "", ticker.strip().upper())
         if t in _KNOWN_NSE_ETF_TICKERS or t.endswith(("BEES", "ETF", "IETF")) or t.startswith(("SETF", "NETF", "EBBETF")):
             return True
+    if (
+        allow_plain_index_name
+        and kind == "mutual_fund"
+        and name
+        and is_fund_isin(isin)
+        and _PLAIN_ETF_INDEX_RE.search(name)
+        and not _FOF_RE.search(name)
+        and not _PLAIN_FUND_WORD_RE.search(name)
+    ):
+        return True
     return False
 
 
@@ -221,11 +246,14 @@ def effective_instrument_kind(
     name: str | None = None,
     category: str | None = None,
     sub_category: str | None = None,
+    metadata: Mapping[str, Any] | None = None,
 ) -> str:
     """The one effective kind of an instrument, from its stored kind and identifying fields."""
     if kind in ("equity", "etf", "mutual_fund", "custom") and tranche_for_isin(isin) is not None:
         return "sgb"
     if is_fof_heading(category, sub_category):
+        return "mutual_fund"
+    if isinstance(metadata, Mapping) and metadata.get("fund_of_funds") is True:
         return "mutual_fund"
     if is_etf_instrument(
         kind=kind,
@@ -300,6 +328,7 @@ class Instrument:
             name=self.name,
             category=self.category,
             sub_category=self.sub_category,
+            metadata=self.metadata,
         )
 
     @property

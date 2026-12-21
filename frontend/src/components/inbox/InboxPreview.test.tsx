@@ -1,5 +1,5 @@
-import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
 import type { BatchItem } from "../../lib/inbox";
 import type { InboxImportState } from "../../hooks/useInboxImport";
@@ -108,6 +108,7 @@ function state(batchItems: BatchItem[], panMap: Record<string, string> = {}): In
     setDiffFilter: () => {},
     setExpandedIds: () => {},
     setPanMap: () => {},
+    choosePanForAccounts: () => ({}),
     setCustomPanAccounts: () => {},
     setRevealedPanInputs: () => {},
     panIdFor: () => "",
@@ -269,6 +270,168 @@ describe("InboxPreview reread", () => {
 });
 
 describe("InboxPreview account owners", () => {
+  it("uses one shared PAN field for several accounts that all need a PAN", () => {
+    const base = {
+      institution: "Mutual Fund",
+      kind: "mf_folio",
+      detected_pan: null,
+      existing_pan: null,
+      holding_pattern: "single",
+      needs_confirmation: true,
+      is_secondary_joint_copy: false,
+      linked_account_without_pan: false,
+      owner_conflict: false,
+      owner_choice_required: false,
+      pan_required: true,
+      pan_required_message: null,
+    };
+    const accounts = [
+      { ...base, account_key: "mf_folio:Mutual Fund:11111", external_id: "11111" },
+      { ...base, account_key: "mf_folio:Mutual Fund:22222", external_id: "22222" },
+      { ...base, account_key: "mf_folio:Mutual Fund:33333", external_id: "33333" },
+    ];
+    const preview1 = preview({ unconfirmed_accounts: accounts });
+    const batch = item(preview1);
+    const s = state([batch]);
+    const chooseMany = vi.fn(() => ({}));
+    s.choosePanForAccounts = chooseMany;
+    render(<InboxPreview s={s} pans={[]} accounts={[]} privacy={false} />);
+    expect(screen.getByText("One PAN for 3 accounts in this file")).toBeTruthy();
+    expect(screen.getByLabelText("PAN for all accounts in this file")).toBeTruthy();
+    expect(screen.queryByLabelText("PAN for Mutual Fund 11111")).toBeNull();
+    const shared = screen.getByLabelText("PAN for all accounts in this file");
+    fireEvent.change(shared, { target: { value: "abcde1234f" } });
+    fireEvent.click(screen.getByRole("button", { name: "Use for all" }));
+    expect(chooseMany).toHaveBeenCalledWith(
+      [
+        "mf_folio:Mutual Fund:11111",
+        "mf_folio:Mutual Fund:22222",
+        "mf_folio:Mutual Fund:33333",
+      ],
+      "ABCDE1234F"
+    );
+  });
+
+  it("keeps the shared PAN field while a partial PAN is typed, and excludes custom accounts", () => {
+    const base = {
+      institution: "Mutual Fund",
+      kind: "mf_folio",
+      detected_pan: null,
+      existing_pan: null,
+      holding_pattern: "single",
+      needs_confirmation: true,
+      is_secondary_joint_copy: false,
+      linked_account_without_pan: false,
+      owner_conflict: false,
+      owner_choice_required: false,
+      pan_required: true,
+      pan_required_message: null,
+    };
+    const accounts = [
+      { ...base, account_key: "mf_folio:Mutual Fund:11111", external_id: "11111" },
+      { ...base, account_key: "mf_folio:Mutual Fund:22222", external_id: "22222" },
+      { ...base, account_key: "mf_folio:Mutual Fund:33333", external_id: "33333" },
+    ];
+    const s = state([item(preview({ unconfirmed_accounts: accounts }))], {
+      "mf_folio:Mutual Fund:11111": "A",
+      "mf_folio:Mutual Fund:22222": "A",
+    });
+    s.customPanAccounts = { "mf_folio:Mutual Fund:33333": true };
+    const chooseMany = vi.fn(() => ({}));
+    s.choosePanForAccounts = chooseMany;
+    render(<InboxPreview s={s} pans={[]} accounts={[]} privacy={false} />);
+    expect(screen.getByText("One PAN for 2 accounts in this file")).toBeTruthy();
+    expect(screen.getByLabelText("PAN for Mutual Fund 33333")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("PAN for all accounts in this file"), {
+      target: { value: "ABCDE1234F" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Use for all" }));
+    expect(chooseMany).toHaveBeenCalledWith(
+      ["mf_folio:Mutual Fund:11111", "mf_folio:Mutual Fund:22222"],
+      "ABCDE1234F"
+    );
+  });
+
+  it("does not show a partial PAN as chosen before commit", () => {
+    const acc = {
+      account_key: "mf_folio:Mutual Fund:11111",
+      institution: "Mutual Fund",
+      external_id: "11111",
+      kind: "mf_folio",
+      detected_pan: null,
+      existing_pan: null,
+      holding_pattern: "single",
+      needs_confirmation: true,
+      is_secondary_joint_copy: false,
+      linked_account_without_pan: false,
+      owner_conflict: false,
+      owner_choice_required: false,
+      pan_required: true,
+      pan_required_message: "Choose a PAN for Mutual Fund · 11111.",
+    };
+    const s = state([item(preview({ unconfirmed_accounts: [acc] }))], {
+      "mf_folio:Mutual Fund:11111": "AB",
+    });
+    s.customPanAccounts = { "mf_folio:Mutual Fund:11111": true };
+    render(<InboxPreview s={s} pans={[]} accounts={[]} privacy={false} />);
+    expect(screen.getByText("Confirm PAN before commit")).toBeTruthy();
+    expect(screen.queryByText("PAN chosen before commit")).toBeNull();
+  });
+
+  it("shows a detected PAN as an input when saved PANs load later", () => {
+    const acc = {
+      account_key: "demat:Manual:ACC-1",
+      institution: "Manual",
+      external_id: "ACC-1",
+      kind: "demat",
+      detected_pan: "QQQQQ1111Q",
+      existing_pan: null,
+      holding_pattern: "single",
+      needs_confirmation: true,
+      is_secondary_joint_copy: false,
+      linked_account_without_pan: false,
+      owner_conflict: false,
+      owner_choice_required: false,
+      pan_required: false,
+      pan_required_message: null,
+    };
+    const key = "demat:Manual:ACC-1|QQQQQ1111Q";
+    const s = state([item(preview({ unconfirmed_accounts: [acc] }))], { [key]: "QQQQQ1111Q" });
+    render(<InboxPreview s={s} pans={pans} accounts={[]} privacy={false} />);
+    const field = screen.getByLabelText("PAN for Manual ACC-1") as HTMLInputElement;
+    expect(field.tagName).toBe("INPUT");
+    expect(field.value).toBe("QQQQQ1111Q");
+  });
+
+  it("uses the PAN detected in the file without asking for it per account on a fresh database", () => {
+    const acc = {
+      account_key: "mf_folio:Mutual Fund:12345",
+      institution: "Mutual Fund",
+      external_id: "12345",
+      kind: "mf_folio",
+      detected_pan: "ABCDE1234F",
+      existing_pan: null,
+      holding_pattern: "single",
+      needs_confirmation: true,
+      is_secondary_joint_copy: false,
+      linked_account_without_pan: false,
+      owner_conflict: false,
+      owner_choice_required: false,
+      pan_required: false,
+      pan_required_message: null,
+    };
+    const prev = preview({ unconfirmed_accounts: [acc] });
+    const batch = item(prev);
+    const s = state([batch], { "mf_folio:Mutual Fund:12345": "ABCDE1234F" });
+    render(<InboxPreview s={s} pans={[]} accounts={[]} privacy={false} />);
+    expect(screen.getByText("Accounts in this file")).toBeTruthy();
+    expect(screen.getByText("PAN detected in file")).toBeTruthy();
+    expect(screen.queryByLabelText("PAN for Mutual Fund 12345")).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: /Commit 1 transaction/ }) as HTMLButtonElement).disabled
+    ).toBe(false);
+  });
+
   it("shows the account the rows will go to and the owner's masked PAN", () => {
     const base = {
       account_key: "demat:Manual:ACC-1@ABCDE1234F",

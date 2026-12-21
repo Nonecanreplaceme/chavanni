@@ -16,6 +16,7 @@ from chavanni.core.config import Config
 from chavanni.core.db.connect import connect_rw
 from chavanni.core.db.migrate import migrate
 from chavanni.core.feeds.benchmark import MFAPI_NIFTY50_URL, NIFTY_CHART_URL, sync_nifty_benchmark
+from chavanni.core.ingest.instrument_kind import instrument_kind_for_row
 from chavanni.core.ingest.parsers.cas_pdf import parse_cas_pdf
 from chavanni.core.ingest.parsers.zerodha import parse_zerodha_tradebook
 from chavanni.core.ledger.models import is_etf_instrument
@@ -151,6 +152,38 @@ def test_etf_detection_existing_db_and_parsers_and_fof_exclusion(tmp_path: Path)
     assert is_etf_instrument(kind="mutual_fund", name="HDFC Nifty 50 ETF - Growth")
     assert not is_etf_instrument(kind="mutual_fund", name="HDFC Gold ETF Fund of Fund - Direct Plan - Growth")
     assert not is_etf_instrument(kind="mutual_fund", name="Motilal Oswal Nasdaq 100 FOF - Direct Plan - Growth")
+    # A truncated depository scheme name can omit the word ETF; ordinary fund markers still exclude it.
+    assert is_etf_instrument(
+        kind="mutual_fund",
+        name="EXAMPLE AMC#EXAMPLE MF\x02 EXAMPLE NASDAQ 100",
+        isin="INF000A01AP3",
+        allow_plain_index_name=True,
+    )
+    # The heuristic is off for ordinary/mapped imports; only CAS parsing opts in when lookup misses.
+    assert not is_etf_instrument(
+        kind="mutual_fund",
+        name="EXAMPLE AMC#EXAMPLE MF\x02 EXAMPLE NASDAQ 100",
+        isin="INF000A01AP3",
+    )
+    assert not is_etf_instrument(
+        kind="mutual_fund", name="EXAMPLE AMC#EXAMPLE MF EXAMPLE NASDAQ 100 INDEX FUND"
+    )
+    assert not is_etf_instrument(
+        kind="mutual_fund", name="EXAMPLE AMC#EXAMPLE MF EXAMPLE NASDAQ 100 FOF"
+    )
+    # The fallback only applies to fund ISINs, never company shares whose names mention gold/indexes.
+    assert not is_etf_instrument(
+        kind="mutual_fund", name="SENCO GOLD LIMITED", isin="INE602W01027"
+    )
+    assert instrument_kind_for_row(
+        isin="INE602W01027", name="SENCO GOLD LIMITED", file_kind="shares_etf"
+    ) == ("equity", None)
+    kind, reason = instrument_kind_for_row(
+        isin="INF247L01718",
+        name="MOTILAL OSWAL NASDAQ 100",
+        file_kind="shares_etf",
+    )
+    assert kind == "" and reason == "is an ordinary mutual fund, not a share or ETF"
 
     # 2. Zerodha parser classifies diverse NSE ETF tickers natively as kind='etf'
     z_csv = (
