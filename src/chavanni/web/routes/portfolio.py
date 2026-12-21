@@ -55,7 +55,7 @@ from chavanni.core.ledger.isin_history import (
 )
 from chavanni.core.ledger.models import (
     ZERO,
-    is_etf_instrument,
+    effective_instrument_kind,
 )
 from chavanni.core.ledger.mutations import (
     QUANTITY_REQUIRED_EVENT_TYPES,
@@ -210,6 +210,40 @@ _ALLOWED_MANUAL_EVENTS = frozenset(
         "VALUATION",
     }
 )
+
+
+def _effective_kind_for_row(row: sqlite3.Row) -> str:
+    """The instrument's effective kind from a full instrument row (stored kind + identifiers)."""
+    return effective_instrument_kind(
+        kind=str(row["kind"]),
+        isin=clean_isin(row["isin"]) if row["isin"] else None,
+        ticker=str(row["ticker"]) if row["ticker"] else None,
+        name=str(row["name"]),
+        category=str(row["category"]) if row["category"] else None,
+        sub_category=str(row["sub_category"]) if row["sub_category"] else None,
+        metadata=json.loads(row["metadata"] or "{}"),
+    )
+
+
+def _find_instrument_by_ticker(
+    conn: sqlite3.Connection, ticker: str, kind: str
+) -> sqlite3.Row | None:
+    """Find an existing instrument by ticker, using effective kind for reclassified rows.
+
+    Callers only use this when no ISIN was supplied (or the ISIN did not resolve): reusing a
+    ticker match with a different ISIN would record the entry against the wrong holding.
+    """
+    direct = conn.execute(
+        "SELECT * FROM instruments WHERE ticker = ? AND kind = ? ORDER BY id LIMIT 1",
+        (ticker, kind),
+    ).fetchone()
+    if direct is not None:
+        return direct
+    candidates = conn.execute(
+        "SELECT * FROM instruments WHERE ticker = ? AND kind != 'benchmark' ORDER BY id",
+        (ticker,),
+    ).fetchall()
+    return next((row for row in candidates if _effective_kind_for_row(row) == kind), None)
 
 def _draft_from(body: CorporateActionRequest) -> corp_actions.ActionDraft:
     try:
@@ -1304,17 +1338,24 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
         if kind != "nps":
             if raw_isin:
                 existing_inst_row = resolve_isin_row(conn, raw_isin)
-            if existing_inst_row is None and raw_ticker:
-                existing_inst_row = conn.execute(
-                    "SELECT * FROM instruments WHERE ticker = ? AND kind = ? ORDER BY id LIMIT 1",
-                    (raw_ticker, kind),
-                ).fetchone()
+            if existing_inst_row is None and raw_ticker and not raw_isin:
+                existing_inst_row = _find_instrument_by_ticker(conn, raw_ticker, kind)
             if existing_inst_row is None and not raw_isin and not raw_ticker and raw_name:
                 existing_inst_row = conn.execute(
                     "SELECT * FROM instruments WHERE kind = ? AND lower(name) = lower(?) "
                     "AND isin IS NULL AND ticker IS NULL ORDER BY id LIMIT 1",
                     (kind, raw_name),
                 ).fetchone()
+                if existing_inst_row is None:
+                    candidates = conn.execute(
+                        "SELECT * FROM instruments WHERE kind != 'benchmark' "
+                        "AND lower(name) = lower(?) AND isin IS NULL AND ticker IS NULL ORDER BY id",
+                        (raw_name,),
+                    ).fetchall()
+                    existing_inst_row = next(
+                        (row for row in candidates if _effective_kind_for_row(row) == kind),
+                        None,
+                    )
             if existing_inst_row is not None:
                 existing_inst_id = int(existing_inst_row["id"])
         if existing_inst_id is not None:
@@ -1549,11 +1590,8 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
                     ).fetchone()
                 if inst is None and isin_value:
                     inst = resolve_isin_row(conn, isin_value)
-                if inst is None and ticker_value:
-                    inst = conn.execute(
-                        "SELECT id FROM instruments WHERE ticker = ? AND kind = ?",
-                        (ticker_value, kind),
-                    ).fetchone()
+                if inst is None and ticker_value and not isin_value:
+                    inst = _find_instrument_by_ticker(conn, ticker_value, kind)
                 if inst is None and not isin_value and not ticker_value:
                     # Manual EPF/PPF/custom entries have no ISIN or ticker; reuse the same
                     # unnamed-identifier instrument by kind and name so later contributions and
@@ -1981,15 +2019,17 @@ def search_instruments(
     request: Request,
     conn: DbDep,
     q: str = Query(default="", max_length=100),
+    kind: str = Query(default="", max_length=32),
 ) -> list[InstrumentSearchDto]:
     cfg = get_config(request)
     require_full_session(request, conn, cfg)
+    kind_filter = kind.strip().lower()
 
-    def _search_price(r: sqlite3.Row) -> str | None:
+    def _search_price(r: sqlite3.Row, effective_kind: str) -> str | None:
         if r["latest_price"] is None:
             return None
         price = Decimal(r["latest_price"])
-        if r["kind"] == "sgb":
+        if effective_kind == "sgb":
             # The same clean price the holding shows, without the accrued coupon (#22).
             cleaned, _estimated = clean_sgb_exchange_prices(
                 r["isin"],
@@ -2015,8 +2055,19 @@ def search_instruments(
     if alias_ids:
         alias_sql = " OR i.id IN (" + ",".join("?" for _ in alias_ids) + ")"
         params.extend(alias_ids)
-    rows = conn.execute(
-        f"""
+    kind_sql = ""
+    if kind_filter:
+        if kind_filter == "sgb":
+            # An SGB ISIN can be stored under equity, ETF, fund or custom; effective kind is SGB.
+            kind_sql = " AND i.kind IN ('sgb', 'equity', 'etf', 'mutual_fund', 'custom')"
+        elif kind_filter in ("equity", "etf", "mutual_fund"):
+            # ETF/ETF-vs-fund-of-funds classification can change a stored market row's kind, so
+            # fetch the whole market family and filter on the computed kind below.
+            kind_sql = " AND i.kind IN ('equity', 'etf', 'mutual_fund')"
+        else:
+            kind_sql = " AND i.kind = ?"
+            params.append(kind_filter)
+    query_sql = f"""
         SELECT i.id, i.kind, i.isin, i.amfi_code, i.ticker, i.exchange, i.name, i.plan_type,
                i.category, i.sub_category, i.metadata,
                p.price AS latest_price, p.as_of AS price_as_of, p.source AS price_source
@@ -2035,33 +2086,40 @@ def search_instruments(
               ? = '%%' OR i.name LIKE ? OR i.isin LIKE ? OR i.ticker LIKE ? OR i.amfi_code LIKE ?
               {alias_sql}
           )
-        ORDER BY (CASE WHEN latest_price IS NOT NULL THEN 0 ELSE 1 END), i.name ASC
-        LIMIT 25
-        """,
-        (like, *params),
-    ).fetchall()
-    return [
-        InstrumentSearchDto(
-            id=int(r["id"]),
-            kind=(
-                "etf"
-                if is_etf_instrument(
-                    kind=r["kind"],
-                    name=r["name"],
-                    ticker=r["ticker"],
-                    category=r["category"],
-                    sub_category=r["sub_category"],
+          {kind_sql}
+        ORDER BY (CASE WHEN latest_price IS NOT NULL THEN 0 ELSE 1 END), i.name ASC, i.id ASC
+        LIMIT ? OFFSET ?
+        """
+    results: list[InstrumentSearchDto] = []
+    chunk_size = 250 if kind_filter else 25
+    offset = 0
+    while len(results) < 25:
+        rows = conn.execute(
+            query_sql,
+            (like, *params, chunk_size, offset),
+        ).fetchall()
+        if not rows:
+            break
+        for r in rows:
+            row_kind = _effective_kind_for_row(r)
+            if kind_filter and row_kind != kind_filter:
+                continue
+            results.append(
+                InstrumentSearchDto(
+                    id=int(r["id"]),
+                    kind=row_kind,
                     isin=r["isin"],
+                    amfi_code=r["amfi_code"],
+                    ticker=r["ticker"],
+                    exchange=r["exchange"],
+                    name=r["name"],
+                    plan_type=r["plan_type"],
+                    latest_price=_search_price(r, row_kind),
                 )
-                else r["kind"]
-            ),
-            isin=r["isin"],
-            amfi_code=r["amfi_code"],
-            ticker=r["ticker"],
-            exchange=r["exchange"],
-            name=r["name"],
-            plan_type=r["plan_type"],
-            latest_price=_search_price(r),
-        )
-        for r in rows
-    ]
+            )
+            if len(results) >= 25:
+                break
+        if len(rows) < chunk_size:
+            break
+        offset += chunk_size
+    return results

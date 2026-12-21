@@ -7,6 +7,14 @@ import { makeSaveKey } from "../../lib/saveKey";
 import { ShortfallNotice } from "../common/ShortfallNotice";
 import { RightPanel } from "../shell/RightPanel";
 import { chosenAccountId, eventTypeForKind } from "../../lib/manualAccounts";
+import {
+  catalogSearchPlaceholder,
+  manualFieldPlan,
+  showsInstrumentIdentifiers,
+  submittedPrice,
+  submittedQuantity,
+  supportsCatalogSearch,
+} from "../../lib/manualEntry";
 import { ManualEventFields } from "./ManualEventFields";
 
 type InstrumentSearchDto = components["schemas"]["InstrumentSearchDto"];
@@ -61,7 +69,8 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [customPanMode, setCustomPanMode] = useState(false);
   const [saveKey, setSaveKey] = useState(() => makeSaveKey());
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const skipSearchForRef = useRef<string | null>(null);
+  const kindInputRef = useRef<HTMLSelectElement | null>(null);
   // The key stays the same until a save is answered, also when fields change: after a lost answer
   // the first version may be saved already, and only the server can tell. Closing the form removes
   // it, so the next one starts with a new key.
@@ -95,10 +104,12 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
     if (open) {
       setFormErr(null);
       setManualShortfall(null);
+      setSearchQuery("");
       setSearchResults([]);
+      setDropdownOpen(false);
+      skipSearchForRef.current = null;
       setCustomPanMode(pans.length === 0);
       if (prefill) {
-        setSearchQuery(prefill.name);
         setMForm((prev) => ({
           ...prev,
           kind: prefill.kind,
@@ -108,10 +119,8 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
           price: prefill.price,
           event_type: eventTypeForKind(prefill.kind, "BUY"),
         }));
-      } else {
-        setSearchQuery("");
       }
-      setTimeout(() => searchInputRef.current?.focus(), 50);
+      setTimeout(() => kindInputRef.current?.focus(), 50);
     }
     // Deliberately not keyed on pans/accounts: a data refresh while this form is open keeps the
     // same save key, so pressing Save again after a lost answer does not record a second entry.
@@ -126,26 +135,39 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
   }, [mForm]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !supportsCatalogSearch(mForm.kind)) {
+      setSearchResults([]);
+      setDropdownOpen(false);
+      return;
+    }
     const q = searchQuery.trim();
-    if (!q || (prefill && q === prefill.name)) {
+    if (!q || skipSearchForRef.current === q) {
       setSearchResults([]);
       return;
     }
+    skipSearchForRef.current = null;
+    let cancelled = false;
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/instruments/search?q=${encodeURIComponent(q)}`);
-        if (res.ok) {
+        const res = await fetch(
+          `/api/instruments/search?q=${encodeURIComponent(q)}&kind=${encodeURIComponent(mForm.kind)}`
+        );
+        if (res.ok && !cancelled) {
           const rows = (await res.json()) as InstrumentSearchDto[];
-          setSearchResults(rows);
-          setDropdownOpen(true);
+          if (!cancelled) {
+            setSearchResults(rows);
+            setDropdownOpen(true);
+          }
         }
       } catch {
         // ignore transient search errors
       }
     }, 180);
-    return () => clearTimeout(timer);
-  }, [open, searchQuery, prefill]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [open, searchQuery, mForm.kind]);
 
   const computedAmount = useMemo(() => {
     const q = Number(mForm.quantity || "0");
@@ -157,30 +179,95 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
   }, [mForm.quantity, mForm.price]);
 
   const buildManualPayload = () => {
-    const q = Number(mForm.quantity || "1");
-    const p = Number(mForm.price || "0");
-    // Custom assets name their amount explicitly; a blank amount is refused by the API with a
-    // plain message instead of being filled in from a price.
-    const amt =
-      mForm.kind === "custom"
-        ? mForm.amount
-        : mForm.amount ||
-          (Number.isFinite(q) && Number.isFinite(p) ? (q * p).toFixed(2) : "0.00");
-    const payload: Record<string, string> = { ...mForm, amount: amt };
+    const plan = manualFieldPlan(mForm.kind, mForm.event_type);
+    const quantity = submittedQuantity(plan, mForm.quantity);
+    const price = submittedPrice(
+      plan,
+      mForm.kind,
+      mForm.event_type,
+      mForm.amount,
+      mForm.price
+    );
+    let amt: string;
+    if (plan.mode === "units") {
+      const q = Number(mForm.quantity || "1");
+      const p = Number(mForm.price || "0");
+      // Custom assets name their amount explicitly; a blank amount is refused by the API with a
+      // plain message instead of being filled in from a price.
+      amt =
+        mForm.kind === "custom"
+          ? mForm.amount
+          : mForm.amount ||
+            (Number.isFinite(q) && Number.isFinite(p) ? (q * p).toFixed(2) : "0.00");
+    } else {
+      amt = mForm.amount;
+    }
+    const payload: Record<string, string> = {
+      pan: mForm.pan,
+      kind: mForm.kind,
+      event_type: mForm.event_type,
+      trade_date: mForm.trade_date,
+      name: mForm.name,
+      quantity,
+      price,
+      amount: amt,
+      fees: mForm.fees,
+    };
+    if (showsInstrumentIdentifiers(mForm.kind)) {
+      payload.isin = mForm.isin;
+      payload.ticker = mForm.ticker;
+    } else {
+      // EPF/PPF rows hidden in the form still carry trusted identifiers when opened from an
+      // existing holding, so the backend reuses that holding instead of creating a duplicate.
+      if (mForm.isin.trim()) payload.isin = mForm.isin;
+      if (mForm.ticker.trim()) payload.ticker = mForm.ticker;
+    }
     // The picked account counts; a name is sent only without one.
     const accountId = chosenAccountId(accounts, mForm);
     if (accountId) payload.account_id = accountId;
-    else delete payload.account_id;
-    if (accountId || !payload.account_external_id.trim()) delete payload.account_external_id;
-    if (!(mForm.kind === "epf" && mForm.event_type === "CONTRIBUTION")) {
-      delete payload.employee_amount;
-      delete payload.employer_amount;
+    else if (mForm.account_external_id.trim()) {
+      payload.account_external_id = mForm.account_external_id;
     }
-    if (!(mForm.kind === "epf" && mForm.event_type === "OPENING_LOT")) {
-      delete payload.taxable_corpus;
+    if (mForm.kind === "epf" && mForm.event_type === "CONTRIBUTION") {
+      payload.employee_amount = mForm.employee_amount;
+      payload.employer_amount = mForm.employer_amount;
+    }
+    if (mForm.kind === "epf" && mForm.event_type === "OPENING_LOT") {
+      payload.taxable_corpus = mForm.taxable_corpus;
     }
     payload.save_key = saveKey;
     return payload;
+  };
+
+  const changeKind = (nextKind: string) => {
+    setSearchQuery("");
+    setSearchResults([]);
+    setDropdownOpen(false);
+    skipSearchForRef.current = null;
+    setMForm((prev) => {
+      const nextEvent = eventTypeForKind(nextKind, prev.event_type);
+      const next = {
+        ...prev,
+        kind: nextKind,
+        event_type: nextEvent,
+        // Instrument details belong to the old kind; keeping them could resolve to the wrong
+        // holding on the server or submit the old price under a new asset kind.
+        name: "",
+        isin: "",
+        ticker: "",
+        quantity: "1",
+        price: "",
+        amount: "",
+        employee_amount:
+          nextKind === "epf" && nextEvent === "CONTRIBUTION" ? prev.employee_amount : "",
+        employer_amount:
+          nextKind === "epf" && nextEvent === "CONTRIBUTION" ? prev.employer_amount : "",
+        taxable_corpus:
+          nextKind === "epf" && nextEvent === "OPENING_LOT" ? prev.taxable_corpus : "",
+      };
+      if (!chosenAccountId(accounts, next)) next.account_id = "";
+      return next;
+    });
   };
 
   const sendManual = async (payload: Record<string, string | boolean>) => {
@@ -240,6 +327,80 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
     await sendManual(buildManualPayload());
   };
 
+  const searchSlot = supportsCatalogSearch(mForm.kind) ? (
+    <div className="relative">
+      <label className="block">
+        <span className="text-[12px] font-semibold text-[var(--cv-ink-muted)]">
+          Search NSE / AMFI catalog{" "}
+          <span className="font-normal text-[11px]">
+            optional — pick to autofill details
+          </span>
+        </span>
+        <div className="relative mt-1">
+          <Search className="w-3.5 h-3.5 text-[var(--cv-ink-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="search"
+            value={searchQuery}
+            onFocus={() => searchResults.length > 0 && setDropdownOpen(true)}
+            onChange={(e) => {
+              skipSearchForRef.current = null;
+              setSearchQuery(e.target.value);
+              setManualShortfall(null);
+            }}
+            placeholder={catalogSearchPlaceholder(mForm.kind)}
+            className="w-full pl-8 pr-2.5 py-1.5 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[13px]"
+          />
+        </div>
+      </label>
+      {dropdownOpen && searchResults.length > 0 && (
+        <div className="absolute z-40 mt-1 w-full max-h-56 overflow-y-auto rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface-raised)] shadow-[var(--cv-shadow-raised)] divide-y divide-[var(--cv-rule)]">
+          {searchResults.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                skipSearchForRef.current = item.name;
+                setSearchQuery(item.name);
+                setDropdownOpen(false);
+                setSearchResults([]);
+                setMForm((prev) => {
+                  const next = {
+                    ...prev,
+                    kind: item.kind,
+                    name: item.name,
+                    isin: item.isin || "",
+                    ticker: item.ticker || "",
+                    price: item.latest_price || "",
+                    amount: "",
+                    event_type:
+                      item.kind === prev.kind
+                        ? prev.event_type
+                        : eventTypeForKind(item.kind, prev.event_type),
+                  };
+                  if (!chosenAccountId(accounts, next)) next.account_id = "";
+                  return next;
+                });
+              }}
+              className="w-full text-left px-3 py-2 hover:bg-[var(--cv-surface-sunken)] flex items-center justify-between gap-2"
+            >
+              <div className="min-w-0">
+                <div className="font-semibold text-[12px] truncate">{item.name}</div>
+                <div className="font-mono-code text-[11px] text-[var(--cv-ink-muted)]">
+                  {item.kind.toUpperCase()} · {item.isin || item.ticker || "—"}
+                </div>
+              </div>
+              {item.latest_price && (
+                <span className="font-mono-code text-[11px] text-[var(--cv-accent)] shrink-0">
+                  {privacy ? "₹ •••••" : `₹${Number(item.latest_price).toFixed(2)}`}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  ) : null;
+
   return (
     <RightPanel
       open={open}
@@ -248,63 +409,6 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
       onClose={onClose}
     >
       <form onSubmit={submitManual} className="space-y-3 text-[13px]">
-        <div className="relative">
-          <span className="text-[12px] font-semibold text-[var(--cv-ink-muted)]">
-            Search NSE / AMFI catalog
-          </span>
-          <div className="relative mt-1">
-            <Search className="w-3.5 h-3.5 text-[var(--cv-ink-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              ref={searchInputRef}
-              type="search"
-              value={searchQuery}
-              onFocus={() => searchResults.length > 0 && setDropdownOpen(true)}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setManualShortfall(null);
-              }}
-              placeholder="Type stock, MF, ISIN, or ticker…"
-              className="w-full pl-8 pr-2.5 py-1.5 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[13px]"
-            />
-          </div>
-          {dropdownOpen && searchResults.length > 0 && (
-            <div className="absolute z-40 mt-1 w-full max-h-56 overflow-y-auto rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface-raised)] shadow-[var(--cv-shadow-raised)] divide-y divide-[var(--cv-rule)]">
-              {searchResults.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setMForm((prev) => ({
-                      ...prev,
-                      kind: item.kind,
-                      name: item.name,
-                      isin: item.isin || "",
-                      ticker: item.ticker || "",
-                      price: item.latest_price || prev.price,
-                      event_type: eventTypeForKind(item.kind, prev.event_type),
-                    }));
-                    setSearchQuery(item.name);
-                    setDropdownOpen(false);
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-[var(--cv-surface-sunken)] flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="font-semibold text-[12px] truncate">{item.name}</div>
-                    <div className="font-mono-code text-[11px] text-[var(--cv-ink-muted)]">
-                      {item.kind.toUpperCase()} · {item.isin || item.ticker || "—"}
-                    </div>
-                  </div>
-                  {item.latest_price && (
-                    <span className="font-mono-code text-[11px] text-[var(--cv-accent)] shrink-0">
-                      {privacy ? "₹ •••••" : `₹${Number(item.latest_price).toFixed(2)}`}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
         <ManualEventFields
           pans={pans}
           accounts={accounts}
@@ -314,6 +418,9 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
           setCustomPanMode={setCustomPanMode}
           computedAmount={computedAmount}
           privacy={privacy}
+          searchSlot={searchSlot}
+          onKindChange={changeKind}
+          kindInputRef={kindInputRef}
         />
 
         {manualShortfall && (

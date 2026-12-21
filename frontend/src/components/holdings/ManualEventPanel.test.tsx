@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ApiError } from "../../lib/api";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
 import { ManualEventPanel } from "./ManualEventPanel";
 
@@ -269,10 +269,10 @@ describe("ManualEventPanel shared folio confirmation", () => {
         onAddManualEvent={onAddManualEvent}
       />
     );
+    fireEvent.change(screen.getByLabelText("Asset kind"), { target: { value: "mutual_fund" } });
     fireEvent.change(screen.getByLabelText("Instrument name"), {
       target: { value: "Made Up Fund" },
     });
-    fireEvent.change(screen.getByLabelText("Asset kind"), { target: { value: "mutual_fund" } });
     fireEvent.change(screen.getByLabelText("Price / NAV"), { target: { value: "100" } });
     fireEvent.change(screen.getByLabelText("Account name (optional)"), {
       target: { value: "12345678" },
@@ -285,5 +285,344 @@ describe("ManualEventPanel shared folio confirmation", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(onAddManualEvent).toHaveBeenCalledTimes(2);
     expect(onAddManualEvent.mock.calls[1][0]).toMatchObject({ confirm_shared_folio: true });
+  });
+});
+
+describe("ManualEventPanel form layout and conditional fields", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const renderPanel = (onAddManualEvent = vi.fn()) => {
+    render(
+      <ManualEventPanel
+        open
+        pans={pans}
+        accounts={[]}
+        onClose={vi.fn()}
+        onAddManualEvent={onAddManualEvent}
+      />
+    );
+    return onAddManualEvent;
+  };
+
+  it("puts asset kind and event type above catalog search", () => {
+    renderPanel();
+    const kind = screen.getByLabelText("Asset kind");
+    const eventType = screen.getByLabelText("Event type");
+    const search = screen.getByLabelText(/Search NSE \/ AMFI catalog/);
+    expect(kind.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(eventType.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows catalog search and identifiers only where they apply", () => {
+    renderPanel();
+    expect(screen.getByLabelText(/Search NSE \/ AMFI catalog/)).toBeTruthy();
+    expect(screen.getByLabelText("ISIN (optional)")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Asset kind"), { target: { value: "epf" } });
+    expect(screen.queryByLabelText(/Search NSE \/ AMFI catalog/)).toBeNull();
+    expect(screen.queryByLabelText("ISIN (optional)")).toBeNull();
+    expect(screen.queryByLabelText("Ticker (optional)")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Asset kind"), { target: { value: "custom" } });
+    expect(screen.queryByLabelText(/Search NSE/)).toBeNull();
+    expect(screen.getByLabelText("ISIN (optional)")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Asset kind"), { target: { value: "equity" } });
+    expect(screen.getByLabelText(/Search NSE \/ AMFI catalog/)).toBeTruthy();
+  });
+
+  it("requests catalog results for the chosen asset kind", async () => {
+    const fetchMock = vi.fn(async (_url: string) => ({
+      ok: true,
+      json: async () => [],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPanel();
+    fireEvent.change(screen.getByLabelText(/Search NSE \/ AMFI catalog/), {
+      target: { value: "HDFC" },
+    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(String(fetchMock.mock.calls[0][0])).toContain("q=HDFC&kind=equity");
+  });
+
+  it("keeps a chosen SGB interest event when a catalog result fills the instrument", async () => {
+    const item = {
+      id: 7,
+      kind: "sgb",
+      isin: "IN0020200195",
+      amfi_code: null,
+      ticker: "SGB2032",
+      exchange: "NSE",
+      name: "Sovereign Gold Bond 2032",
+      plan_type: null,
+      latest_price: "7250.00",
+    };
+    const fetchMock = vi.fn(async (_url: string) => ({
+      ok: true,
+      json: async () => [item],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPanel();
+    fireEvent.change(screen.getByLabelText("Asset kind"), { target: { value: "sgb" } });
+    fireEvent.change(screen.getByLabelText("Event type"), { target: { value: "INTEREST" } });
+    fireEvent.change(screen.getByLabelText(/Search NSE/), { target: { value: "SGB" } });
+    const result = await screen.findByRole("button", { name: /Sovereign Gold Bond 2032/ });
+    fireEvent.click(result);
+    expect((screen.getByLabelText("Event type") as HTMLSelectElement).value).toBe("INTEREST");
+    expect((screen.getByLabelText("Instrument name") as HTMLInputElement).value).toBe(
+      "Sovereign Gold Bond 2032"
+    );
+    expect((screen.getByLabelText("Interest amount (₹)") as HTMLInputElement).required).toBe(true);
+  });
+
+  it("hides quantity and price for EPF contributions and sends safe defaults", async () => {
+    const onAdd = renderPanel(vi.fn(async () => ({ account_label: "Manual · EPF-1" })));
+    fireEvent.change(screen.getByLabelText("Asset kind"), { target: { value: "epf" } });
+    expect(screen.queryByLabelText("Quantity")).toBeNull();
+    expect(screen.queryByLabelText("Price / NAV")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Instrument name"), {
+      target: { value: "EPF Account" },
+    });
+    fireEvent.change(screen.getByLabelText("Contribution amount (₹)"), {
+      target: { value: "60000" },
+    });
+    fireEvent.change(screen.getByLabelText("Employee amount (₹)"), {
+      target: { value: "30000" },
+    });
+    fireEvent.change(screen.getByLabelText("Employer amount (₹)"), {
+      target: { value: "30000" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save transaction" }));
+    await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1));
+    const payload = (onAdd.mock.calls[0] as unknown as [Record<string, unknown>])[0];
+    expect(payload).toMatchObject({
+      kind: "epf",
+      event_type: "CONTRIBUTION",
+      quantity: "1",
+      price: "1",
+      amount: "60000",
+      employee_amount: "30000",
+      employer_amount: "30000",
+    });
+    expect(payload.isin).toBeUndefined();
+    expect(payload.ticker).toBeUndefined();
+  });
+
+  it("sends price equal to amount for an EPF opening balance", async () => {
+    const onAdd = renderPanel(vi.fn(async () => ({ account_label: "Manual · EPF-1" })));
+    fireEvent.change(screen.getByLabelText("Asset kind"), { target: { value: "epf" } });
+    fireEvent.change(screen.getByLabelText("Event type"), { target: { value: "OPENING_LOT" } });
+    fireEvent.change(screen.getByLabelText("Instrument name"), {
+      target: { value: "EPF Account" },
+    });
+    fireEvent.change(screen.getByLabelText("Opening balance (₹)"), {
+      target: { value: "300000" },
+    });
+    fireEvent.change(screen.getByLabelText(/Part of this balance in the taxable account/), {
+      target: { value: "50000" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save transaction" }));
+    await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1));
+    const payload = (onAdd.mock.calls[0] as unknown as [Record<string, unknown>])[0];
+    expect(payload).toMatchObject({
+      kind: "epf",
+      event_type: "OPENING_LOT",
+      quantity: "1",
+      price: "300000",
+      amount: "300000",
+      taxable_corpus: "50000",
+    });
+  });
+
+  it("drops stale amount and hidden identifiers when the event or kind changes", async () => {
+    const onAdd = renderPanel(vi.fn(async () => ({ account_label: "Manual · HOME-1" })));
+    fireEvent.change(screen.getByLabelText("Instrument name"), {
+      target: { value: "Made Up Share Ltd" },
+    });
+    fireEvent.change(screen.getByLabelText("ISIN (optional)"), {
+      target: { value: "INE040A01034" },
+    });
+    fireEvent.change(screen.getByLabelText("Ticker (optional)"), {
+      target: { value: "HDFCBANK" },
+    });
+    fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("Price / NAV"), { target: { value: "100" } });
+    fireEvent.change(screen.getByLabelText("Total amount (₹)"), {
+      target: { value: "600" },
+    });
+    fireEvent.change(screen.getByLabelText("Event type"), { target: { value: "DIVIDEND" } });
+    expect(screen.queryByLabelText("Quantity")).toBeNull();
+    expect(screen.queryByLabelText("Price / NAV")).toBeNull();
+    expect((screen.getByLabelText("Dividend amount (₹)") as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByLabelText("Dividend amount (₹)"), {
+      target: { value: "250" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save transaction" }));
+    await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1));
+    expect(onAdd.mock.calls[0][0]).toMatchObject({
+      event_type: "DIVIDEND",
+      quantity: "1",
+      price: "1",
+      amount: "250",
+    });
+
+    fireEvent.change(screen.getByLabelText("Asset kind"), { target: { value: "epf" } });
+    fireEvent.change(screen.getByLabelText("Instrument name"), {
+      target: { value: "EPF Account" },
+    });
+    fireEvent.change(screen.getByLabelText("Contribution amount (₹)"), {
+      target: { value: "1000" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save transaction" }));
+    await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(2));
+    const epfPayload = (onAdd.mock.calls[1] as unknown as [Record<string, unknown>])[0];
+    expect(epfPayload).toMatchObject({ kind: "epf", amount: "1000" });
+    expect(epfPayload.isin).toBeUndefined();
+    expect(epfPayload.ticker).toBeUndefined();
+  });
+
+  it("uses units and a stated value for a custom valuation without a price field", async () => {
+    const onAdd = renderPanel(vi.fn(async () => ({ account_label: "Manual · HOME-1" })));
+    fireEvent.change(screen.getByLabelText("Asset kind"), { target: { value: "custom" } });
+    fireEvent.change(screen.getByLabelText("Event type"), { target: { value: "VALUATION" } });
+    expect(screen.queryByLabelText("Price / NAV")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Instrument name"), {
+      target: { value: "Plot in Pune" },
+    });
+    fireEvent.change(screen.getByLabelText("Units"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Stated value (₹)"), {
+      target: { value: "100000" },
+    });
+    expect(screen.queryByText(/Computed total/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save transaction" }));
+    await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1));
+    expect(onAdd.mock.calls[0][0]).toMatchObject({
+      kind: "custom",
+      event_type: "VALUATION",
+      quantity: "2",
+      price: "1",
+      amount: "100000",
+    });
+  });
+
+  it("uses an amount-only field for SGB interest", async () => {
+    const onAdd = renderPanel(vi.fn(async () => ({ account_label: "Manual · HOME-1" })));
+    fireEvent.change(screen.getByLabelText("Asset kind"), { target: { value: "sgb" } });
+    fireEvent.change(screen.getByLabelText("Event type"), { target: { value: "INTEREST" } });
+    expect(screen.queryByLabelText("Quantity")).toBeNull();
+    expect(screen.queryByLabelText("Price / NAV")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Instrument name"), {
+      target: { value: "Sovereign Gold Bond 2032" },
+    });
+    fireEvent.change(screen.getByLabelText("Interest amount (₹)"), {
+      target: { value: "1800" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save transaction" }));
+    await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1));
+    expect(onAdd.mock.calls[0][0]).toMatchObject({
+      kind: "sgb",
+      event_type: "INTEREST",
+      quantity: "1",
+      price: "1",
+      amount: "1800",
+    });
+  });
+});
+
+describe("ManualEventPanel review fixes", () => {
+  const renderPanel = (
+    props: Partial<Parameters<typeof ManualEventPanel>[0]> = {}
+  ) => {
+    const onAddManualEvent = vi.fn(
+      async (_payload: Record<string, string | boolean>) => ({
+        account_label: "Manual · HOME-1",
+      })
+    );
+    render(
+      <ManualEventPanel
+        open
+        pans={pans}
+        accounts={[]}
+        onClose={vi.fn()}
+        onAddManualEvent={onAddManualEvent}
+        {...props}
+      />
+    );
+    return onAddManualEvent;
+  };
+
+  it("clears instrument details whenever the asset kind changes", () => {
+    renderPanel();
+    fireEvent.change(screen.getByLabelText("Instrument name"), {
+      target: { value: "Made Up Share Ltd" },
+    });
+    fireEvent.change(screen.getByLabelText("ISIN (optional)"), {
+      target: { value: "INE040A01034" },
+    });
+    fireEvent.change(screen.getByLabelText("Ticker (optional)"), {
+      target: { value: "HDFCBANK" },
+    });
+    fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("Price / NAV"), { target: { value: "100" } });
+    fireEvent.change(screen.getByLabelText("Asset kind"), { target: { value: "custom" } });
+    expect((screen.getByLabelText("Instrument name") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("ISIN (optional)") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("Ticker (optional)") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("Quantity") as HTMLInputElement).value).toBe("1");
+    expect((screen.getByLabelText("Price / NAV") as HTMLInputElement).value).toBe("");
+  });
+
+  it("keeps trusted prefill identifiers for an existing EPF holding", async () => {
+    const onAdd = renderPanel({
+      prefill: {
+        kind: "epf",
+        name: "EPF Account",
+        isin: "",
+        ticker: "EPF1",
+        price: "",
+      },
+    });
+    fireEvent.change(screen.getByLabelText("Contribution amount (₹)"), {
+      target: { value: "60000" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save transaction" }));
+    await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1));
+    expect(onAdd.mock.calls[0][0]).toMatchObject({
+      kind: "epf",
+      name: "EPF Account",
+      ticker: "EPF1",
+      event_type: "CONTRIBUTION",
+    });
+  });
+
+  it("clears the price when a selected catalog result has no latest price", async () => {
+    const item = {
+      id: 8,
+      kind: "equity",
+      isin: "INE000A01011",
+      amfi_code: null,
+      ticker: "UNPRICED",
+      exchange: "NSE",
+      name: "Unpriced Example Ltd",
+      plan_type: null,
+      latest_price: null,
+    };
+    const fetchMock = vi.fn(async (_url: string) => ({
+      ok: true,
+      json: async () => [item],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      renderPanel();
+      fireEvent.change(screen.getByLabelText("Price / NAV"), { target: { value: "123" } });
+      fireEvent.change(screen.getByLabelText(/Search NSE/), { target: { value: "Unpriced" } });
+      const result = await screen.findByRole("button", { name: /Unpriced Example Ltd/ });
+      fireEvent.click(result);
+      expect((screen.getByLabelText("Price / NAV") as HTMLInputElement).value).toBe("");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

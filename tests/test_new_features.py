@@ -136,6 +136,38 @@ def test_settings_apis_income_and_autocomplete(tmp_path: Path) -> None:
     migrate(cfg.db_path)
     conn = connect_rw(cfg.db_path)
     seed_demo_data(conn)
+    with write_tx(conn):
+        for idx in range(255):
+            conn.execute(
+                "INSERT INTO instruments (kind, name) VALUES ('equity', ?)",
+                (f"Paged Search Equity {idx:03d}",),
+            )
+        conn.execute(
+            "INSERT INTO instruments (kind, name) VALUES ('etf', 'Paged Search Zzz ETF')"
+        )
+        msgb_id = int(
+            conn.execute(
+                "INSERT INTO instruments (kind, isin, ticker, name) "
+                "VALUES ('equity', 'IN0020150085', 'MSGB', 'Mislabeled SGB 2015')"
+            ).lastrowid
+        )
+        conn.execute(
+            "INSERT INTO prices (instrument_id, as_of, source, price) "
+            "VALUES (?, '2022-03-01', 'nse_bhavcopy', '5000')",
+            (msgb_id,),
+        )
+        fof_id = int(
+            conn.execute(
+                "INSERT INTO instruments (kind, ticker, name, metadata) "
+                "VALUES ('etf', 'MFOF', 'Mislabeled FoF ETF', '{\"fund_of_funds\": true}')"
+            ).lastrowid
+        )
+        conflict_id = int(
+            conn.execute(
+                "INSERT INTO instruments (kind, isin, ticker, name) "
+                "VALUES ('equity', 'INE000A01011', 'DUPCONFLICT', 'Existing Conflict Ltd')"
+            ).lastrowid
+        )
     sess = create_session(conn, scope="full")
 
     # Verify compute_income directly
@@ -177,6 +209,90 @@ def test_settings_apis_income_and_autocomplete(tmp_path: Path) -> None:
     assert srch.status_code == 200
     items = srch.json()
     assert len(items) >= 1 and items[0]["latest_price"] is not None
+
+    # Manual-entry search can be limited to the chosen asset kind.
+    eq_search = client.get("/api/instruments/search?q=HDFC&kind=equity")
+    assert eq_search.status_code == 200
+    eq_items = eq_search.json()
+    assert eq_items and all(item["kind"] == "equity" for item in eq_items)
+    mf_search = client.get("/api/instruments/search?q=HDFC&kind=mutual_fund")
+    assert mf_search.status_code == 200
+    mf_items = mf_search.json()
+    assert mf_items and all(item["kind"] == "mutual_fund" for item in mf_items)
+    assert client.get("/api/instruments/search?q=HDFC&kind=sgb").json() == []
+    paged = client.get("/api/instruments/search", params={"q": "Paged Search", "kind": "etf"})
+    assert paged.status_code == 200
+    assert [item["name"] for item in paged.json()] == ["Paged Search Zzz ETF"]
+
+    # Search uses the canonical effective kind: an SGB ISIN stored as equity still matches SGB,
+    # and a fund-of-funds stored as ETF matches mutual_fund, not etf.
+    sgb_hits = client.get(
+        "/api/instruments/search", params={"q": "Mislabeled SGB", "kind": "sgb"}
+    )
+    assert sgb_hits.status_code == 200
+    assert [
+        (item["name"], item["kind"], item["latest_price"]) for item in sgb_hits.json()
+    ] == [("Mislabeled SGB 2015", "sgb", "4981.60")]
+    unfiltered_sgb = client.get("/api/instruments/search", params={"q": "Mislabeled SGB"})
+    assert unfiltered_sgb.json()[0]["kind"] == "sgb"
+    assert unfiltered_sgb.json()[0]["latest_price"] == "4981.60"
+    fof_hits = client.get(
+        "/api/instruments/search", params={"q": "Mislabeled FoF", "kind": "mutual_fund"}
+    )
+    assert [(item["name"], item["kind"]) for item in fof_hits.json()] == [
+        ("Mislabeled FoF ETF", "mutual_fund")
+    ]
+    assert (
+        client.get(
+            "/api/instruments/search", params={"q": "Mislabeled FoF", "kind": "etf"}
+        ).json()
+        == []
+    )
+    unfiltered_fof = client.get("/api/instruments/search", params={"q": "Mislabeled FoF"})
+    assert unfiltered_fof.json()[0]["kind"] == "mutual_fund"
+    saved_fof = client.post(
+        "/api/manual-events",
+        json={
+            "pan": "ABCDE1234F",
+            "kind": "mutual_fund",
+            "name": "Mislabeled FoF ETF",
+            "ticker": "MFOF",
+            "event_type": "BUY",
+            "trade_date": "2025-01-10",
+            "quantity": "1",
+            "price": "100",
+            "amount": "100",
+            "fees": "0",
+        },
+        headers={"Origin": "https://localhost"},
+    )
+    assert saved_fof.status_code == 200, saved_fof.text
+    assert saved_fof.json()["instrument_id"] == fof_id
+
+    # A conflicting ISIN must win over a matching ticker: create the new holding instead of
+    # recording against the existing one.
+    new_isin_save = client.post(
+        "/api/manual-events",
+        json={
+            "pan": "ABCDE1234F",
+            "kind": "equity",
+            "name": "Conflicting New Ltd",
+            "isin": "INE001A01036",
+            "ticker": "DUPCONFLICT",
+            "event_type": "BUY",
+            "trade_date": "2025-01-10",
+            "quantity": "1",
+            "price": "100",
+            "amount": "100",
+            "fees": "0",
+        },
+        headers={"Origin": "https://localhost"},
+    )
+    assert new_isin_save.status_code == 200, new_isin_save.text
+    created_id = new_isin_save.json()["instrument_id"]
+    assert created_id != conflict_id
+    created = client.get("/api/instruments/search", params={"q": "INE001A01036"}).json()
+    assert [(item["id"], item["ticker"]) for item in created] == [(created_id, "DUPCONFLICT")]
 
     # Income endpoint & CSV
     inc_r = client.get(f"/api/income?fy={fy_cur}")
