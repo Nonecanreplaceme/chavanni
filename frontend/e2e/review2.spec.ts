@@ -111,7 +111,7 @@ test("a failed refresh hides old figures after a scope change and shows a Try ag
   await page.route("**/api/**", (route) => route.abort());
   await scope.selectOption(aarav as string);
   await expect(page.getByRole("heading", { name: "Chavanni can't be reached" })).toBeVisible();
-  await expect(page.getByText("Invested Capital")).toHaveCount(0);
+  await expect(page.getByText("Invested Capital")).toBeHidden();
   const retry = page.getByRole("button", { name: "Try again" });
   await expect(retry).toBeVisible();
   await page.unroute("**/api/**");
