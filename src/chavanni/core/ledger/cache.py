@@ -152,6 +152,18 @@ def _stat_identity(path: Path) -> tuple[int, int] | None:
     return (st.st_dev, st.st_ino)
 
 
+class _Inflight:
+    """One in-progress derived computation that concurrent callers can wait on."""
+
+    __slots__ = ("event", "value", "error", "owner_thread")
+
+    def __init__(self, owner_thread: int) -> None:
+        self.event = threading.Event()
+        self.value: Any = None
+        self.error: BaseException | None = None
+        self.owner_thread = owner_thread
+
+
 class LedgerCache:
     def __init__(self, db_path: Path) -> None:
         self._db_path = db_path
@@ -163,6 +175,8 @@ class LedgerCache:
         self._entries: dict[date, Ledger] = {}
         # Derived report results keyed by (id(ledger), caller key); cleared with the ledger.
         self._derived: OrderedDict[tuple[int, Hashable], Any] = OrderedDict()
+        # One in-progress computation per derived key, so concurrent cold requests share it.
+        self._inflight: dict[tuple[int, Hashable], _Inflight] = {}
 
     def _reset_connection(self) -> None:
         conn = self._conn
@@ -258,25 +272,69 @@ class LedgerCache:
 
         The cache lives only while that exact ledger object is cached. A ledger write clears the
         entries and their derived results; callers include any non-ledger inputs (settings, job
-        runs, backup files) in `key`. Concurrent misses may each compute once. When non-ledger
-        inputs are read from the database, `key_check` recomputes them after the build and skips
-        storing a result whose inputs changed mid-computation.
+        runs, backup files) in `key`. Concurrent misses for the same key share one computation;
+        failures propagate to waiters and the next call retries. Compute callbacks must not call
+        `derived` recursively with the same key on the same thread. When non-ledger inputs are
+        read from the database, `key_check` recomputes them after the build and skips storing a
+        result whose inputs changed mid-computation.
         """
         full = (id(ledger), key)
+        reentrant = False
         with self._lock:
             if full in self._derived:
                 self._derived.move_to_end(full)
                 return self._derived[full]
-        value = compute()
-        if key_check is not None and key_check() != key:
+            flight = self._inflight.get(full)
+            if flight is None:
+                flight = _Inflight(threading.get_ident())
+                self._inflight[full] = flight
+                owner = True
+            elif flight.owner_thread == threading.get_ident():
+                # Same-thread re-entry on one key must not wait on itself.
+                reentrant = True
+                owner = False
+            else:
+                owner = False
+        if reentrant:
+            value = compute()
+            if key_check is not None and key_check() != key:
+                return value
+            with self._lock:
+                if any(entry is ledger for entry in self._entries.values()):
+                    self._derived[full] = value
+                    self._derived.move_to_end(full)
+                    while len(self._derived) > _MAX_DERIVED:
+                        self._derived.popitem(last=False)
             return value
-        with self._lock:
-            if any(entry is ledger for entry in self._entries.values()):
-                self._derived[full] = value
-                self._derived.move_to_end(full)
-                while len(self._derived) > _MAX_DERIVED:
-                    self._derived.popitem(last=False)
-        return value
+        if not owner:
+            flight.event.wait()
+            if flight.error is not None:
+                try:
+                    raise type(flight.error)(*flight.error.args) from flight.error
+                except TypeError:
+                    raise flight.error from None
+            return flight.value
+        try:
+            value = compute()
+            if key_check is not None and key_check() != key:
+                flight.value = value
+                return value
+            with self._lock:
+                if any(entry is ledger for entry in self._entries.values()):
+                    self._derived[full] = value
+                    self._derived.move_to_end(full)
+                    while len(self._derived) > _MAX_DERIVED:
+                        self._derived.popitem(last=False)
+            flight.value = value
+            return value
+        except BaseException as exc:
+            flight.error = exc
+            raise
+        finally:
+            with self._lock:
+                if self._inflight.get(full) is flight:
+                    self._inflight.pop(full, None)
+            flight.event.set()
 
     def close(self) -> None:
         with self._lock:

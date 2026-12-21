@@ -503,3 +503,217 @@ def test_ledger_version_changes_only_when_ledger_inputs_change(tmp_path: Path) -
         conn.close()
         changed = client.get("/api/data-mode").json()["ledger_version"]
         assert changed and changed != first["ledger_version"]
+
+
+def test_derived_singleflight_shares_concurrent_computation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from chavanni.core.ledger import cache as cache_module
+
+    waiter_entered = threading.Event()
+
+    class ObservedEvent(threading.Event):
+        def wait(self, timeout=None):
+            waiter_entered.set()
+            return super().wait(timeout)
+
+    class ObservedInflight(cache_module._Inflight):
+        def __init__(self, owner_thread):
+            super().__init__(owner_thread)
+            self.event = ObservedEvent()
+
+    monkeypatch.setattr(cache_module, "_Inflight", ObservedInflight)
+    cfg = Config.load(data_dir=tmp_path / "data", config_dir=tmp_path / "cfg")
+    cfg.ensure_dirs()
+    migrate(cfg.db_path)
+    conn = connect_rw(cfg.db_path)
+    with write_tx(conn):
+        conn.execute(
+            "INSERT INTO pans (pan, label, is_primary, created_at) VALUES ('ABCDE1234F', 'Me', 1, '2026-12-20')"
+        )
+    conn.close()
+    cache = LedgerCache(cfg.db_path)
+    calls: list[int] = []
+    started = threading.Event()
+    release = threading.Event()
+
+    def compute() -> int:
+        calls.append(1)
+        started.set()
+        release.wait(timeout=5)
+        return 42
+
+    try:
+        ledger = cache.get()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(cache.derived, ledger, ("slow",), compute)
+            assert started.wait(timeout=5)
+            second = pool.submit(cache.derived, ledger, ("slow",), compute)
+            assert waiter_entered.wait(timeout=5)
+            release.set()
+            assert first.result(timeout=5) == 42
+            assert second.result(timeout=5) == 42
+        assert len(calls) == 1
+    finally:
+        cache.close()
+
+
+def test_derived_singleflight_propagates_failure_and_retries(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from chavanni.core.ledger import cache as cache_module
+
+    waiter_entered = threading.Event()
+
+    class ObservedEvent(threading.Event):
+        def wait(self, timeout=None):
+            waiter_entered.set()
+            return super().wait(timeout)
+
+    class ObservedInflight(cache_module._Inflight):
+        def __init__(self, owner_thread):
+            super().__init__(owner_thread)
+            self.event = ObservedEvent()
+
+    monkeypatch.setattr(cache_module, "_Inflight", ObservedInflight)
+    cfg = Config.load(data_dir=tmp_path / "data", config_dir=tmp_path / "cfg")
+    cfg.ensure_dirs()
+    migrate(cfg.db_path)
+    conn = connect_rw(cfg.db_path)
+    with write_tx(conn):
+        conn.execute(
+            "INSERT INTO pans (pan, label, is_primary, created_at) VALUES ('ABCDE1234F', 'Me', 1, '2026-12-20')"
+        )
+    conn.close()
+    cache = LedgerCache(cfg.db_path)
+    calls: list[int] = []
+    started = threading.Event()
+    release = threading.Event()
+
+    def flaky() -> int:
+        calls.append(1)
+        if len(calls) == 1:
+            started.set()
+            release.wait(timeout=5)
+            raise RuntimeError("boom")
+        return 99
+
+    try:
+        ledger = cache.get()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(cache.derived, ledger, ("flaky",), flaky)
+            assert started.wait(timeout=5)
+            second = pool.submit(cache.derived, ledger, ("flaky",), flaky)
+            assert waiter_entered.wait(timeout=5)
+            release.set()
+            for future in (first, second):
+                try:
+                    future.result(timeout=5)
+                except RuntimeError as exc:
+                    assert str(exc) == "boom"
+                else:
+                    raise AssertionError("expected RuntimeError")
+        assert cache.derived(ledger, ("flaky",), flaky) == 99
+        assert len(calls) == 2
+    finally:
+        cache.close()
+
+
+def test_holdings_lots_and_summary_share_one_holdings_calculation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from chavanni.web.routes import portfolio as portfolio_routes
+
+    cfg, client = _setup(tmp_path)
+    original = portfolio_routes.compute_holdings
+    calls: list[int] = []
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(portfolio_routes, "compute_holdings", counted)
+    with client:
+        holdings = client.get("/api/holdings").json()
+        for path in (
+            "/api/lots",
+            "/api/holdings/summary",
+            "/api/holdings",
+            f"/api/holdings/{holdings[0]['instrument_id']}",
+        ):
+            assert client.get(path).status_code == 200
+        assert len(calls) == 1
+
+        # A ledger write invalidates the shared core entry as well.
+        conn = connect_rw(cfg.db_path)
+        with write_tx(conn):
+            conn.execute("UPDATE prices SET price = '130'")
+        conn.close()
+        assert client.get("/api/holdings").status_code == 200
+        assert len(calls) == 2
+
+
+def test_holdings_and_summary_precompute_quality_inputs_once_per_scope(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from chavanni.web.routes import portfolio as portfolio_routes
+
+    cfg, client = _setup(tmp_path)
+    conn = connect_rw(cfg.db_path)
+    now = "2026-12-20T00:00:00+00:00"
+    with write_tx(conn):
+        acc = conn.execute("SELECT id FROM accounts LIMIT 1").fetchone()[0]
+        inst = conn.execute(
+            "INSERT INTO instruments (kind, isin, ticker, name) "
+            "VALUES ('equity', 'INE009A01022', 'TCS', 'TCS')"
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO ledger_events (event_type, account_id, instrument_id, trade_date, quantity, "
+            "price, amount, fees, currency, source_kind, dedup_key, occurrence_index, detail, created_at) "
+            "VALUES ('BUY', ?, ?, '2026-01-10', '5', '200', '1000', '0', 'INR', 'manual', 'k2', 0, '{}', ?)",
+            (acc, inst, now),
+        )
+        conn.execute(
+            "INSERT INTO prices (instrument_id, as_of, source, price, currency) "
+            "VALUES (?, '2026-12-18', 'nse_bhavcopy', '220', 'INR')",
+            (inst,),
+        )
+    conn.close()
+    original = portfolio_routes.event_reason_breakdowns
+    calls: list[int] = []
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(portfolio_routes, "event_reason_breakdowns", counted)
+    with client:
+        assert client.get("/api/holdings").status_code == 200
+        assert len(calls) == 1
+        calls.clear()
+        assert client.get("/api/holdings/summary").status_code == 200
+        assert len(calls) == 1
+
+
+def test_unmatched_sales_reuses_the_cached_replay(tmp_path: Path, monkeypatch) -> None:
+    from chavanni.web.routes import portfolio as portfolio_routes
+
+    _cfg, client = _setup(tmp_path)
+    original = portfolio_routes.compute_unmatched_sales
+    replays: list[object] = []
+
+    def counted(ledger, replay=None, **kwargs):
+        replays.append(replay)
+        return original(ledger, replay, **kwargs)
+
+    monkeypatch.setattr(portfolio_routes, "compute_unmatched_sales", counted)
+    with client:
+        assert client.get("/api/unmatched-sales").status_code == 200
+        assert len(replays) == 1
+        assert replays[0] is not None

@@ -2097,6 +2097,7 @@ def event_reason_breakdowns(
     *,
     pan: str | None = None,
     bucket: str | None = None,
+    left_out=None,
 ) -> dict[int, dict[str, QualityReason]]:
     """One pass over events and disposals: event-driven reasons per instrument, cached per scope.
 
@@ -2112,7 +2113,9 @@ def event_reason_breakdowns(
     cached = ledger.memo.get(key)
     if cached is not None:
         return cached
-    left = returns_left_out(ledger, rep, pan=pan, bucket=bucket)
+    left = left_out if left_out is not None else returns_left_out(
+        ledger, rep, pan=pan, bucket=bucket
+    )
     sale_ids: dict[int, set[int]] = {}
     transfer_ids: dict[int, set[int]] = {}
     cost_ids: dict[int, set[int]] = {}

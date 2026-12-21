@@ -1369,7 +1369,9 @@ def build_data_health(
     holdings = compute_holdings(ledger, rep, pan=pan, bucket=bucket)
     reconcile_rows = compute_reconcile(ledger, pan=pan, bucket=bucket)
     left = returns_left_out(ledger, rep, pan=pan, bucket=bucket)
-    breakdowns = event_reason_breakdowns(ledger, rep, pan=pan, bucket=bucket)
+    breakdowns = event_reason_breakdowns(
+        ledger, rep, pan=pan, bucket=bucket, left_out=left
+    )
     incomplete_nps_in_events: dict[int, set[int]] = defaultdict(set)
     for mv in rep.matched_moves:
         if (

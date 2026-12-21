@@ -245,7 +245,14 @@ def test_export_import_demo_roundtrip_identical_and_second_import_adds_nothing(
     dst_client = _client(dst)
     for path in api_paths:
         after = _json_api(dst_client, path)
-        assert after == before[path], f"{path} differs after export/import"
+        if path == "/api/meta":
+            # The cache token reflects import-file bookkeeping as well as ledger data, so the
+            # fresh import has a new token; every portfolio field must still match.
+            before_meta = {k: v for k, v in before[path].items() if k != "ledger_version"}
+            after_meta = {k: v for k, v in after.items() if k != "ledger_version"}
+            assert after_meta == before_meta, f"{path} differs after export/import"
+        else:
+            assert after == before[path], f"{path} differs after export/import"
     # The user-entered 2018 FMV and the existing stored value both came back.
     conn_nav = connect_rw(dst.db_path)
     try:

@@ -78,6 +78,7 @@ from chavanni.core.ledger.mutations import (
 from chavanni.core.ledger.quality import (
     UNITS_MISMATCH,
     event_quality,
+    event_reason_breakdowns,
     figure_quality,
     fmv_2018_split_label,
     holding_quality,
@@ -489,6 +490,23 @@ def get_data_health(
     return DataHealthResponse(**payload)
 
 
+def _scope_holdings(ledger_cache, ledger, pan: str | None, bucket: str):
+    """Share the core holdings calculation across holdings, lots and summary on one snapshot."""
+    pan_key = pan or None
+    bucket_key = bucket or "all"
+    key = ("holdings-core", pan_key, bucket_key)
+    return ledger_cache.derived(
+        ledger,
+        key,
+        lambda: compute_holdings(
+            ledger,
+            ledger_cache.replay(ledger),
+            pan=pan_key,
+            bucket=bucket_key,
+        ),
+    )
+
+
 @router.get("/api/holdings", response_model=list[HoldingDto], tags=["portfolio"])
 def get_holdings(
     request: Request,
@@ -510,8 +528,16 @@ def get_holdings(
 
     def build() -> list[HoldingDto]:
         rep = ledger_cache.replay(ledger)
-        rows = compute_holdings(ledger, rep, pan=pan or None, bucket=bucket)
+        rows = _scope_holdings(ledger_cache, ledger, pan, bucket)
         rec_rows = compute_reconcile(ledger, pan=pan or None, bucket=bucket)
+        left_out = returns_left_out(ledger, rep, pan=pan or None, bucket=bucket) if rows else None
+        breakdowns = (
+            event_reason_breakdowns(
+                ledger, rep, pan=pan or None, bucket=bucket, left_out=left_out
+            )
+            if rows
+            else None
+        )
         return [
             _holding_dto(
                 ledger,
@@ -521,6 +547,8 @@ def get_holdings(
                 pan=pan or None,
                 bucket=bucket,
                 staleness_days=staleness,
+                left_out=left_out,
+                event_breakdown_map=breakdowns,
             )
             for h in rows
         ]
@@ -555,8 +583,16 @@ def get_holdings_summary(
 
     def build() -> HoldingsSummaryResponse:
         rep = ledger_cache.replay(ledger)
-        rows = compute_holdings(ledger, rep, pan=pan or None, bucket=bucket)
+        rows = _scope_holdings(ledger_cache, ledger, pan, bucket)
         rec_rows = compute_reconcile(ledger, pan=pan or None, bucket=bucket)
+        left_out = returns_left_out(ledger, rep, pan=pan or None, bucket=bucket) if rows else None
+        breakdowns = (
+            event_reason_breakdowns(
+                ledger, rep, pan=pan or None, bucket=bucket, left_out=left_out
+            )
+            if rows
+            else None
+        )
         hq = {
             h.instrument_id: holding_quality(
                 ledger,
@@ -566,6 +602,8 @@ def get_holdings_summary(
                 pan=pan or None,
                 bucket=bucket,
                 staleness_days=staleness,
+                left_out=left_out,
+                event_breakdown_map=breakdowns,
             )
             for h in rows
         }
@@ -629,7 +667,12 @@ def get_unmatched_sales(
         key,
         lambda: [
             _unmatched_sale_dto(s)
-            for s in compute_unmatched_sales(ledger, pan=pan or None, bucket=bucket)
+            for s in compute_unmatched_sales(
+                ledger,
+                ledger_cache.replay(ledger),
+                pan=pan or None,
+                bucket=bucket,
+            )
         ],
     )
 
@@ -668,7 +711,11 @@ def get_holding_detail(
     def build() -> HoldingDetailResponse:
         rep = ledger_cache.replay(ledger)
         rec_rows = compute_reconcile(ledger, pan=pan or None)
-        hs = [h for h in compute_holdings(ledger, rep, pan=pan or None) if h.instrument_id == instrument_id]
+        hs = [
+            h
+            for h in _scope_holdings(ledger_cache, ledger, pan, "all")
+            if h.instrument_id == instrument_id
+        ]
         if hs:
             h = hs[0]
         else:
@@ -981,7 +1028,7 @@ def get_lots(
         rep = ledger_cache.replay(ledger)
         holdings_map = {
             h.instrument_id: h
-            for h in compute_holdings(ledger, rep, pan=pan or None, bucket=bucket)
+            for h in _scope_holdings(ledger_cache, ledger, pan, bucket)
         }
         out: list[LotDto] = []
         for lot in rep.open_lots:

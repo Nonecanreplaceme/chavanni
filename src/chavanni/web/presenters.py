@@ -559,6 +559,8 @@ def _holding_quality(
     pan: str | None = None,
     bucket: str | None = None,
     staleness_days=None,
+    left_out=None,
+    event_breakdown_map=None,
 ) -> dict[str, object]:
     pan_id = _pan_id_for(ledger, pan) or _owner_pan_id(ledger, h.owner_pans)
     return {
@@ -577,6 +579,8 @@ def _holding_quality(
                 bucket=bucket,
                 pan_id=pan_id,
                 staleness_days=staleness_days,
+                left_out=left_out,
+                event_breakdown_map=event_breakdown_map,
             ),
             pan_id=pan_id,
             instrument_id=h.instrument_id,
@@ -654,6 +658,8 @@ def _holding_dto(
     pan: str | None = None,
     bucket: str | None = None,
     staleness_days=None,
+    left_out=None,
+    event_breakdown_map=None,
 ) -> HoldingDto:
     inst = ledger.instruments.get(h.instrument_id)
     xirr_reasons = list(h.xirr_left_out_reasons)
@@ -661,8 +667,10 @@ def _holding_dto(
     if CORPORATE_ACTION_SIDE in xirr_reasons:
         from chavanni.core.analytics.returns import returns_left_out
 
-        scope_left = returns_left_out(
-            ledger, replay, pan=pan, bucket=bucket
+        scope_left = (
+            left_out
+            if left_out is not None
+            else returns_left_out(ledger, replay, pan=pan, bucket=bucket)
         ).reasons.get(h.instrument_id, ())
         if CORPORATE_ACTION_SIDE not in scope_left:
             xirr_reasons = [
@@ -710,6 +718,8 @@ def _holding_dto(
             pan=pan,
             bucket=bucket,
             staleness_days=staleness_days,
+            left_out=left_out,
+            event_breakdown_map=event_breakdown_map,
         ),
         pending_bonus_units=_units_text(h.pending_bonus_units),
         pending_bonus_due_on=(
