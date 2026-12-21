@@ -5,7 +5,7 @@ import { PageLoadErrorBoundary } from "./components/common/PageLoadError";
 import { QualityUiContext } from "./components/common/QualityBadge";
 import type { EventEditPayload } from "./lib/eventEdit";
 import type { ManualPrefill } from "./components/holdings/ManualEventPanel";
-import { AppShell, ASSET_BUCKETS, type NavBadge, type NavTab } from "./components/shell/AppShell";
+import { AppShell, type NavBadge, type NavTab } from "./components/shell/AppShell";
 import { RightPanel } from "./components/shell/RightPanel";
 import { hasOpenFocusTrap } from "./hooks/useFocusTrap";
 import { useAuthStatus } from "./hooks/useAuthStatus";
@@ -13,6 +13,7 @@ import { useHoldingDetail } from "./hooks/useHoldingDetail";
 import { useLedgerData } from "./hooks/useLedgerData";
 import { useThemeMode } from "./hooks/useThemeMode";
 import type { InboxSubTab } from "./pages/InboxPage";
+import { bucketLabel } from "./lib/buckets";
 import { panById, panOptionLabel, setKnownPans, splitPanFromHash, splitPanFromSearch } from "./lib/pan";
 import { buildSameOriginUrl } from "./lib/url";
 import { currentFyIst } from "./lib/istDate";
@@ -83,8 +84,7 @@ function scopeLabel(
 ): string {
   const pan = panById(pans, panId);
   const panLabel = pan ? panOptionLabel(pan) : panId ? "Selected PAN" : "Family (All PANs)";
-  const bucketLabel = ASSET_BUCKETS.find((b) => b.id === bucket)?.label ?? bucket;
-  return `${panLabel} · ${bucketLabel}`;
+  return `${panLabel} · ${bucketLabel(bucket)}`;
 }
 
 const PageErrorCard: React.FC<{ message: string; onRetry: () => void }> = ({ message, onRetry }) => (
@@ -119,11 +119,20 @@ const LoadingCard: React.FC<{ message: string }> = ({ message }) => (
       <div className="cv-card h-24 p-4" />
       <div className="cv-card h-24 p-4" />
     </div>
-    <div className="cv-card p-6 text-center space-y-1">
-      <div className="text-[13px] font-semibold text-[var(--cv-ink)]">{message}</div>
-      <div className="text-[12px] text-[var(--cv-ink-muted)]">
-        Calculating directly from your local ledger.
+    <div className="cv-card p-4 space-y-2">
+      <div className="text-center space-y-1 pb-2">
+        <div className="text-[13px] font-semibold text-[var(--cv-ink)]">{message}</div>
+        <div className="text-[12px] text-[var(--cv-ink-muted)]">
+          Calculating directly from your local ledger.
+        </div>
       </div>
+      {[0, 1, 2, 3].map((row) => (
+        <div key={row} className="grid grid-cols-[1fr_6rem_5rem] items-center gap-3">
+          <div className="h-3 rounded bg-[var(--cv-surface-sunken)]" />
+          <div className="h-3 rounded bg-[var(--cv-surface-sunken)]" />
+          <div className="h-3 rounded bg-[var(--cv-surface-sunken)]" />
+        </div>
+      ))}
     </div>
   </div>
 );
@@ -340,6 +349,10 @@ export const App: React.FC = () => {
     loadedTabs,
     refreshData,
     refreshAfterWrite,
+    prefetchBucket,
+    cancelBucketPrefetch,
+    prefetchPanChoices,
+    cancelPanPrefetch,
     handleSyncAll,
     hasPan,
     resetData,
@@ -951,6 +964,10 @@ export const App: React.FC = () => {
         setPaletteOpen(false);
         setShortcutsOpen(true);
       }}
+      onPrefetchBucket={prefetchBucket}
+      onCancelPrefetchBucket={cancelBucketPrefetch}
+      onPrefetchPanChoices={prefetchPanChoices}
+      onCancelPrefetchPanChoices={cancelPanPrefetch}
       badges={navBadges}
       onLogout={async () => {
         try {

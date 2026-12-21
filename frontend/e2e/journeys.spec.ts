@@ -15,6 +15,15 @@ import {
   unitsLabel,
 } from "./testData";
 
+async function disableBackgroundPrefetch(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "connection", {
+      configurable: true,
+      value: { saveData: true },
+    });
+  });
+}
+
 async function selectPan(page: Page, label: string): Promise<void> {
   const select = page.getByLabel("PAN scope");
   const option = select.locator("option", { hasText: label });
@@ -734,6 +743,7 @@ test("switching asset filter keeps page state and handles a failed load", async 
   page,
   appServer,
 }) => {
+  await disableBackgroundPrefetch(page);
   await signInWithCreateSession(appServer, page.context());
   await page.goto(appServer.url);
   await selectPan(page, panLabel(HOLDING.pan));
@@ -815,6 +825,7 @@ test("switching asset filter keeps page state and handles a failed load", async 
 });
 
 test("switching asset filter clears selected ledger events", async ({ page, appServer }) => {
+  await disableBackgroundPrefetch(page);
   await signInWithCreateSession(appServer, page.context());
   await page.goto(appServer.url);
   await selectPan(page, panLabel(HOLDING.pan));
@@ -836,4 +847,101 @@ test("switching asset filter clears selected ledger events", async ({ page, appS
   await stocksResponse;
   await expect(page.getByRole("status").filter({ hasText: "Showing" })).toHaveCount(0);
   await expect(page.getByRole("checkbox", { name: /Select transaction/ }).first()).not.toBeChecked();
+});
+
+test("returning to a visited asset filter uses cached data without refetching", async ({
+  page,
+  appServer,
+}) => {
+  await disableBackgroundPrefetch(page);
+  await signInWithCreateSession(appServer, page.context());
+  await page.goto(appServer.url);
+  await selectPan(page, panLabel(HOLDING.pan));
+  await primaryNav(page).getByRole("button", { name: "Holdings" }).click();
+  await expectHoldingRow(page, HOLDING.initialUnits);
+
+  const holdingsRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/holdings?")) holdingsRequests.push(request.url());
+  });
+
+  const stocksResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/holdings?") &&
+      response.url().includes("bucket=stocks") &&
+      response.status() === 200
+  );
+  await page.getByRole("button", { name: "Stocks", exact: true }).click();
+  await stocksResponse;
+  await expectHoldingRow(page, HOLDING.initialUnits);
+  const afterStocks = holdingsRequests.length;
+
+  await page.getByRole("group", { name: "Asset type" }).getByRole("button", { name: "All" }).click();
+  await expectHoldingRow(page, HOLDING.initialUnits);
+  await expect(page.getByRole("status").filter({ hasText: "Showing" })).toHaveCount(0);
+  await page.waitForTimeout(200);
+  expect(holdingsRequests.length).toBe(afterStocks);
+});
+
+test("prefetches sibling asset filters in the background", async ({ page, appServer }) => {
+  await signInWithCreateSession(appServer, page.context());
+  const holdingsRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/holdings?")) holdingsRequests.push(request.url());
+  });
+  await page.goto(appServer.url);
+  await selectPan(page, panLabel(HOLDING.pan));
+  await primaryNav(page).getByRole("button", { name: "Holdings" }).click();
+  await expectHoldingRow(page, HOLDING.initialUnits);
+
+  // The idle prefetch warms the other asset filters for this person and tab.
+  const stocksRequests = () =>
+    holdingsRequests.filter((url) => url.includes("bucket=stocks")).length;
+  await expect.poll(() => stocksRequests(), { timeout: 10_000 }).toBeGreaterThan(0);
+  const beforeClick = stocksRequests();
+
+  await page.getByRole("button", { name: "Stocks", exact: true }).click();
+  await expectHoldingRow(page, HOLDING.initialUnits);
+  await expect(page.getByRole("status").filter({ hasText: "Showing" })).toHaveCount(0);
+  await page.waitForTimeout(200);
+  expect(stocksRequests()).toBe(beforeClick);
+});
+test("prefetches a bucket on hover and keyboard focus", async ({ page, appServer }) => {
+  await signInWithCreateSession(appServer, page.context());
+  const holdingsRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/holdings?")) holdingsRequests.push(request.url());
+  });
+  await page.goto(appServer.url);
+  await selectPan(page, panLabel(HOLDING.pan));
+  await primaryNav(page).getByRole("button", { name: "Holdings" }).click();
+  await expectHoldingRow(page, HOLDING.initialUnits);
+  const bucketGroup = page.getByRole("group", { name: "Asset type" });
+  const requestsFor = (bucket: string) =>
+    holdingsRequests.filter((url) => url.includes(`bucket=${bucket}`)).length;
+
+  // NPS is not in the idle prefetch set, so hovering it is what warms its data.
+  // Leaving before the 100 ms intent delay must cancel the prefetch.
+  await bucketGroup.getByRole("button", { name: "NPS", exact: true }).hover();
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(300);
+  expect(requestsFor("nps")).toBe(0);
+  await bucketGroup.getByRole("button", { name: "NPS", exact: true }).hover();
+  await expect.poll(() => requestsFor("nps"), { timeout: 5000 }).toBeGreaterThan(0);
+  const beforeNpsClick = requestsFor("nps");
+  await bucketGroup.getByRole("button", { name: "NPS", exact: true }).click();
+  await expect(page.getByText("No holdings yet")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Showing" })).toHaveCount(0);
+  await page.waitForTimeout(200);
+  expect(requestsFor("nps")).toBe(beforeNpsClick);
+
+  const fixed = bucketGroup.getByRole("button", { name: "Fixed/Gold", exact: true });
+  await fixed.focus();
+  await expect.poll(() => requestsFor("fixed_gold"), { timeout: 5000 }).toBeGreaterThan(0);
+  const beforeFixedClick = requestsFor("fixed_gold");
+  await fixed.click();
+  await expect(page.getByText("No holdings yet")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Showing" })).toHaveCount(0);
+  await page.waitForTimeout(200);
+  expect(requestsFor("fixed_gold")).toBe(beforeFixedClick);
 });

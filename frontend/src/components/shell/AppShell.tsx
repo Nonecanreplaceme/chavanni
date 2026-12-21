@@ -19,6 +19,7 @@ import {
   Sun,
 } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
+import { ASSET_BUCKETS } from "../../lib/buckets";
 import { panOptionLabel } from "../../lib/pan";
 import { BrandMark } from "../common/BrandMark";
 
@@ -64,6 +65,10 @@ export interface AppShellProps {
   onLeaveSample?: () => void | Promise<void>;
   onOpenCommandPalette: () => void;
   onOpenShortcuts: () => void;
+  onPrefetchBucket?: (bucket: string) => void;
+  onCancelPrefetchBucket?: (bucket: string) => void;
+  onPrefetchPanChoices?: () => void;
+  onCancelPrefetchPanChoices?: () => void;
   badges?: Partial<Record<NavTab, NavBadge>>;
   loading?: boolean;
   rightPanel?: React.ReactNode;
@@ -106,15 +111,6 @@ const NAV_GROUPS: Array<{
 
 const FLAT_NAV = NAV_GROUPS.flatMap((g) => g.items);
 
-export const ASSET_BUCKETS = [
-  { id: "all", label: "All" },
-  { id: "mutual_funds", label: "MFs" },
-  { id: "stocks", label: "Stocks" },
-  { id: "etfs", label: "ETFs" },
-  { id: "nps", label: "NPS" },
-  { id: "fixed_gold", label: "Fixed/Gold" },
-];
-
 const SCOPE_TABS = new Set<NavTab>(["overview", "holdings", "health", "tax", "reconcile", "overlap"]);
 
 export const AppShell: React.FC<AppShellProps> = ({
@@ -135,6 +131,10 @@ export const AppShell: React.FC<AppShellProps> = ({
   onLeaveSample,
   onOpenCommandPalette,
   onOpenShortcuts,
+  onPrefetchBucket,
+  onCancelPrefetchBucket,
+  onPrefetchPanChoices,
+  onCancelPrefetchPanChoices,
   badges = {},
   loading = false,
   rightPanel,
@@ -143,6 +143,69 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [moreOpen, setMoreOpen] = useState(false);
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const intentTimerRef = useRef<number | null>(null);
+  const intentRef = useRef<string | null>(null);
+  const intentRunRef = useRef<(() => void) | null>(null);
+
+  const clearIntent = (id?: string) => {
+    if (id && intentRef.current !== id) return;
+    if (intentTimerRef.current !== null) {
+      window.clearTimeout(intentTimerRef.current);
+      intentTimerRef.current = null;
+    }
+    intentRef.current = null;
+    intentRunRef.current = null;
+  };
+
+  const scheduleIntent = (id: string, run: () => void, delayMs = 100) => {
+    clearIntent();
+    intentRef.current = id;
+    intentRunRef.current = run;
+    intentTimerRef.current = window.setTimeout(() => {
+      intentTimerRef.current = null;
+      if (intentRef.current !== id) return;
+      intentRef.current = null;
+      const runNow = intentRunRef.current;
+      intentRunRef.current = null;
+      if (document.visibilityState === "hidden" || window.innerWidth < 640) return;
+      runNow?.();
+    }, delayMs);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (intentTimerRef.current !== null) {
+        window.clearTimeout(intentTimerRef.current);
+        intentTimerRef.current = null;
+      }
+      intentRef.current = null;
+      intentRunRef.current = null;
+    };
+  }, [
+    activeTab,
+    selectedPan,
+    selectedBucket,
+    dataMode,
+    onPrefetchBucket,
+    onPrefetchPanChoices,
+  ]);
+
+  const bucketIntentProps = (bucketId: string) => ({
+    onPointerEnter: (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (e.pointerType === "mouse") {
+        scheduleIntent(`bucket:${bucketId}`, () => onPrefetchBucket?.(bucketId));
+      }
+    },
+    onPointerLeave: () => {
+      clearIntent(`bucket:${bucketId}`);
+      onCancelPrefetchBucket?.(bucketId);
+    },
+    onFocus: () => scheduleIntent(`bucket:${bucketId}`, () => onPrefetchBucket?.(bucketId)),
+    onBlur: () => {
+      clearIntent(`bucket:${bucketId}`);
+      onCancelPrefetchBucket?.(bucketId);
+    },
+  });
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -307,7 +370,24 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <select
                   aria-label="PAN scope"
                   value={selectedPan}
-                  onChange={(e) => onSelectPan(e.target.value)}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType === "mouse") {
+                      scheduleIntent("pan", () => onPrefetchPanChoices?.());
+                    }
+                  }}
+                  onPointerLeave={() => {
+                    clearIntent("pan");
+                    onCancelPrefetchPanChoices?.();
+                  }}
+                  onFocus={() => scheduleIntent("pan", () => onPrefetchPanChoices?.(), 250)}
+                  onBlur={() => {
+                    clearIntent("pan");
+                    onCancelPrefetchPanChoices?.();
+                  }}
+                  onChange={(e) => {
+                    clearIntent("pan");
+                    onSelectPan(e.target.value);
+                  }}
                   className="text-[13px] font-medium px-0.5 py-0.5 rounded-none border-0 border-b border-[var(--cv-rule-strong)] bg-transparent text-[var(--cv-ink)] max-w-[170px] sm:max-w-none truncate"
                 >
                   <option value="">Family (All PANs)</option>
@@ -322,20 +402,33 @@ export const AppShell: React.FC<AppShellProps> = ({
                   className="hidden sm:inline-flex items-center gap-3 shrink-0"
                   role="group"
                   aria-label="Asset type"
+                  aria-busy={loading && showScopeBar ? true : undefined}
                 >
                   {ASSET_BUCKETS.map((b) => (
                     <button
                       key={b.id}
                       type="button"
                       aria-pressed={selectedBucket === b.id}
-                      onClick={() => onSelectBucket(b.id)}
+                      {...bucketIntentProps(b.id)}
+                      onClick={() => {
+                        clearIntent(`bucket:${b.id}`);
+                        onSelectBucket(b.id);
+                      }}
                       className={`px-0 py-0.5 text-[12px] whitespace-nowrap transition-colors border-b-2 ${
                         selectedBucket === b.id
                           ? "border-[var(--cv-accent)] text-[var(--cv-ink)] font-semibold"
                           : "border-transparent text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]"
                       }`}
                     >
-                      {b.label}
+                      <span className="inline-flex items-center gap-1">
+                        {b.label}
+                        {loading && selectedBucket === b.id && (
+                          <span
+                            aria-hidden="true"
+                            className="inline-block w-2.5 h-2.5 rounded-full border-2 border-current border-t-transparent animate-spin"
+                          />
+                        )}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -453,6 +546,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         {showScopeBar && (
           <section
             aria-label="Asset type filter"
+            aria-busy={loading ? true : undefined}
             className="sm:hidden px-3 py-1.5 border-b border-[var(--cv-rule)] bg-[var(--cv-surface)] overflow-x-auto"
           >
             <div
@@ -465,14 +559,26 @@ export const AppShell: React.FC<AppShellProps> = ({
                   key={b.id}
                   type="button"
                   aria-pressed={selectedBucket === b.id}
-                  onClick={() => onSelectBucket(b.id)}
+                  {...bucketIntentProps(b.id)}
+                  onClick={() => {
+                    clearIntent(`bucket:${b.id}`);
+                    onSelectBucket(b.id);
+                  }}
                   className={`px-2 py-1 text-[12px] whitespace-nowrap ${
                     selectedBucket === b.id
                       ? "bg-[var(--cv-accent)] text-[var(--cv-accent-ink)] font-semibold"
                       : "border border-[var(--cv-rule)] bg-[var(--cv-surface-raised)] text-[var(--cv-ink-muted)]"
                   }`}
                 >
-                  {b.label}
+                  <span className="inline-flex items-center gap-1">
+                    {b.label}
+                    {loading && selectedBucket === b.id && (
+                      <span
+                        aria-hidden="true"
+                        className="inline-block w-2.5 h-2.5 rounded-full border-2 border-current border-t-transparent animate-spin"
+                      />
+                    )}
+                  </span>
                 </button>
               ))}
             </div>
