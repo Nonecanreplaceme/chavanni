@@ -49,7 +49,7 @@ from chavanni.core.ledger.engine import (
     replay_lots,
 )
 from chavanni.core.ledger.isin_history import canonical_instrument_id, instrument_group_ids
-from chavanni.core.ledger.models import ZERO, ImportCoverage, Ledger
+from chavanni.core.ledger.models import ZERO, ImportCoverage, Ledger, ReplayResult
 from chavanni.core.ledger.quality import (
     COST_UNKNOWN,
     DEMAT_LINK_UNVERIFIED,
@@ -1355,6 +1355,7 @@ def build_data_health(
     family_scope: str = "Family",
     limits: Mapping[str, int] | None = None,
     today: date | None = None,
+    replay: ReplayResult | None = None,
 ) -> dict[str, Any]:
     """Build the complete Data Health payload shared by the Web API and MCP."""
     today = today or today_ist()
@@ -1364,7 +1365,7 @@ def build_data_health(
         pan_id = info.pan_id if info and info.pan_id else None
     scope = mask_pan(pan) if pan else family_scope
 
-    rep = replay_lots(ledger)
+    rep = replay if replay is not None else replay_lots(ledger)
     holdings = compute_holdings(ledger, rep, pan=pan, bucket=bucket)
     reconcile_rows = compute_reconcile(ledger, pan=pan, bucket=bucket)
     left = returns_left_out(ledger, rep, pan=pan, bucket=bucket)

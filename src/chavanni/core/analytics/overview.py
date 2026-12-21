@@ -38,6 +38,7 @@ from chavanni.core.ledger.models import (
     ZERO,
     HoldingSummary,
     Ledger,
+    ReplayResult,
     classify_asset_label,
 )
 from chavanni.core.ledger.quality import (
@@ -272,9 +273,10 @@ def compute_overview(
     bucket: str,
     period: str,
     today: date,
+    replay: ReplayResult | None = None,
 ) -> OverviewData:
     """Compute every figure the Overview page and API show for one scope and period."""
-    rep = replay_lots(ledger)
+    rep = replay if replay is not None else replay_lots(ledger)
     holdings_list = compute_holdings(ledger, rep, pan=pan or None, bucket=bucket)
 
     # Invested, gain and XIRR leave out holdings whose cost or purchase date is unknown

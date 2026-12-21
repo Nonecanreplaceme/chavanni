@@ -21,7 +21,6 @@ from chavanni.core.ledger.engine import (
     ACQUISITION_EVENTS,
     automatic_fund_class,
     load_ledger,
-    replay_lots,
 )
 from chavanni.core.ledger.fmv_2018 import USER_SOURCE as FMV_USER_SOURCE
 from chavanni.core.ledger.fmv_2018 import (
@@ -434,7 +433,7 @@ def get_gains(
     key = ("gains", clean_fy, pan, bucket)
 
     def build() -> GainsResponse:
-        replay = replay_lots(ledger)
+        replay = ledger_cache.replay(ledger)
         rep = realized_gains(ledger, clean_fy, pan, replay=replay, bucket=bucket)
         full_rep = rep if rep.rows_filter == "all" else realized_gains(ledger, clean_fy, pan, replay=replay)
         pack_income = compute_income(ledger, clean_fy, pan=pan, replay=replay)
@@ -679,7 +678,7 @@ def get_schedule_112a_csv(
     pan = _scope_pan(conn, pan_id, required=True)
     clean_fy = _validate_fy_param(fy)
     ledger = ledger_cache.get()
-    rep = realized_gains(ledger, clean_fy, pan)
+    rep = realized_gains(ledger, clean_fy, pan, replay=ledger_cache.replay(ledger))
     csv_text = export_schedule_112a_csv(rep)
     safe_pan = _pan_file_part(conn, pan)
     safe_fy = _safe_filename_part(clean_fy)
@@ -709,7 +708,7 @@ def get_tax_pack(
     pan = _scope_pan(conn, pan_id, required=True)
     clean_fy = _validate_fy_param(fy)
     ledger = ledger_cache.get()
-    replay = replay_lots(ledger)
+    replay = ledger_cache.replay(ledger)
     gains = realized_gains(ledger, clean_fy, pan, replay=replay)
     income = compute_income(ledger, clean_fy, pan=pan, replay=replay)
     result = build_tax_pack(ledger=ledger, gains=gains, income=income)
@@ -752,9 +751,10 @@ def get_tax_harvest(
     key = ("harvest", clean_fy, pan, bucket, tuple(sorted(staleness.items())))
 
     def build() -> TaxHarvestResponse:
-        res = tax_harvesting(ledger, clean_fy, pan, bucket=bucket)
+        replay = ledger_cache.replay(ledger)
+        res = tax_harvesting(ledger, clean_fy, pan, replay=replay, bucket=bucket)
         h_pan_id = _pan_id_for(ledger, pan)
-        h_gains = realized_gains(ledger, clean_fy, pan)
+        h_gains = realized_gains(ledger, clean_fy, pan, replay=replay)
 
         def _map_suggestion(c) -> HarvestSuggestionDto:
             return HarvestSuggestionDto(
@@ -869,7 +869,9 @@ def get_income(
     key = ("income", clean_fy, pan, bucket)
 
     def build() -> IncomeResponse:
-        rep = compute_income(ledger, clean_fy, pan=pan or None, bucket=bucket)
+        rep = compute_income(
+            ledger, clean_fy, pan=pan or None, bucket=bucket, replay=ledger_cache.replay(ledger)
+        )
         return IncomeResponse(
             fy=rep.fy,
             pan=rep.pan,
@@ -988,7 +990,9 @@ def get_income_csv(
     pan = _scope_pan(conn, pan_id)
     clean_fy = _validate_fy_param(fy)
     ledger = ledger_cache.get()
-    rep = compute_income(ledger, clean_fy, pan=pan or None)
+    rep = compute_income(
+        ledger, clean_fy, pan=pan or None, replay=ledger_cache.replay(ledger)
+    )
     safe_pan = _pan_file_part(conn, pan or None)
     safe_fy = _safe_filename_part(clean_fy)
     sample_part = "sample_" if cfg.sample_mode else ""

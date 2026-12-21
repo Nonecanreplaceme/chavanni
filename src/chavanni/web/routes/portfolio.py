@@ -38,7 +38,6 @@ from chavanni.core.ledger.engine import (
     held_instrument_ids,
     indian_fy,
     load_ledger,
-    replay_lots,
 )
 from chavanni.core.ledger.fmv_2018 import USER_SOURCE as FMV_USER_SOURCE
 from chavanni.core.ledger.fmv_2018 import (
@@ -426,7 +425,14 @@ def get_overview(
         ledger,
         key,
         lambda: compute_overview(
-            ledger, conn, cfg, pan=pan, bucket=bucket, period=period, today=today
+            ledger,
+            conn,
+            cfg,
+            pan=pan,
+            bucket=bucket,
+            period=period,
+            today=today,
+            replay=ledger_cache.replay(ledger),
         ),
         key_check=key_fn,
     )
@@ -474,6 +480,7 @@ def get_data_health(
             bucket=bucket,
             family_scope="Family",
             today=today,
+            replay=ledger_cache.replay(ledger),
         ),
         key_check=key_fn,
     )
@@ -500,7 +507,7 @@ def get_holdings(
     key = ("holdings", pan, bucket, tuple(sorted(staleness.items())))
 
     def build() -> list[HoldingDto]:
-        rep = replay_lots(ledger)
+        rep = ledger_cache.replay(ledger)
         rows = compute_holdings(ledger, rep, pan=pan or None, bucket=bucket)
         rec_rows = compute_reconcile(ledger, pan=pan or None, bucket=bucket)
         return [
@@ -545,7 +552,7 @@ def get_holdings_summary(
     key = ("holdings-summary", pan, bucket, tuple(sorted(staleness.items())))
 
     def build() -> HoldingsSummaryResponse:
-        rep = replay_lots(ledger)
+        rep = ledger_cache.replay(ledger)
         rows = compute_holdings(ledger, rep, pan=pan or None, bucket=bucket)
         rec_rows = compute_reconcile(ledger, pan=pan or None, bucket=bucket)
         hq = {
@@ -657,7 +664,7 @@ def get_holding_detail(
     )
 
     def build() -> HoldingDetailResponse:
-        rep = replay_lots(ledger)
+        rep = ledger_cache.replay(ledger)
         rec_rows = compute_reconcile(ledger, pan=pan or None)
         hs = [h for h in compute_holdings(ledger, rep, pan=pan or None) if h.instrument_id == instrument_id]
         if hs:
@@ -969,7 +976,7 @@ def get_lots(
     key = ("lots", pan, bucket, tuple(sorted(staleness.items())))
 
     def build() -> list[LotDto]:
-        rep = replay_lots(ledger)
+        rep = ledger_cache.replay(ledger)
         holdings_map = {
             h.instrument_id: h
             for h in compute_holdings(ledger, rep, pan=pan or None, bucket=bucket)

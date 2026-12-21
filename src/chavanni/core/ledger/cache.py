@@ -31,8 +31,8 @@ from typing import Any, TypeVar
 
 from chavanni.core.clock import today_ist
 from chavanni.core.db.connect import connect_rw
-from chavanni.core.ledger.engine import load_ledger
-from chavanni.core.ledger.models import Ledger
+from chavanni.core.ledger.engine import load_ledger, replay_lots
+from chavanni.core.ledger.models import Ledger, ReplayResult
 from chavanni.core.ledger.scope import instruments_that_matter
 
 _MAX_ENTRIES = 4
@@ -216,6 +216,16 @@ class LedgerCache:
             finally:
                 conn.execute("COMMIT")
             return cached
+
+    def replay(self, ledger: Ledger) -> ReplayResult:
+        """Return the replay for a ledger snapshot, sharing it across derived reports.
+
+        Replay is independent of PAN, bucket, FY and period, so reports on the same snapshot
+        can reuse it. Cached and dropped with the ledger snapshot like any other derived result.
+        Concurrent first misses may each compute once (see `derived`). The returned value is
+        shared and must be treated as read-only.
+        """
+        return self.derived(ledger, ("replay",), lambda: replay_lots(ledger))
 
     def derived(
         self,

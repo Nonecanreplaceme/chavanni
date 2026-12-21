@@ -289,7 +289,7 @@ def test_staleness_and_nps_settings_invalidate_report_caches(
     orig_holdings = portfolio_routes._holding_dto
     orig_harvest = tax_routes.tax_harvesting
     orig_lt = analytics_routes.compute_look_through
-    orig_replay = nps_routes.replay_lots
+    orig_nps = nps_routes.compute_holdings
 
     def count_holdings(*args, **kwargs):
         counts["holdings"] += 1
@@ -303,14 +303,14 @@ def test_staleness_and_nps_settings_invalidate_report_caches(
         counts["lt"] += 1
         return orig_lt(*args, **kwargs)
 
-    def count_replay(*args, **kwargs):
+    def count_nps(*args, **kwargs):
         counts["nps"] += 1
-        return orig_replay(*args, **kwargs)
+        return orig_nps(*args, **kwargs)
 
     monkeypatch.setattr(portfolio_routes, "_holding_dto", count_holdings)
     monkeypatch.setattr(tax_routes, "tax_harvesting", count_harvest)
     monkeypatch.setattr(analytics_routes, "compute_look_through", count_lt)
-    monkeypatch.setattr(nps_routes, "replay_lots", count_replay)
+    monkeypatch.setattr(nps_routes, "compute_holdings", count_nps)
     with client:
         pid = client.get("/api/meta").json()["pans"][0]["pan_id"]
         paths = (
@@ -322,7 +322,7 @@ def test_staleness_and_nps_settings_invalidate_report_caches(
             assert client.get(path).status_code == 200
             assert client.get(path).status_code == 200
         assert counts == {"holdings": 1, "harvest": 1, "lt": 1, "nps": 0}
-        # NPS summary is cached too (its replay is called once per cache miss).
+        # NPS summary is cached too (its holdings are built once per cache miss).
         assert client.get("/api/nps/summary").status_code == 200
         assert client.get("/api/nps/summary").status_code == 200
         assert counts["nps"] == 1
@@ -433,5 +433,48 @@ def test_route_cache_skips_result_when_settings_change_mid_build(
         # The first result saw a mid-build settings change, so it was not cached.
         assert client.get("/api/holdings").status_code == 200
         assert len(calls) == 2
+        assert client.get("/api/holdings").status_code == 200
+        assert len(calls) == 2
+
+
+def test_replay_lots_runs_once_per_ledger_snapshot_across_holdings_routes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from chavanni.core.ledger import cache as ledger_cache_module
+
+    cfg, client = _setup(tmp_path)
+    original = ledger_cache_module.replay_lots
+    calls: list[int] = []
+
+    def counted(ledger, *args, **kwargs):
+        calls.append(id(ledger))
+        return original(ledger, *args, **kwargs)
+
+    # Count cache misses of the shared replay across every report route that accepts it.
+    monkeypatch.setattr(ledger_cache_module, "replay_lots", counted)
+    with client:
+        pid = client.get("/api/meta").json()["pans"][0]["pan_id"]
+        for path in (
+            "/api/holdings",
+            "/api/lots",
+            "/api/holdings/summary",
+            "/api/holdings?bucket=stocks",
+            "/api/overview?period=ALL",
+            f"/api/gains?pan_id={pid}",
+            f"/api/tax-pack.zip?pan_id={pid}",
+            "/api/analytics/look-through",
+            "/api/nps/summary",
+            "/api/data-health",
+            "/api/holdings",
+            "/api/lots",
+        ):
+            assert client.get(path).status_code == 200, path
+        assert len(calls) == 1
+
+        # A ledger write invalidates the snapshot and its cached replay.
+        conn = connect_rw(cfg.db_path)
+        with write_tx(conn):
+            conn.execute("UPDATE prices SET price = '130'")
+        conn.close()
         assert client.get("/api/holdings").status_code == 200
         assert len(calls) == 2

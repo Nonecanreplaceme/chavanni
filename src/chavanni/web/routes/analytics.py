@@ -13,10 +13,7 @@ from fastapi import (
 )
 
 from chavanni.core.analytics.lookthrough import compute_look_through, lookthrough_payload
-from chavanni.core.ledger.engine import (
-    compute_holdings,
-    replay_lots,
-)
+from chavanni.core.ledger.engine import compute_holdings
 from chavanni.web.auth import (
     require_full_session,
 )
@@ -85,7 +82,7 @@ def get_look_through(
     )
 
     def build() -> LookThroughResponse:
-        rep = replay_lots(ledger)
+        rep = ledger_cache.replay(ledger)
         holdings_list = compute_holdings(ledger, rep, pan=pan or None, bucket=bucket)
         lt = compute_look_through(
             ledger,

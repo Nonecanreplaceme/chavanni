@@ -9,7 +9,7 @@ from decimal import Decimal, DecimalException, localcontext
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from chavanni.core.db.connect import write_tx
-from chavanni.core.ledger.engine import compute_holdings, replay_lots
+from chavanni.core.ledger.engine import compute_holdings
 from chavanni.core.ledger.mutations import (
     ShortfallRequiredError,
     check_event_decimal_bounds,
@@ -148,7 +148,7 @@ def get_nps_summary(
     )
 
     def build() -> NpsSummaryResponse:
-        rep = replay_lots(ledger)
+        rep = ledger_cache.replay(ledger)
         from chavanni.core.ledger.engine import compute_reconcile
 
         rec_rows = compute_reconcile(ledger, pan=pan or None, bucket="all")
