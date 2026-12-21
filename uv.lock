@@ -52,7 +52,7 @@ wheels = [
 [[package]]
 name = "casparser"
 version = "1.5.0"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/codereverser/casparser.git?rev=0c1300a57c2275fe5830c4e77e61f5868e0cc0d6#0c1300a57c2275fe5830c4e77e61f5868e0cc0d6" }
 dependencies = [
     { name = "casparser-isin" },
     { name = "click" },
@@ -61,10 +61,6 @@ dependencies = [
     { name = "pypdfium2" },
     { name = "python-dateutil" },
     { name = "rich" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/ce/a9/26b5c92f60a6c1521cc25cc41dafa52d6e4819e84f0155fd4fa0af1b7cef/casparser-1.5.0.tar.gz", hash = "sha256:2ec96f40bc0ab7a93bf7beeacdf38b0aaeab16d069e4bfd1a225cb585940ebcd", size = 94622, upload-time = "2026-12-08T04:20:29.395Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ec/0a/722366b5f27657ea74a6e8aa8d481c4e657211b62e9150076267dc9540fc/casparser-1.5.0-py3-none-any.whl", hash = "sha256:37c385889422d76b69ecf2d73a0ba0a090a9faf71a32a91f08abd6ab75dc3059", size = 104453, upload-time = "2026-12-08T04:20:28.441Z" },
 ]
 
 [[package]]
@@ -233,7 +229,7 @@ wheels = [
 
 [[package]]
 name = "chavanni"
-version = "0.3.1"
+version = "0.3.2"
 source = { editable = "." }
 dependencies = [
     { name = "casparser" },
@@ -259,7 +255,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "casparser", specifier = ">=1.5.0" },
+    { name = "casparser", git = "https://github.com/codereverser/casparser.git?rev=0c1300a57c2275fe5830c4e77e61f5868e0cc0d6" },
     { name = "casparser-isin", specifier = ">=2024.1.1" },
     { name = "cryptography", specifier = ">=44.0.0" },
     { name = "fastapi", specifier = ">=0.115.0" },

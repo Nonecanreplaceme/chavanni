@@ -50,11 +50,11 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the same check script on every 
 
 ## Releases
 
-Releases are created by pushing a version tag; nothing is published manually from a branch. Add a concise bulleted release section for the version to `CHANGELOG.md` (`## [0.3.1] - YYYY-MM-DD`) covering what changed for users since the last release. Keep the version in sync in `pyproject.toml`, `uv.lock`, `src/chavanni/__init__.py` and `frontend/package.json`, commit the change to `main` after CI passes, then push the tag:
+Releases are created by pushing a version tag; nothing is published manually from a branch. Add a concise bulleted release section for the version to `CHANGELOG.md` (`## [0.3.2] - YYYY-MM-DD`) covering what changed for users since the last release. Keep the version in sync in `pyproject.toml`, `uv.lock`, `src/chavanni/__init__.py` and `frontend/package.json`, commit the change to `main` after CI passes, then push the tag:
 
 ```bash
-git tag -a v0.3.1 -m "Chavanni 0.3.1"
-git push origin v0.3.1
+git tag -a v0.3.2 -m "Chavanni 0.3.2"
+git push origin v0.3.2
 ```
 
 Pushing a `vMAJOR.MINOR.PATCH` tag runs `.github/workflows/release.yml`, which:
