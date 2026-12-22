@@ -651,6 +651,9 @@ def uvicorn_log_config(
         "chavanni_root",
         {"formatter": "default", "class": "logging.StreamHandler", "stream": "ext://sys.stderr"},
     )
+    handlers["chavanni_ring"] = {
+        "()": "chavanni.core.diagnostics.get_diagnostics_ring_handler",
+    }
     display_host = (
         startup_url_host
         if startup_url_host is not None
@@ -685,25 +688,30 @@ def uvicorn_log_config(
             names.append("chavanni_localhost_startup")
         handler["filters"] = names
 
-    root_handlers = ["chavanni_root"]
+    root_handlers = ["chavanni_root", "chavanni_ring"]
+    loggers = config.setdefault("loggers", {})
+    for logger_name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        entry = loggers.setdefault(logger_name, {"level": "INFO"})
+        if logger_name == "uvicorn.error" and "handlers" not in entry:
+            entry["handlers"] = ["default", "chavanni_ring"]
+            entry["propagate"] = False
+        else:
+            logger_handlers = list(entry.get("handlers", []))
+            if "chavanni_ring" not in logger_handlers:
+                logger_handlers.append("chavanni_ring")
+            entry["handlers"] = logger_handlers
+        if log_file is not None and "chavanni_file" not in entry["handlers"]:
+            entry["handlers"].append("chavanni_file")
     if log_file is not None:
         root_handlers.append("chavanni_file")
-        loggers = config.setdefault("loggers", {})
-        for logger_name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
-            entry = loggers.setdefault(logger_name, {"level": "INFO"})
-            if logger_name == "uvicorn.error" and "handlers" not in entry:
-                entry["handlers"] = ["default", "chavanni_file"]
-                entry["propagate"] = False
-            else:
-                logger_handlers = list(entry.get("handlers", []))
-                if "chavanni_file" not in logger_handlers:
-                    logger_handlers.append("chavanni_file")
-                entry["handlers"] = logger_handlers
-        loggers["chavanni.scheduler"] = {
-            "handlers": ["chavanni_root", "chavanni_file"],
-            "level": "INFO",
-            "propagate": False,
-        }
+    sched_handlers = ["chavanni_root", "chavanni_ring"]
+    if log_file is not None:
+        sched_handlers.append("chavanni_file")
+    loggers["chavanni.scheduler"] = {
+        "handlers": sched_handlers,
+        "level": "INFO",
+        "propagate": False,
+    }
 
     # Application loggers (`chavanni.*`, `httpx`, …) propagate to root; send warnings and above
     # through the same filter instead of Python's unfiltered last-resort handler.

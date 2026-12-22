@@ -591,6 +591,39 @@ class SchedulerLoop:
         return names
 
 
+_startup_sync_lock = threading.Lock()
+_startup_sync_paused = False
+_startup_sync_active = 0
+_startup_sync_loops: set[SchedulerLoop] = set()
+
+
+def pause_startup_sync() -> None:
+    """Close admission to new `start_startup_sync` runs."""
+    global _startup_sync_paused
+    with _startup_sync_lock:
+        _startup_sync_paused = True
+
+
+def resume_startup_sync() -> None:
+    """Re-open admission to `start_startup_sync` runs."""
+    global _startup_sync_paused
+    with _startup_sync_lock:
+        _startup_sync_paused = False
+
+
+def is_startup_sync_running() -> bool:
+    """Return True if a startup catch-up tick or any of its spawned jobs is currently active."""
+    with _startup_sync_lock:
+        if _startup_sync_active > 0:
+            return True
+        loops = list(_startup_sync_loops)
+    for loop in loops:
+        with loop._threads_lock:
+            if any(t.is_alive() for t in loop._threads):
+                return True
+    return False
+
+
 def start_startup_sync(
     config: Config,
     *,
@@ -602,19 +635,106 @@ def start_startup_sync(
     This uses the same due calculation as the scheduler loop: a job that never succeeded or
     whose last success is before its latest scheduled time runs once. Disabled jobs are skipped.
     """
+    global _startup_sync_active
     from chavanni.core.data_mode import read_active_mode
 
     if read_active_mode(config) == "sample":
         return []
-    from chavanni.core.jobs import clear_interrupted_job_runs
-
-    conn = connect_rw(config.db_path)
+    with _startup_sync_lock:
+        if _startup_sync_paused:
+            return []
+        _startup_sync_active += 1
+    loop: SchedulerLoop | None = None
     try:
-        clear_interrupted_job_runs(conn, config)
+        from chavanni.core.jobs import clear_interrupted_job_runs
+
+        conn = connect_rw(config.db_path)
+        try:
+            clear_interrupted_job_runs(conn, config)
+        finally:
+            conn.close()
+        loop = SchedulerLoop(config, runner=runner, spawn=spawn)
+        with _startup_sync_lock:
+            _startup_sync_loops.add(loop)
+        return loop.tick()
     finally:
-        conn.close()
-    loop = SchedulerLoop(config, runner=runner, spawn=spawn)
-    return loop.tick()
+        with _startup_sync_lock:
+            _startup_sync_active = max(0, _startup_sync_active - 1)
+            if loop is not None:
+                with loop._threads_lock:
+                    if not any(t.is_alive() for t in loop._threads):
+                        _startup_sync_loops.discard(loop)
+
+
+class ManagedScheduler:
+    """Pausable wrapper around `run_scheduler_loop` for in-process `chavanni start` scheduling."""
+
+    def __init__(
+        self,
+        config_getter: Callable[[], Config],
+        *,
+        poll_seconds: float = 20.0,
+        shutdown_timeout: float = 15.0,
+        emit_stdout: bool = False,
+    ) -> None:
+        self._config_getter = config_getter
+        self._poll_seconds = poll_seconds
+        self._shutdown_timeout = shutdown_timeout
+        self._emit_stdout = emit_stdout
+        self._lock = threading.Lock()
+        self._stop_event: threading.Event | None = None
+        self._thread: threading.Thread | None = None
+        self._paused = False
+
+    def start(self, *, initial_delay: float = 0.0) -> None:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._paused = False
+            stop_ev = threading.Event()
+            self._stop_event = stop_ev
+
+            def _run() -> None:
+                if initial_delay > 0 and stop_ev.wait(timeout=initial_delay):
+                    return
+                run_scheduler_loop(
+                    self._config_getter(),
+                    poll_seconds=self._poll_seconds,
+                    stop_event=stop_ev,
+                    shutdown_timeout=self._shutdown_timeout,
+                    emit_stdout=self._emit_stdout,
+                )
+
+            thread = threading.Thread(
+                target=_run,
+                name="chavanni-scheduler",
+                daemon=False,
+            )
+            self._thread = thread
+            thread.start()
+
+    def pause(self, *, timeout: float = 5.0) -> bool:
+        with self._lock:
+            self._paused = True
+            stop_ev = self._stop_event
+            thread = self._thread
+        if stop_ev is not None:
+            stop_ev.set()
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=max(0.0, timeout))
+            if thread.is_alive():
+                return False
+        with self._lock:
+            if self._thread is thread:
+                self._thread = None
+                self._stop_event = None
+        return True
+
+    def resume(self, *, initial_delay: float = 2.0) -> None:
+        self.start(initial_delay=initial_delay)
+
+    def stop(self) -> None:
+        self.pause(timeout=self._shutdown_timeout + 2.0)
 
 
 def run_scheduler_loop(

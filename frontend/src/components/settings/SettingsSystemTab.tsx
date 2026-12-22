@@ -3,6 +3,7 @@ import React from "react";
 import type { components } from "../../api/schema";
 import { ToggleSwitch } from "../common/ToggleSwitch";
 import { DatabaseBackupCard } from "./DatabaseBackupCard";
+import { DiagnosticsCard } from "./DiagnosticsCard";
 import { SavedColumnMappingsCard } from "./SavedColumnMappingsCard";
 import { FullBackupCard } from "./FullBackupCard";
 import { SecondBackupCard } from "./SecondBackupCard";
@@ -11,6 +12,7 @@ import { formatDayMonth, formatIst, formatIstDate } from "../../lib/istDate";
 
 type SettingsSummaryResponse = components["schemas"]["SettingsSummaryResponse"];
 type PreferencesUpdateResponse = components["schemas"]["PreferencesUpdateResponse"];
+type RestoreResponse = components["schemas"]["RestoreResponse"];
 
 const STALENESS_DEFAULTS: Record<string, string> = {
   staleness_cas_days: "35",
@@ -24,6 +26,7 @@ const STALENESS_DEFAULTS: Record<string, string> = {
 export const SettingsSystemTab: React.FC<{
   summary: SettingsSummaryResponse | null;
   sampleMode?: boolean;
+  launchMode?: "start" | "web";
   prefDraft: Record<string, string>;
   setPrefDraft: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   cronDraft: Record<string, string>;
@@ -36,11 +39,13 @@ export const SettingsSystemTab: React.FC<{
   onRestoreIgnoredInstrument: (instrumentId: number) => Promise<void>;
   onRunBackup: () => Promise<void>;
   onResetNotes: () => Promise<void>;
+  onRestored?: (res: RestoreResponse) => Promise<void> | void;
   setErrMsg: React.Dispatch<React.SetStateAction<string | null>>;
   setStatusMsg: React.Dispatch<React.SetStateAction<string | null>>;
 }> = ({
   summary,
   sampleMode = false,
+  launchMode = "web",
   prefDraft,
   setPrefDraft,
   cronDraft,
@@ -53,6 +58,7 @@ export const SettingsSystemTab: React.FC<{
   onRestoreIgnoredInstrument,
   onRunBackup,
   onResetNotes,
+  onRestored,
   setErrMsg,
   setStatusMsg,
 }) => (
@@ -387,7 +393,13 @@ export const SettingsSystemTab: React.FC<{
               </form>
             </div>
 
-            <DatabaseBackupCard summary={summary} onRunBackup={onRunBackup} />
+            <DatabaseBackupCard
+              summary={summary}
+              sampleMode={sampleMode}
+              launchMode={launchMode}
+              onRunBackup={onRunBackup}
+              onRestored={onRestored}
+            />
           </div>
 
           {sampleMode ? (
@@ -397,7 +409,13 @@ export const SettingsSystemTab: React.FC<{
           ) : (
             <SecondBackupCard summary={summary} onUpdatePreferences={onUpdatePreferences} />
           )}
-          <FullBackupCard summary={summary} />
+          <FullBackupCard
+            summary={summary}
+            sampleMode={sampleMode}
+            launchMode={launchMode}
+            onRestored={onRestored}
+          />
+          <DiagnosticsCard />
           <SavedColumnMappingsCard onMessage={(m) => setStatusMsg(m)} />
 
           <div className="cv-card p-5 space-y-3">

@@ -295,6 +295,36 @@ def hash_session_id(session_id: str) -> str:
     return hashlib.sha256(session_id.encode("utf-8")).hexdigest()
 
 
+def create_session_in_tx(
+    conn: sqlite3.Connection,
+    *,
+    scope: str = "full",
+    user_agent: str | None = None,
+    device: str | None = None,
+) -> SessionInfo:
+    """Create a session inside an already-open write transaction."""
+    sid = secrets.token_urlsafe(32)
+    now = datetime.now(UTC)
+    exp = now + SESSION_TTL
+    conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now.isoformat(),))
+    cur = conn.execute(
+        """
+        INSERT INTO sessions (token_hash, scope, created_at, expires_at, last_seen_at, user_agent)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            hash_session_id(sid),
+            scope,
+            now.isoformat(),
+            exp.isoformat(),
+            now.isoformat(),
+            device or summarize_user_agent(user_agent),
+        ),
+    )
+    row_id = int(cur.lastrowid)
+    return SessionInfo(session_id=sid, scope=scope, expires_at=exp.isoformat(), row_id=row_id)
+
+
 def create_session(
     conn: sqlite3.Connection,
     *,
@@ -307,27 +337,8 @@ def create_session(
     `user_agent` is the browser's header, reduced to a short summary; `device` gives the summary
     directly (for example "Command line").
     """
-    sid = secrets.token_urlsafe(32)
-    now = datetime.now(UTC)
-    exp = now + SESSION_TTL
     with write_tx(conn):
-        conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now.isoformat(),))
-        cur = conn.execute(
-            """
-            INSERT INTO sessions (token_hash, scope, created_at, expires_at, last_seen_at, user_agent)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (
-                hash_session_id(sid),
-                scope,
-                now.isoformat(),
-                exp.isoformat(),
-                now.isoformat(),
-                device or summarize_user_agent(user_agent),
-            ),
-        )
-        row_id = int(cur.lastrowid)
-    return SessionInfo(session_id=sid, scope=scope, expires_at=exp.isoformat(), row_id=row_id)
+        return create_session_in_tx(conn, scope=scope, user_agent=user_agent, device=device)
 
 
 def list_sessions(conn: sqlite3.Connection, current_row_id: int | None) -> list[dict[str, Any]]:
@@ -590,6 +601,12 @@ def _require_full_session_on(
             detail="Recovery session may only register a new passkey.",
         )
     return sess
+
+
+def clear_challenges() -> None:
+    """Drop all in-memory WebAuthn challenges (called after an in-app backup restore)."""
+    with _CHALLENGE_LOCK:
+        _CHALLENGES.clear()
 
 
 def _store_challenge(challenge: bytes, kind: str, *, owner: int | None = None) -> str:

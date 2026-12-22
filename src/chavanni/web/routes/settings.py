@@ -2,18 +2,27 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 import re
 import sqlite3
+import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import (
     APIRouter,
+    File,
+    Form,
     HTTPException,
+    Query,
     Request,
     Response,
+    UploadFile,
 )
+from fastapi.responses import PlainTextResponse
 
 from chavanni.core.analytics.data_health import second_backup_status
 from chavanni.core.backup_folders import (
@@ -21,15 +30,23 @@ from chavanni.core.backup_folders import (
     SecondBackupError,
     configure_second_backup_folder,
     list_backup_files,
+    resolve_backup_entry,
 )
 from chavanni.core.clock import today_ist
+from chavanni.core.db.atomic_restore import (
+    install_state_atomically,
+    read_bundle_state,
+)
 from chavanni.core.db.backup import BackupError
-from chavanni.core.db.connect import SCHEMA_VERSION, write_tx
+from chavanni.core.db.connect import SCHEMA_VERSION, connect_rw, write_tx
 from chavanni.core.db.full_backup import (
     FULL_BACKUP_EXTENSION,
     PassphraseError,
     create_full_backup_bytes,
+    prepare_full_backup_state,
 )
+from chavanni.core.db.restore import RestoreError, restore_database
+from chavanni.core.diagnostics import build_diagnostics_payload, build_diagnostics_text
 from chavanni.core.ingest.accounts import normalize_account_name
 from chavanni.core.ingest.models import IngestionError
 from chavanni.core.ledger.account_links import set_account_link
@@ -39,6 +56,7 @@ from chavanni.core.ledger.mutations import (
 )
 from chavanni.core.log_redaction import redact_text
 from chavanni.core.pans import pan_for_id
+from chavanni.core.permissions import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE
 from chavanni.core.scheduler import get_job_schedules, update_job_schedule
 from chavanni.core.secrets import SecretKeyError, list_secret_names, set_secret
 from chavanni.core.settings import (
@@ -56,8 +74,10 @@ from chavanni.web.auth import (
     require_full_session,
     revoke_other_sessions,
     revoke_session,
+    set_session_cookie,
     webauthn_status,
 )
+from chavanni.web.request_limits import FULL_BACKUP_UPLOAD_LIMIT
 from chavanni.web.routes.common import (
     DataContextDep,
     DbDep,
@@ -69,6 +89,7 @@ from chavanni.web.schemas import (
     AccountLinkResponse,
     AccountLinkUpdateRequest,
     BackupFileDto,
+    DiagnosticsResponse,
     IgnoredInstrumentDto,
     McpTokenCreatedResponse,
     McpTokenCreateRequest,
@@ -83,6 +104,8 @@ from chavanni.web.schemas import (
     ReassignPanRequest,
     RecoveryKeyCreatedResponse,
     RecoveryKeyStatusDto,
+    RestoreLocalBackupRequest,
+    RestoreResponse,
     ScheduledJobDto,
     ScheduleUpdateRequest,
     SecondBackupFolderDto,
@@ -668,5 +691,259 @@ async def create_full_backup_api(request: Request, conn: DbDep) -> Response:
     return Response(
         content=content,
         media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _check_restore_auth_and_mode(request: Request) -> None:
+    """Authenticate via short-lived real DB connection (closed immediately) and refuse sample mode."""
+    real_cfg = get_real_config(request)
+    conn = connect_rw(real_cfg.db_path)
+    try:
+        require_full_session(request, conn, real_cfg)
+    finally:
+        conn.close()
+    controller = request.app.state.data_mode
+    if controller.current_mode() == "sample":
+        raise HTTPException(
+            status_code=400,
+            detail="In-app restore is not available in sample mode. Leave sample mode first.",
+        )
+
+
+def _format_restore_response(
+    *,
+    kind: str,
+    source_name: str,
+    outcome,
+) -> RestoreResponse:
+    res = outcome.result
+    saved_name = res.saved_current.name if getattr(res, "saved_current", None) is not None else None
+    saved_verified = bool(getattr(res, "saved_current_verified", False))
+    master_key_restored = bool(getattr(res, "master_key_restored", False))
+    statements_restored = int(getattr(res, "statements_restored", 0))
+    config_restored = bool(getattr(res, "config_restored", False))
+
+    parts = [f"Restored {source_name}."]
+    if saved_name:
+        parts.append(f"Your previous data was saved as {saved_name}.")
+    if outcome.reauth_required:
+        parts.append("Sign in again to continue with the restored configuration.")
+    return RestoreResponse(
+        restored=True,
+        kind=kind,
+        source_name=source_name,
+        source_version=int(res.source_version),
+        restored_version=int(res.restored_version),
+        saved_current_name=saved_name,
+        saved_current_verified=saved_verified,
+        master_key_restored=master_key_restored,
+        statements_restored=statements_restored,
+        config_restored=config_restored,
+        session_preserved=outcome.session_preserved,
+        reauth_required=outcome.reauth_required,
+        has_matching_passkey=outcome.has_matching_passkey,
+        passkey_warning=outcome.passkey_warning,
+        message=" ".join(parts),
+    )
+
+
+@router.post("/api/backup/restore", response_model=RestoreResponse, tags=["settings"])
+async def restore_local_backup_api(
+    body: RestoreLocalBackupRequest,
+    request: Request,
+    response: Response,
+) -> RestoreResponse:
+    _check_restore_auth_and_mode(request)
+    if not body.confirm:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit confirmation is required before restoring a backup.",
+        )
+    real_cfg = get_real_config(request)
+    try:
+        entry_path, is_bundle = resolve_backup_entry(real_cfg, body.kind, body.name)
+    except RestoreError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    bundle_state = None
+    if is_bundle:
+        try:
+            bundle_state = read_bundle_state(entry_path, entry_path.name)
+        except RestoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    coordinator = request.app.state.restore_coordinator
+
+    def _do_restore(post_stage_hook, db_lock):
+        if bundle_state is not None:
+            return install_state_atomically(
+                real_cfg,
+                bundle_state,
+                source=entry_path,
+                allow_overwrite=True,
+                db_lock=db_lock,
+                post_stage_hook=post_stage_hook,
+            )
+        return restore_database(
+            real_cfg,
+            entry_path,
+            db_lock=db_lock,
+            post_stage_hook=post_stage_hook,
+        )
+
+    outcome = await coordinator.execute_restore(
+        request,
+        restore_fn=_do_restore,
+        replaces_config=is_bundle,
+        restored_config_toml=(
+            bundle_state.config_files.get("config.toml") if bundle_state is not None else None
+        ),
+    )
+    if outcome.new_session is not None:
+        set_session_cookie(response, outcome.reloaded_config, outcome.new_session)
+    return _format_restore_response(
+        kind=body.kind,
+        source_name=entry_path.name,
+        outcome=outcome,
+    )
+
+
+@router.post("/api/backup/restore/upload", response_model=RestoreResponse, tags=["settings"])
+async def restore_uploaded_full_backup_api(
+    request: Request,
+    response: Response,
+    file: Annotated[UploadFile, File()],
+    passphrase: Annotated[str, Form()],
+    confirm: Annotated[str, Form()] = "false",
+) -> RestoreResponse:
+    _check_restore_auth_and_mode(request)
+    confirmed = str(confirm).strip().lower() in ("true", "1", "yes")
+    if not confirmed:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit confirmation is required before restoring an encrypted full backup.",
+        )
+    if not passphrase:
+        raise HTTPException(
+            status_code=400,
+            detail="Enter the passphrase used when this encrypted backup was created.",
+        )
+
+    real_cfg = get_real_config(request)
+    coordinator = request.app.state.restore_coordinator
+    source_name = Path(file.filename or "uploaded-backup.chavanni-backup").name
+
+    with coordinator.upload_slot():
+        real_cfg.ensure_dirs()
+        with tempfile.TemporaryDirectory(
+            dir=real_cfg.data_dir, prefix=".upload-restore-"
+        ) as tmp_dir:
+            os.chmod(tmp_dir, PRIVATE_DIR_MODE)
+            upload_path = Path(tmp_dir) / "backup.chavanni-backup"
+            total_bytes = 0
+            fd = os.open(
+                upload_path,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                PRIVATE_FILE_MODE,
+            )
+            try:
+                with os.fdopen(fd, "wb") as out_fh:
+                    while True:
+                        chunk = await file.read(64 * 1024)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > FULL_BACKUP_UPLOAD_LIMIT:
+                            raise HTTPException(
+                                status_code=413,
+                                detail="Encrypted backup file exceeds the 512 MiB upload limit.",
+                            )
+                        out_fh.write(chunk)
+                    out_fh.flush()
+            finally:
+                await file.close()
+
+            if total_bytes == 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="The uploaded backup file is empty. Nothing was changed.",
+                )
+
+            try:
+                state = await asyncio.to_thread(
+                    prepare_full_backup_state, upload_path, passphrase
+                )
+            except RestoreError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        def _do_restore(post_stage_hook, db_lock):
+            return install_state_atomically(
+                real_cfg,
+                state,
+                source=Path(source_name),
+                allow_overwrite=True,
+                db_lock=db_lock,
+                post_stage_hook=post_stage_hook,
+            )
+
+        outcome = await coordinator.execute_restore(
+            request,
+            restore_fn=_do_restore,
+            replaces_config=True,
+            restored_config_toml=state.config_files.get("config.toml"),
+        )
+        if outcome.new_session is not None:
+            set_session_cookie(response, outcome.reloaded_config, outcome.new_session)
+        return _format_restore_response(
+            kind="encrypted-full",
+            source_name=source_name,
+            outcome=outcome,
+        )
+
+
+@router.get("/api/settings/diagnostics", response_model=DiagnosticsResponse, tags=["settings"])
+def get_diagnostics_api(
+    request: Request,
+    conn: RealDbDep,
+    lines: Annotated[int, Query(ge=1, le=1500)] = 200,
+) -> DiagnosticsResponse:
+    real_cfg = get_real_config(request)
+    require_full_session(request, conn, real_cfg, touch=False)
+    launch_mode = str(getattr(request.app.state, "launch_mode", "web"))
+    data_mode = str(request.app.state.data_mode.current_mode())
+    log_file = getattr(request.app.state, "log_file", None)
+    payload = build_diagnostics_payload(
+        real_cfg,
+        launch_mode=launch_mode,
+        data_mode=data_mode,
+        log_file=log_file,
+        lines=lines,
+    )
+    return DiagnosticsResponse(**payload)
+
+
+@router.get("/api/settings/diagnostics/download", tags=["settings"])
+def download_diagnostics_api(
+    request: Request,
+    conn: RealDbDep,
+    lines: Annotated[int, Query(ge=1, le=1500)] = 1000,
+) -> PlainTextResponse:
+    real_cfg = get_real_config(request)
+    require_full_session(request, conn, real_cfg, touch=False)
+    launch_mode = str(getattr(request.app.state, "launch_mode", "web"))
+    data_mode = str(request.app.state.data_mode.current_mode())
+    log_file = getattr(request.app.state, "log_file", None)
+    text = build_diagnostics_text(
+        real_cfg,
+        launch_mode=launch_mode,
+        data_mode=data_mode,
+        log_file=log_file,
+        lines=lines,
+    )
+    filename = f"chavanni-diagnostics-{today_ist().isoformat()}.txt"
+    return PlainTextResponse(
+        content=text,
+        media_type="text/plain; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

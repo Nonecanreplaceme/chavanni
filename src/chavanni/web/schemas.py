@@ -2854,6 +2854,50 @@ class BackupFileDto(BaseModel):
     path: str | None = None
     restore_command: str | None = None
     verified: bool = True
+    is_bundle: bool = False
+
+
+class RestoreLocalBackupRequest(BaseModel):
+    kind: str
+    name: str
+    confirm: StrictBool
+
+
+class RestoreResponse(BaseModel):
+    restored: bool
+    kind: str
+    source_name: str
+    source_version: int
+    restored_version: int
+    saved_current_name: str | None = None
+    saved_current_verified: bool = False
+    master_key_restored: bool = False
+    statements_restored: int = 0
+    config_restored: bool = False
+    session_preserved: bool
+    reauth_required: bool
+    has_matching_passkey: bool
+    passkey_warning: str | None = None
+    message: str
+
+
+class DiagnosticsResponse(BaseModel):
+    generated_at: str
+    app_version: str
+    schema_version: int
+    db_schema_version: int | None = None
+    python_version: str
+    os: str
+    os_release: str
+    arch: str
+    launch_mode: str
+    data_mode: str
+    in_docker: bool
+    log_source: Literal["file", "memory"]
+    log_source_label: str
+    lines: list[str]
+    total_available: int
+    truncated: bool
 
 
 class ScheduledJobDto(BaseModel):

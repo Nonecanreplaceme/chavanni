@@ -9,7 +9,7 @@ import functools
 import json
 import logging
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal
@@ -818,17 +818,21 @@ def _nps_payload(inst: Any) -> dict[str, Any] | None:
     }
 
 def create_mcp_server(
-    config: Config | None = None, *, ledger_cache: LedgerCache | None = None
+    config: Config | None = None,
+    *,
+    ledger_cache: LedgerCache | None = None,
+    config_getter: Callable[[], Config] | None = None,
 ) -> MCPServer:
-    cfg = config or Config.load()
-    source = "sample" if cfg.sample_mode else "real"
+    initial_cfg = config_getter() if config_getter is not None else (config or Config.load())
+    get_cfg = config_getter or (lambda: initial_cfg)
+    source = "sample" if initial_cfg.sample_mode else "real"
     mcp = MCPServer(
         "Chavanni",
         instructions=(
             f"Read-only access to the {source} Chavanni data set. "
             + (
                 "The CLI and MCP use the real installation unless --sample is passed."
-                if not cfg.sample_mode
+                if not initial_cfg.sample_mode
                 else "Sample data only; the real installation is not read or changed."
             )
         ),
@@ -854,7 +858,7 @@ def create_mcp_server(
     def _open_ro():
         if mcp.chavanni_require_token_scope and _TOKEN_SCOPE.get() is None:  # type: ignore[attr-defined]
             raise PermissionError("This request is not authorised for any PAN.")
-        return connect_ro(cfg.db_path)
+        return connect_ro(get_cfg().db_path)
 
     def _ledger(conn, as_of: date | None = None) -> Ledger:
         """Load the ledger, limited to the PANs the request's token may read (stdio: all)."""
@@ -1014,7 +1018,7 @@ def create_mcp_server(
         conn = _open_ro()
         try:
             ledger = _ledger(conn, eff_date)
-            staleness = _staleness_limits(conn, cfg)
+            staleness = _staleness_limits(conn, get_cfg())
         finally:
             conn.close()
         eff_pan = _resolve_pan(ledger, pan)
@@ -1191,7 +1195,7 @@ def create_mcp_server(
             payload = build_data_health(
                 ledger,
                 conn,
-                cfg,
+                get_cfg(),
                 pan=scope_pan,
                 pan_id=_pan_id_for(ledger, scope_pan),
                 bucket=bucket,
@@ -1215,7 +1219,7 @@ def create_mcp_server(
         conn = _open_ro()
         try:
             ledger = _ledger(conn, eff_date)
-            staleness = _staleness_limits(conn, cfg)
+            staleness = _staleness_limits(conn, get_cfg())
         finally:
             conn.close()
         eff_pan = _resolve_pan(ledger, pan)
@@ -1400,7 +1404,7 @@ def create_mcp_server(
         conn = _open_ro()
         try:
             ledger = _ledger(conn, eff_date)
-            staleness = _staleness_limits(conn, cfg)
+            staleness = _staleness_limits(conn, get_cfg())
         finally:
             conn.close()
         eff_pan = _resolve_pan(ledger, pan)
@@ -1855,7 +1859,7 @@ def create_mcp_server(
         conn = _open_ro()
         try:
             ledger = _ledger(conn)
-            staleness = _staleness_limits(conn, cfg)
+            staleness = _staleness_limits(conn, get_cfg())
         finally:
             conn.close()
         eff_pan = _resolve_pan(ledger, pan)
@@ -2020,7 +2024,7 @@ def create_mcp_server(
         conn = _open_ro()
         try:
             ledger = _ledger(conn, eff_date)
-            staleness = _staleness_limits(conn, cfg)
+            staleness = _staleness_limits(conn, get_cfg())
         finally:
             conn.close()
         eff_pan = _resolve_pan(ledger, pan)
@@ -2194,9 +2198,24 @@ class BearerTokenMcpMiddleware:
     WebSocket or other route, and nothing but an authenticated HTTP request may reach the tools.
     """
 
-    def __init__(self, app: Any, config: Config) -> None:
+    def __init__(
+        self,
+        app: Any,
+        config: Config | None = None,
+        *,
+        config_getter: Callable[[], Config] | None = None,
+    ) -> None:
         self.app = app
-        self.config = config
+        if config_getter is not None:
+            self._config_getter = config_getter
+        elif config is not None:
+            self._config_getter = lambda: config
+        else:
+            raise ValueError("Either config or config_getter must be provided.")
+
+    @property
+    def config(self) -> Config:
+        return self._config_getter()
 
     async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
         if scope["type"] == "lifespan":
@@ -2208,7 +2227,8 @@ class BearerTokenMcpMiddleware:
                 await send({"type": "websocket.close", "code": 1008})
             return
 
-        source = b"sample" if self.config.sample_mode else b"real"
+        cfg = self._config_getter()
+        source = b"sample" if cfg.sample_mode else b"real"
         original_send = send
 
         async def send_with_source(message: dict[str, Any]) -> None:
@@ -2227,7 +2247,7 @@ class BearerTokenMcpMiddleware:
             token = auth_hdr[7:].strip()
 
         token_check: McpTokenCheck | None = None
-        conn_ro = connect_ro(self.config.db_path)
+        conn_ro = connect_ro(cfg.db_path)
         try:
             settings = get_app_settings(conn_ro)
             if settings.get("mcp_http_enabled", "true") != "true":
@@ -2254,7 +2274,7 @@ class BearerTokenMcpMiddleware:
             return
 
         if token_check.needs_touch:
-            conn_rw = connect_rw(self.config.db_path)
+            conn_rw = connect_rw(cfg.db_path)
             try:
                 touch_mcp_token(conn_rw, token_check.token_id)
             finally:
@@ -2288,7 +2308,12 @@ class BearerTokenMcpMiddleware:
         await send({"type": "http.response.body", "body": body})
 
 
-def create_http_mcp_asgi(config: Config, mcp_server: MCPServer) -> BearerTokenMcpMiddleware:
+def create_http_mcp_asgi(
+    config: Config | None,
+    mcp_server: MCPServer,
+    *,
+    config_getter: Callable[[], Config] | None = None,
+) -> BearerTokenMcpMiddleware:
     """Create a Bearer-authenticated Streamable HTTP ASGI app for /mcp.
 
     Serving `mcp_server` over HTTP makes its tools refuse any request that has no token scope.
@@ -2300,7 +2325,7 @@ def create_http_mcp_asgi(config: Config, mcp_server: MCPServer) -> BearerTokenMc
         json_response=True,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
-    return BearerTokenMcpMiddleware(inner, config)
+    return BearerTokenMcpMiddleware(inner, config, config_getter=config_getter)
 
 
 def _recover_mcp_config(config: Config | None) -> Config:
