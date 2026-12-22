@@ -1000,6 +1000,7 @@ def test_start_reopen_against_live_start_instance_mints_handoff_without_migratin
         def forbidden(*_args: Any, **_kwargs: Any) -> None:
             raise AssertionError("reopen must not migrate or start another server")
 
+        monkeypatch.setattr(start_cli, "has_gui_session", lambda: True)
         monkeypatch.setattr(start_cli, "migrate", forbidden)
         monkeypatch.setattr(start_cli, "_StartUvicornServer", forbidden)
 
@@ -1185,6 +1186,8 @@ def test_start_prints_clear_fallback_notice_and_explicit_busy_port_fails_cleanly
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     cfg = _cfg(tmp_path)
+    monkeypatch.setenv("CHAVANNI_DATA_DIR", str(cfg.data_dir))
+    monkeypatch.setenv("CHAVANNI_CONFIG_DIR", str(cfg.config_dir))
     busy = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     busy.bind(("127.0.0.1", 0))
     busy.listen(1)
