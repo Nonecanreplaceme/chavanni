@@ -4,7 +4,7 @@
 
 | Path | Contents |
 | --- | --- |
-| `~/.local/share/chavanni/` (`CHAVANNI_DATA_DIR`) | `chavanni.db` + SQLite WAL sidecars, `imports/`, `backups/`, `locks/`, `sample/`, `active-mode` |
+| `~/.local/share/chavanni/` (`CHAVANNI_DATA_DIR`) | `chavanni.db` + SQLite WAL sidecars, `imports/`, `backups/`, `locks/`, `logs/` (including `desktop.log` for the desktop app), `sample/`, `active-mode` |
 | `~/.config/chavanni/` (`CHAVANNI_CONFIG_DIR`) | `config.toml`, `master.key`, `installation_id`, optional `chavanni.env` for systemd |
 
 Folders are created `0700` and files `0600`. Every CLI command sets a `077` umask, and startup removes group/other permissions from Chavanni-owned files under the database, config, `imports/`, `backups/`, and `locks/` without changing the owner's permissions or touching unrelated files. Files owned by another user are reported, not modified. An empty or whitespace-only `CHAVANNI_DATA_DIR` or `CHAVANNI_CONFIG_DIR` is refused instead of silently using defaults.
@@ -89,6 +89,7 @@ Backups live under `<data_dir>/backups/`:
 | `daily/`, `monthly/` | `chavanni run backup` or scheduler | 14 daily, 12 monthly |
 | optional second folder (`backup_second_dir`) | same backup job, copied after the local copy | 14 daily, 12 monthly; only files this installation wrote are pruned |
 | `pre-migration/` | `chavanni migrate` or a service upgrading schema | all |
+| `pre-upgrade/` | desktop app starting on a newer version | all |
 | `pre-restore/` | `chavanni restore` | all |
 
 Local copies use SQLite's online backup API and pass `PRAGMA integrity_check`. Daily, monthly, and second-folder copies are **database only** — they do not include the master key (so saved CAS passwords will not work), `config.toml`, or raw statements. Use an encrypted full backup to move or fully recover those.

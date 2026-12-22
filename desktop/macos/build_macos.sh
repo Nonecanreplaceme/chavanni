@@ -294,12 +294,14 @@ fi
 if [[ "$NOTARIZE" -eq 1 ]]; then
   echo "==> Submitting DMG for Apple notarization..."
   NOTARY_ARGS=()
-  if [[ -n "${NOTARYTOOL_PROFILE:-}" ]]; then
+  if [[ -n "${APPLE_NOTARY_KEY_PATH:-}" && -n "${APPLE_NOTARY_KEY_ID:-}" && -n "${APPLE_NOTARY_ISSUER_ID:-}" ]]; then
+    NOTARY_ARGS+=(--key "$APPLE_NOTARY_KEY_PATH" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID")
+  elif [[ -n "${NOTARYTOOL_PROFILE:-}" ]]; then
     NOTARY_ARGS+=(--keychain-profile "$NOTARYTOOL_PROFILE")
   elif [[ -n "${APPLE_ID:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ]]; then
     NOTARY_ARGS+=(--apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD")
   else
-    echo "Error: Set NOTARYTOOL_PROFILE or APPLE_ID + APPLE_TEAM_ID + APPLE_APP_SPECIFIC_PASSWORD for --notarize." >&2
+    echo "Error: Set APPLE_NOTARY_KEY_PATH + APPLE_NOTARY_KEY_ID + APPLE_NOTARY_ISSUER_ID, NOTARYTOOL_PROFILE, or APPLE_ID + APPLE_TEAM_ID + APPLE_APP_SPECIFIC_PASSWORD for --notarize." >&2
     exit 1
   fi
 

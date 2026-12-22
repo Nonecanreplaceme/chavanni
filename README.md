@@ -24,7 +24,11 @@
 
 ## Quickstart
 
-**Option 1 — Direct local desktop (`uv` + `pnpm`, macOS & Linux):**
+**Option 1 — Desktop app (macOS Apple silicon & Linux x86_64):**
+
+Download the latest signed macOS DMG (`Chavanni-<version>-macos-arm64.dmg`) or Linux package (`.deb` / portable `.tar.gz`) from [GitHub Releases](https://github.com/shantanugoel/chavanni/releases) — no Python, Node, or terminal setup needed. Open **Chavanni** to launch your browser already signed in with a menu bar / system tray icon; see [Getting Started](docs/getting-started.md#desktop-app-mac--linux) for details.
+
+**Option 2 — Direct source install (`uv` + `pnpm`, macOS & Linux):**
 
 ```bash
 git clone https://github.com/shantanugoel/chavanni.git
@@ -36,7 +40,7 @@ uv run chavanni start
 
 `chavanni start` initializes or upgrades the database, runs the web app and scheduler together, and opens `http://chavanni.localhost:8765` already signed in (passkeys are optional in Settings). For headless servers, use `uv run chavanni web` with `chavanni auth bootstrap` (passkeys require `localhost` or a domain name, never an IP address) — see [Getting Started](docs/getting-started.md).
 
-**Option 2 — Docker Compose (web + scheduler):**
+**Option 3 — Docker Compose (web + scheduler):**
 
 ```bash
 git clone https://github.com/shantanugoel/chavanni.git
