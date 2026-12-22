@@ -26,6 +26,7 @@ from chavanni.core.ingest.depository import (
 from chavanni.core.ingest.models import (
     GroupSnapshot,
     ImportResult,
+    IngestionError,
     ParsedAccount,
     ParsedEvent,
     ParsedInstrument,
@@ -185,9 +186,12 @@ def _find_existing_instrument(
             ).fetchone()
         from chavanni.core.ledger.fixed_deposits import deposit_terms, find_deposit
 
-        return find_deposit(
-            conn, fd_account_id, inst.name, deposit_terms(inst.metadata).get("reference", ""),
-        )
+        try:
+            return find_deposit(
+                conn, fd_account_id, inst.name, deposit_terms(inst.metadata).get("reference", ""),
+            )
+        except ValueError as exc:
+            raise IngestionError(str(exc)) from exc
     if inst.kind == "nps":
         from chavanni.core.nps import nps_details_from_metadata
 

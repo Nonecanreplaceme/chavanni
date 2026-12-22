@@ -795,8 +795,6 @@ def _import_transaction(
         if inst_key in problem_inst_keys and inst_key not in needed_inst_keys:
             continue
         fd_account_id = account_ids.get(inst.fd_account_key) if inst.fd_account_key else None
-        if inst.fd_assigned_account_id is not None and inst.fd_assigned_account_id != fd_account_id:
-            raise PreviewOutdatedError("The account for a fixed-deposit assignment changed. Preview the file again.")
         if not dry_run and inst_key in preview.fd_matches:
             matched = _find_existing_instrument(conn, inst, fd_account_id)
             target = int(matched["id"]) if matched is not None else None

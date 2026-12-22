@@ -318,8 +318,6 @@ export const HoldingDetailPanel: React.FC<HoldingDetailPanelProps> = ({
               key={`${detail.holding.instrument_id}:${deposit.account_id}`}
               deposit={deposit}
               instrumentId={detail.holding.instrument_id}
-              name={detail.holding.name}
-              events={detail.events}
               privacy={privacy}
               canAdd={!!ownerByAccount.get(deposit.account_id)}
               onAdd={() => onQuickAddTransaction(detail.holding, deposit.account_id)}

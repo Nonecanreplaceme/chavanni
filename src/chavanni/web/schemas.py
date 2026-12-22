@@ -935,7 +935,6 @@ class BonusCreditPrefillDto(BaseModel):
 
 class FixedDepositDto(BaseModel):
     account_id: int
-    event_ids: list[int]
     account_label: str
     reference_masked: str | None
     rate_pct: str | None
@@ -951,12 +950,6 @@ class FixedDepositTermsRequest(BaseModel):
     reference: str | None = Field(default=None, max_length=128)
     rate_pct: str | None = Field(default=None, max_length=16)
     maturity_date: str | None = Field(default=None, max_length=10)
-
-
-class FixedDepositSplitRequest(FixedDepositTermsRequest):
-    name: str = Field(min_length=1, max_length=100)
-    event_ids: list[SqliteId] = Field(min_length=1, max_length=10000)
-    reviewed_event_ids: list[SqliteId] = Field(min_length=2, max_length=10000)
 
 
 class FixedDepositChangeResponse(BaseModel):
@@ -2417,6 +2410,8 @@ class ManualEventRequest(BaseModel):
     event_type: str
     trade_date: str
     fd_reference: str | None = Field(default=None, max_length=128)
+    fd_rate_pct: str | None = Field(default=None, max_length=16)
+    fd_maturity_date: str | None = Field(default=None, max_length=10)
     fd_instrument_id: SqliteId | None = None
     quantity: str = "1"
     price: str = "1"

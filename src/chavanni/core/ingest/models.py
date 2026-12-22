@@ -139,9 +139,8 @@ class ParsedInstrument:
     currency: str = "INR"
     metadata: dict[str, Any] = field(default_factory=dict)
     fd_account_key: str | None = None
-    # Internal pin used when replaying a saved import, after an FD reference has changed.
+    # Internal pin used when replaying or re-reading a saved import after FD edits.
     fd_instrument_id: int | None = None
-    fd_assigned_account_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

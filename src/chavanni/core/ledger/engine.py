@@ -5525,7 +5525,7 @@ def _replay_core(
                             taxable=prev.taxable + tax_int, exempt=prev.exempt + ex_int
                         )
                 elif inst.kind == FIXED_DEPOSIT_KIND:
-                    state.unknown_interest += ev.amount
+                    state.taxable_interest += ev.amount
                     if not has_base:
                         state.invested_known = False
                         state.returns_unknown = True
@@ -9235,6 +9235,11 @@ def compute_holdings(
             missing_deposit_principal = inst.kind == FIXED_DEPOSIT_KIND and any(
                 not s.invested_known and not s.over_withdrawn_event_ids for s in states
             )
+            fd_estimate_note = None
+            if inst.kind == FIXED_DEPOSIT_KIND and not missing_deposit_principal:
+                from chavanni.core.ledger.fixed_deposits import fd_balance_estimate_reason
+
+                fd_estimate_note = fd_balance_estimate_reason(ledger, inst_id, pan=pan)
             results.append(
                 HoldingSummary(
                     instrument_id=inst_id,
@@ -9297,6 +9302,7 @@ def compute_holdings(
                             if missing_deposit_principal
                             else None
                         ),
+                        fd_estimate_note,
                         *(s.valuation_note for s in states if s.valuation_note),
                     ),
                     unmatched_sales=tuple(unmatched_by_inst.get(inst_id, ())),

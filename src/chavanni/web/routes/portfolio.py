@@ -39,18 +39,17 @@ from chavanni.core.ledger.engine import (
     held_instrument_ids,
     indian_fy,
     load_ledger,
-    replay_lots,
 )
 from chavanni.core.ledger.fixed_deposits import (
-    assign_deposit_events,
     create_deposit,
-    deposit_dedup_key,
     deposit_for_account,
     deposit_terms,
+    earliest_deposit_date,
     find_deposit,
     fixed_deposit_terms,
     masked_reference,
     set_deposit_terms,
+    validate_maturity_date,
 )
 from chavanni.core.ledger.fmv_2018 import USER_SOURCE as FMV_USER_SOURCE
 from chavanni.core.ledger.fmv_2018 import (
@@ -106,7 +105,6 @@ from chavanni.core.ledger.save_keys import (
     SaveKeyConflict,
     SaveKeyGone,
     clean_save_key,
-    event_row_active,
     find_action_row,
     find_event_rows,
     fingerprint_request_body,
@@ -172,7 +170,6 @@ from chavanni.web.schemas import (
     EventUpdateRequest,
     FixedDepositChangeResponse,
     FixedDepositDto,
-    FixedDepositSplitRequest,
     FixedDepositTermsRequest,
     HoldingDetailResponse,
     HoldingDto,
@@ -943,23 +940,20 @@ def _fixed_deposit_details(ledger, replay, instrument_id: int, pan: str | None) 
         return []
     terms = deposit_terms(instrument.metadata)
     withdrawals: dict[int, Decimal] = {}
-    event_ids: dict[int, list[int]] = {}
     for ev in ledger.listed_events:
         if ev.instrument_id != instrument_id:
             continue
-        event_ids.setdefault(ev.account_id, []).append(ev.id)
         if ev.event_type == "WITHDRAWAL":
             withdrawals[ev.account_id] = withdrawals.get(ev.account_id, ZERO) + ev.amount
     return [
         FixedDepositDto(
             account_id=account_id,
-            event_ids=event_ids.get(account_id, []),
             account_label=format_account_label(acc.institution, acc.external_id, acc.kind),
             reference_masked=masked_reference(terms.get("reference", "")),
             rate_pct=terms.get("rate_pct"),
             maturity_date=terms.get("maturity_date"),
             principal=format_event_decimal(state.total_contributions, 2) if state.total_contributions else None,
-            interest_credited=format_event_decimal(state.unknown_interest, 2),
+            interest_credited=format_event_decimal(state.taxable_interest, 2),
             withdrawals=format_event_decimal(withdrawals.get(account_id, ZERO), 2),
             balance=format_event_decimal(state.balance, 2),
         )
@@ -984,77 +978,24 @@ def update_fixed_deposit(
             instrument = deposit_for_account(conn, body.account_id, instrument_id)
             previous = deposit_terms(instrument["metadata"])
             values = {**previous, **body.model_dump(exclude_unset=True)}
-            terms = fixed_deposit_terms(values.get("reference"), values.get("rate_pct"), values.get("maturity_date"))
+            terms = fixed_deposit_terms(
+                values.get("reference"), values.get("rate_pct"), values.get("maturity_date")
+            )
+            validate_maturity_date(
+                terms.get("maturity_date"),
+                earliest_deposit_date(conn, body.account_id, instrument_id),
+            )
             existing = find_deposit(conn, body.account_id, instrument["name"], terms["reference"])
             if existing is not None and int(existing["id"]) != instrument_id:
-                raise ValueError("A deposit with this reference or unnumbered name already exists in this account.")
-            shared = conn.execute(
-                "SELECT 1 FROM ledger_events WHERE instrument_id = ? AND account_id != ? LIMIT 1",
-                (instrument_id, body.account_id),
-            ).fetchone()
-            if shared:
-                # Older same-named deposits can share an instrument across accounts.
-                target_id = create_deposit(
-                    conn, instrument["name"], terms,
-                    dedup_basis=previous.get("dedup_basis") or deposit_dedup_key(instrument["name"], ""),
+                raise ValueError(
+                    "A deposit with this reference or unnumbered name already exists in this account."
                 )
-                ids = [int(row[0]) for row in conn.execute(
-                    "SELECT id FROM ledger_events WHERE instrument_id = ? AND account_id = ?",
-                    (instrument_id, body.account_id),
-                )]
-                assign_deposit_events(conn, body.account_id, instrument_id, target_id, ids)
-                instrument_id = target_id
-            else:
-                set_deposit_terms(conn, instrument, terms)
+            set_deposit_terms(conn, instrument, terms)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return FixedDepositChangeResponse(instrument_id=instrument_id)
-
-
-@router.post(
-    "/api/fixed-deposits/{instrument_id}/split",
-    response_model=FixedDepositChangeResponse,
-    tags=["portfolio"],
-)
-def split_fixed_deposit(
-    instrument_id: SqliteId, body: FixedDepositSplitRequest, request: Request, conn: DbDep,
-) -> FixedDepositChangeResponse:
-    require_full_session(request, conn, get_config(request))
-    try:
-        name = normalize_account_name(body.name, field="Deposit name")
-        if not name:
-            raise ValueError("Enter a name for the new deposit.")
-        terms = fixed_deposit_terms(body.reference, body.rate_pct, body.maturity_date)
-        with write_tx(conn):
-            deposit_for_account(conn, body.account_id, instrument_id)
-            ledger = load_ledger(conn, instrument_ids=[instrument_id])
-            active = {
-                ev.id for ev in ledger.listed_events
-                if ev.instrument_id == instrument_id and ev.account_id == body.account_id
-            }
-            selected = set(body.event_ids)
-            if active != set(body.reviewed_event_ids):
-                raise HTTPException(status_code=409, detail="The deposit changed. Reopen it and review its transactions.")
-            if not selected < active:
-                raise ValueError("Choose which transactions belong to the new deposit and leave at least one in the original.")
-            if find_deposit(conn, body.account_id, name, terms["reference"]) is not None:
-                raise ValueError("A deposit with this reference or unnumbered name already exists in this account.")
-            target_id = create_deposit(conn, name, terms)
-            assign_deposit_events(conn, body.account_id, instrument_id, target_id, selected)
-            scoped = load_ledger(conn, instrument_ids=[instrument_id, target_id])
-            states = replay_lots(scoped).cash_balances
-            if any(
-                states.get((body.account_id, iid)) and states[(body.account_id, iid)].over_withdrawn_event_ids
-                for iid in (instrument_id, target_id)
-            ):
-                raise ValueError("A withdrawal exceeds its assigned deposit balance. Review the principal and interest assignments.")
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return FixedDepositChangeResponse(instrument_id=target_id)
 
 
 @router.patch(
@@ -1510,7 +1451,11 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     # A legacy retry without FD fields keeps its original request fingerprint.
-    empty_fd_fields = {name for name in ("fd_reference", "fd_instrument_id") if not getattr(body, name)}
+    empty_fd_fields = {
+        name
+        for name in ("fd_reference", "fd_rate_pct", "fd_maturity_date", "fd_instrument_id")
+        if not getattr(body, name)
+    }
     save_fp = fingerprint_request_body(body, omit=empty_fd_fields) if save_key else None
     now = datetime.now(UTC).isoformat()
     pan = body.pan.strip().upper()
@@ -1531,8 +1476,10 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
     raw_name = str(body.name or "").strip()
     raw_isin = clean_isin(body.isin) if body.isin else None
     raw_ticker = str(body.ticker or "").strip().upper() or None
-    if kind != FIXED_DEPOSIT_KIND and (body.fd_reference or body.fd_instrument_id):
-        raise HTTPException(status_code=400, detail="FD references apply only to fixed deposits.")
+    if kind != FIXED_DEPOSIT_KIND and (
+        body.fd_reference or body.fd_rate_pct or body.fd_maturity_date or body.fd_instrument_id
+    ):
+        raise HTTPException(status_code=400, detail="FD details apply only to fixed deposits.")
     if kind == FIXED_DEPOSIT_KIND and (raw_isin or raw_ticker):
         raise HTTPException(
             status_code=400, detail="Use a name for the fixed deposit and leave ISIN and ticker blank."
@@ -1741,15 +1688,11 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
         with write_tx(conn):
             existing = find_event_rows(conn, save_key, save_fp or "")
             if existing:
-                if kind == FIXED_DEPOSIT_KIND and len(existing) > 1:
-                    existing = [row for row in existing if event_row_active(conn, int(row["id"]))]
                 require_event_rows_active(conn, existing)
                 first = existing[0]
                 detail_obj = json.loads(first["detail"] or "{}")
                 reply = dict(detail_obj.get("save_reply") or {})
                 reply["event_id"] = int(first["id"])
-                if kind == FIXED_DEPOSIT_KIND:
-                    reply["instrument_id"] = int(first["instrument_id"])
                 return reply
             if conn.execute("SELECT 1 FROM pans WHERE pan = ?", (pan,)).fetchone() is None:
                 is_first = conn.execute("SELECT count(*) FROM pans").fetchone()[0] == 0
@@ -1797,14 +1740,31 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
                 acc_id = int(acc_row["id"])
 
                 if kind == FIXED_DEPOSIT_KIND:
-                    terms = fixed_deposit_terms(body.fd_reference)
+                    terms = fixed_deposit_terms(
+                        body.fd_reference, body.fd_rate_pct, body.fd_maturity_date
+                    )
                     if body.fd_instrument_id is not None:
                         inst = deposit_for_account(conn, acc_id, body.fd_instrument_id)
                         if terms["reference"] and terms["reference"] != deposit_terms(inst["metadata"]).get("reference"):
                             raise ValueError("The FD reference does not match the selected deposit.")
                     else:
                         inst = find_deposit(conn, acc_id, inst_name, terms["reference"])
-                    inst_id = int(inst["id"]) if inst else create_deposit(conn, inst_name, terms)
+                    if inst is not None:
+                        inst_id = int(inst["id"])
+                        earliest = earliest_deposit_date(conn, acc_id, inst_id)
+                        first_day = min(earliest, trade_d) if earliest is not None else trade_d
+                        if body.fd_rate_pct or body.fd_maturity_date:
+                            previous = deposit_terms(inst["metadata"])
+                            merged = fixed_deposit_terms(
+                                previous.get("reference"),
+                                body.fd_rate_pct if body.fd_rate_pct else previous.get("rate_pct"),
+                                body.fd_maturity_date if body.fd_maturity_date else previous.get("maturity_date"),
+                            )
+                            validate_maturity_date(merged.get("maturity_date"), first_day)
+                            set_deposit_terms(conn, inst, merged)
+                    else:
+                        validate_maturity_date(terms.get("maturity_date"), trade_d)
+                        inst_id = create_deposit(conn, inst_name, terms)
                 else:
                     inst = None
                     if existing_inst_id is not None:

@@ -330,23 +330,6 @@ export interface paths {
         patch: operations["update_fixed_deposit_api_fixed_deposits__instrument_id__patch"];
         trace?: never;
     };
-    "/api/fixed-deposits/{instrument_id}/split": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Split Fixed Deposit */
-        post: operations["split_fixed_deposit_api_fixed_deposits__instrument_id__split_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/instruments/{instrument_id}/sgb-details": {
         parameters: {
             query?: never;
@@ -3255,8 +3238,6 @@ export interface components {
         FixedDepositDto: {
             /** Account Id */
             account_id: number;
-            /** Event Ids */
-            event_ids: number[];
             /** Account Label */
             account_label: string;
             /** Reference Masked */
@@ -3273,23 +3254,6 @@ export interface components {
             withdrawals: string;
             /** Balance */
             balance: string;
-        };
-        /** FixedDepositSplitRequest */
-        FixedDepositSplitRequest: {
-            /** Account Id */
-            account_id: number;
-            /** Reference */
-            reference?: string | null;
-            /** Rate Pct */
-            rate_pct?: string | null;
-            /** Maturity Date */
-            maturity_date?: string | null;
-            /** Name */
-            name: string;
-            /** Event Ids */
-            event_ids: number[];
-            /** Reviewed Event Ids */
-            reviewed_event_ids: number[];
         };
         /** FixedDepositTermsRequest */
         FixedDepositTermsRequest: {
@@ -4750,6 +4714,10 @@ export interface components {
             trade_date: string;
             /** Fd Reference */
             fd_reference?: string | null;
+            /** Fd Rate Pct */
+            fd_rate_pct?: string | null;
+            /** Fd Maturity Date */
+            fd_maturity_date?: string | null;
             /** Fd Instrument Id */
             fd_instrument_id?: number | null;
             /**
@@ -7496,41 +7464,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["FixedDepositTermsRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FixedDepositChangeResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    split_fixed_deposit_api_fixed_deposits__instrument_id__split_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                instrument_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FixedDepositSplitRequest"];
             };
         };
         responses: {
