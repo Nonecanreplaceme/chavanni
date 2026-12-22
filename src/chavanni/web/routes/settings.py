@@ -49,12 +49,14 @@ from chavanni.core.settings import (
     set_app_settings,
 )
 from chavanni.web.auth import (
+    LOCAL_START_HOST,
     list_sessions,
     recovery_key_status,
     regenerate_recovery_key,
     require_full_session,
     revoke_other_sessions,
     revoke_session,
+    webauthn_status,
 )
 from chavanni.web.routes.common import (
     DataContextDep,
@@ -512,18 +514,31 @@ def post_recovery_key(
 def get_passkeys(request: Request, conn: RealDbDep) -> list[PasskeyDto]:
     cfg = get_real_config(request)
     require_full_session(request, conn, cfg)
+    launch_mode = getattr(request.app.state, "launch_mode", "web")
+    rp_id, _ = webauthn_status(request, cfg)
     rows = conn.execute(
-        "SELECT id, label, created_at, last_used_at FROM webauthn_credentials ORDER BY id DESC"
+        "SELECT id, label, created_at, last_used_at, rp_id FROM webauthn_credentials ORDER BY id DESC"
     ).fetchall()
-    return [
-        PasskeyDto(
-            id=int(r["id"]),
-            label=r["label"],
-            created_at=r["created_at"],
-            last_used_at=r["last_used_at"],
+    out: list[PasskeyDto] = []
+    for r in rows:
+        row_rp_id = r["rp_id"]
+        if rp_id is None:
+            matches = False
+        elif launch_mode == "start" or rp_id == LOCAL_START_HOST:
+            matches = row_rp_id == rp_id
+        else:
+            matches = row_rp_id == rp_id or row_rp_id is None
+        out.append(
+            PasskeyDto(
+                id=int(r["id"]),
+                label=r["label"],
+                created_at=r["created_at"],
+                last_used_at=r["last_used_at"],
+                rp_id=row_rp_id,
+                matches_current_host=matches,
+            )
         )
-        for r in rows
-    ]
+    return out
 
 
 @router.delete("/api/settings/passkeys/{cred_id}", tags=["settings"])
@@ -532,16 +547,43 @@ def delete_passkey(
 ) -> dict:
     cfg = get_real_config(request)
     sess = require_full_session(request, conn, cfg)
-    cnt = int(conn.execute("SELECT count(*) FROM webauthn_credentials").fetchone()[0])
-    if cnt <= 1:
-        raise HTTPException(
-            status_code=400,
-            detail="Cannot delete your only passkey. Register a replacement passkey first.",
-        )
     with write_tx(conn):
-        cur = conn.execute("DELETE FROM webauthn_credentials WHERE id = ?", (cred_id,))
-        if cur.rowcount == 0:
+        target = conn.execute(
+            "SELECT id, rp_id FROM webauthn_credentials WHERE id = ?",
+            (cred_id,),
+        ).fetchone()
+        if target is None:
             raise HTTPException(status_code=404, detail="Passkey not found.")
+        target_rp = target["rp_id"]
+        if target_rp != LOCAL_START_HOST:
+            if target_rp is not None:
+                rp_cnt = int(
+                    conn.execute(
+                        "SELECT count(*) FROM webauthn_credentials WHERE rp_id = ?",
+                        (target_rp,),
+                    ).fetchone()[0]
+                )
+                if rp_cnt <= 1:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            "Cannot delete the only passkey for this server address. "
+                            "Register a replacement passkey first."
+                        ),
+                    )
+            else:
+                web_cnt = int(
+                    conn.execute(
+                        "SELECT count(*) FROM webauthn_credentials WHERE rp_id IS NULL OR rp_id != ?",
+                        (LOCAL_START_HOST,),
+                    ).fetchone()[0]
+                )
+                if web_cnt <= 1:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Cannot delete your only passkey. Register a replacement passkey first.",
+                    )
+        conn.execute("DELETE FROM webauthn_credentials WHERE id = ?", (cred_id,))
         # Sessions do not record which passkey made them, and the passkey may have been removed
         # because the device holding it was lost: end every other session, keep this one.
         signed_out = conn.execute("DELETE FROM sessions WHERE id != ?", (sess.row_id,)).rowcount

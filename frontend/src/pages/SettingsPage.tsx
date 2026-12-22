@@ -29,6 +29,8 @@ export interface SettingsPageProps {
   /** Privacy mode: PANs stay masked and cannot be revealed. */
   privacy: boolean;
   dataMode?: "real" | "sample";
+  launchMode?: "start" | "web";
+  currentRpId?: string | null;
   /** Open a specific tab when arriving from a Quality fix link. */
   initialSubTab?: "family" | "system" | "security" | "mcp";
   /** Scroll to and focus one account's link choice when arriving from Quality. */
@@ -93,6 +95,8 @@ function base64urlToBuffer(b64u: string): ArrayBuffer {
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   privacy,
   dataMode = "real",
+  launchMode = "web",
+  currentRpId = null,
   initialSubTab,
   initialAccountId,
   initialInstrumentId,
@@ -414,6 +418,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
       {subTab === "security" && (
         <SettingsSecurityTab
+          launchMode={launchMode}
+          currentRpId={currentRpId}
           issuedPasskeyRecoveryKey={issuedPasskeyRecoveryKey}
           setIssuedPasskeyRecoveryKey={setIssuedPasskeyRecoveryKey}
           passkeyLabel={passkeyLabel}

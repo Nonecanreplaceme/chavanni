@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/start-signin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Auth Start Signin */
+        post: operations["auth_start_signin_api_auth_start_signin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/register/options": {
         parameters: {
             query?: never;
@@ -1713,6 +1730,17 @@ export interface components {
              * @description Why passkey registration and sign-in are unavailable on this host, if they are.
              */
             webauthn_error?: string | null;
+            /**
+             * Launch Mode
+             * @default web
+             * @enum {string}
+             */
+            launch_mode: "start" | "web";
+            /**
+             * Has Legacy Passkeys
+             * @default false
+             */
+            has_legacy_passkeys: boolean;
         };
         /** BackupFileDto */
         BackupFileDto: {
@@ -5463,6 +5491,13 @@ export interface components {
             created_at: string;
             /** Last Used At */
             last_used_at: string | null;
+            /** Rp Id */
+            rp_id?: string | null;
+            /**
+             * Matches Current Host
+             * @default true
+             */
+            matches_current_host: boolean;
         };
         /**
          * PendingBonusDto
@@ -6990,6 +7025,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthStatusResponse"];
+                };
+            };
+        };
+    };
+    auth_start_signin_api_auth_start_signin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

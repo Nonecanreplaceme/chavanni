@@ -24,21 +24,17 @@
 
 ## Quickstart
 
-Passkeys need `localhost` or a domain name (never an IP address).
-
-**Option 1 — Direct (`uv` + `pnpm`, Linux):**
+**Option 1 — Direct local desktop (`uv` + `pnpm`, macOS & Linux):**
 
 ```bash
 git clone https://github.com/shantanugoel/chavanni.git
 cd chavanni
 uv sync --python 3.12
 pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend build
-uv run chavanni migrate
-uv run chavanni auth bootstrap
-CHAVANNI_COOKIE_SECURE=0 uv run chavanni web --host 127.0.0.1 --port 8765
+uv run chavanni start
 ```
 
-Open `http://localhost:8765` and paste the bootstrap token to create your first passkey.
+`chavanni start` initializes or upgrades the database, runs the web app and scheduler together, and opens `http://chavanni.localhost:8765` already signed in (passkeys are optional in Settings). For headless servers, use `uv run chavanni web` with `chavanni auth bootstrap` (passkeys require `localhost` or a domain name, never an IP address) — see [Getting Started](docs/getting-started.md).
 
 **Option 2 — Docker Compose (web + scheduler):**
 

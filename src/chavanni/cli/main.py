@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import getpass
 import json
+import logging
 import math
 import os
+import secrets
+import signal
+import socket
 import sqlite3
 import sys
 import warnings
 from contextlib import ExitStack
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -68,6 +71,19 @@ from chavanni.core.settings import (
 from chavanni.mcp.server import run_mcp_http, run_mcp_stdio
 from chavanni.web.app import create_app
 from chavanni.web.auth import create_session, issue_bootstrap_token
+from chavanni.web.runtime_state import (
+    RuntimeHeartbeat,
+    RuntimeRecord,
+    WebProcessLock,
+    detect_live_cross_host_owner,
+    read_runtime_record,
+    remove_runtime_record,
+    remove_stale_runtime_record,
+    runtime_record_path,
+    write_runtime_record,
+)
+
+log = logging.getLogger(__name__)
 
 
 def _port_number(value: str) -> int:
@@ -120,6 +136,27 @@ def main(argv: list[str] | None = None) -> None:
         default=os.environ.get("CHAVANNI_FORWARDED_ALLOW_IPS", "127.0.0.1"),
         help="Trusted reverse-proxy IPs for X-Forwarded-* headers (or CHAVANNI_FORWARDED_ALLOW_IPS)",
     )
+
+    p_start = sub.add_parser("start", help="Start Chavanni locally and open it in your browser")
+    p_start.add_argument(
+        "--port",
+        type=_port_number,
+        default=None,
+        help="Preferred local port (defaults to 8765, falling back to a free port if busy)",
+    )
+    p_start.add_argument(
+        "--log-file",
+        type=Path,
+        default=None,
+        help="Write redacted server and scheduler logs to this private file",
+    )
+    p_start.add_argument(
+        "--no-browser",
+        action="store_true",
+        default=False,
+        help="Start without opening a browser or minting a sign-in code",
+    )
+    p_start.add_argument("--host", default=None, help=argparse.SUPPRESS)
 
     p_mcp = sub.add_parser("mcp", help="Run read-only MCP server (stdio by default, or --http)")
     p_mcp.add_argument("--http", action="store_true", help="Serve Streamable HTTP MCP over network")
@@ -252,7 +289,7 @@ def main(argv: list[str] | None = None) -> None:
                 file=sys.stderr,
             )
             raise SystemExit(1)
-        if args.command in ("web", "scheduler", "migrate", "export-openapi"):
+        if args.command in ("web", "start", "scheduler", "migrate", "export-openapi"):
             print(
                 f"Error: --sample cannot be used with `chavanni {args.command}`. "
                 "Use it with data commands such as pans, import, run, secret, mcp, restore and backup.",
@@ -328,6 +365,28 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(1) from exc
         return
 
+    if args.command == "start":
+        if args.host is not None:
+            print(
+                "Error: `chavanni start` listens on this computer only and does not accept --host. "
+                "Use `chavanni web --host ...` for network access.",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+        from chavanni.cli.start import StartError, check_frontend_built, has_gui_session
+
+        try:
+            check_frontend_built()
+            if not args.no_browser and not has_gui_session():
+                raise StartError(
+                    "`chavanni start` requires a desktop GUI session to open a browser. "
+                    "On a headless or remote server, use `chavanni web` with a bootstrap token "
+                    "instead, or pass `--no-browser`."
+                )
+        except StartError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            raise SystemExit(1) from exc
+
     # Commands that are not a long-running service never upgrade an existing database. Check the
     # schema read-only before taking the lock, so a refusal creates no lock file, migration backup
     # or other change.
@@ -360,7 +419,7 @@ def main(argv: list[str] | None = None) -> None:
 
 
 # Long-running services are the only commands besides `migrate` that may upgrade the schema.
-_UPGRADE_COMMANDS = frozenset({"web", "scheduler", "mcp"})
+_UPGRADE_COMMANDS = frozenset({"web", "scheduler", "mcp", "start"})
 
 
 def _existing_schema_error(cfg: Config, version: int) -> SchemaVersionError:
@@ -628,31 +687,6 @@ def _restore_full(cfg: Config, file: Path, *, allow_overwrite: bool) -> None:
         print(f"The previous config.toml was saved to {res.saved_config}")
 
 
-def _web_lock_held(cfg: Config) -> bool:
-    """Whether another process holds the web server lock for this data folder."""
-    import fcntl
-
-    from chavanni.core.permissions import ensure_private_dir, open_private_lock_file
-    from chavanni.web.app import WEB_LOCK_FILENAME
-
-    try:
-        ensure_private_dir(cfg.locks_dir)
-        fh = open_private_lock_file(cfg.locks_dir / WEB_LOCK_FILENAME, "a")
-    except OSError:
-        return False
-    try:
-        try:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-        finally:
-            with contextlib.suppress(OSError):
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-        return False
-    finally:
-        fh.close()
-
-
 def _browser_url(host: str, port: int) -> str:
     """The URL to open in a browser; loopback and wildcard binds are reached through localhost."""
     normalized = host.strip().strip("[]").lower()
@@ -746,32 +780,123 @@ def _run_command(
         )
         return
 
+    if args.command == "start":
+        from chavanni.cli.start import run_start_command
+
+        run_start_command(
+            cfg,
+            port=args.port,
+            log_file=args.log_file,
+            no_browser=args.no_browser,
+        )
+        return
+
     if args.command == "web":
         cfg.ensure_dirs()
-        migrate(cfg.db_path)
-        if _web_lock_held(cfg):
+        lock = WebProcessLock.acquire(cfg)
+        if lock is None:
             print(
                 "Error: Another Chavanni web server is already using this data folder. Run only "
                 "one web server process per data folder.",
                 file=sys.stderr,
             )
             raise SystemExit(1)
-        app = create_app(cfg, startup_sync=True)
-        url = _browser_url(args.host, args.port)
-        print(f"Chavanni web: open {url} in your browser", flush=True)
-        if not url.startswith("http://localhost:"):
-            print(
-                "Passkeys require localhost or a domain name, never an IP address: set "
-                "CHAVANNI_HOSTNAME/CHAVANNI_RP_ID and use a reverse proxy for remote access.",
-                flush=True,
+        instance_id: str | None = None
+        heartbeat: RuntimeHeartbeat | None = None
+        try:
+            rt_path = runtime_record_path(cfg)
+            try:
+                snap_stat: os.stat_result | None = os.lstat(rt_path)
+            except FileNotFoundError:
+                snap_stat = None
+            existing = read_runtime_record(cfg)
+            if existing is not None and detect_live_cross_host_owner(cfg, existing):
+                print(
+                    "Error: Another Chavanni server appears to be running on this data folder "
+                    f"from another host/container ({existing.hostname}, mode={existing.mode}). "
+                    "Stop it before starting `chavanni web`.",
+                    file=sys.stderr,
+                )
+                raise SystemExit(1)
+            if existing is not None or snap_stat is not None:
+                if not remove_stale_runtime_record(
+                    cfg,
+                    snap_stat,
+                    existing.instance_id if existing is not None else None,
+                ):
+                    print(
+                        "Error: Another Chavanni web server just claimed this data folder. Run "
+                        "only one web server process per data folder.",
+                        file=sys.stderr,
+                    )
+                    raise SystemExit(1)
+            instance_id = secrets.token_hex(16)
+            now_iso = datetime.now(UTC).isoformat()
+            initial_record = RuntimeRecord(
+                mode="web",
+                status="starting",
+                pid=os.getpid(),
+                host=args.host,
+                port=args.port,
+                hostname=socket.gethostname(),
+                started_at=now_iso,
+                updated_at=now_iso,
+                instance_id=instance_id,
             )
-        uvicorn.run(
-            app,
-            host=args.host,
-            port=args.port,
-            forwarded_allow_ips=args.forwarded_allow_ips,
-            log_config=uvicorn_log_config(localhost_startup_url=True),
-        )
+            try:
+                write_runtime_record(cfg, initial_record, exclusive=True)
+            except FileExistsError:
+                print(
+                    "Error: Another Chavanni web server just claimed this data folder. Run only "
+                    "one web server process per data folder.",
+                    file=sys.stderr,
+                )
+                raise SystemExit(1) from None
+
+            def _on_ownership_lost() -> None:
+                log.critical(
+                    "Runtime record %s was claimed by another Chavanni instance; shutting down.",
+                    rt_path,
+                )
+                os.kill(os.getpid(), signal.SIGTERM)
+
+            heartbeat = RuntimeHeartbeat(
+                cfg,
+                initial_record,
+                on_ownership_lost=_on_ownership_lost,
+            )
+            heartbeat.start()
+            migrate(cfg.db_path)
+            app = create_app(
+                cfg,
+                startup_sync=True,
+                launch_mode="web",
+                held_web_lock=lock,
+                instance_id=instance_id,
+                runtime_port=args.port,
+                heartbeat=heartbeat,
+            )
+            url = _browser_url(args.host, args.port)
+            print(f"Chavanni web: open {url} in your browser", flush=True)
+            if not url.startswith("http://localhost:"):
+                print(
+                    "Passkeys require localhost or a domain name, never an IP address: set "
+                    "CHAVANNI_HOSTNAME/CHAVANNI_RP_ID and use a reverse proxy for remote access.",
+                    flush=True,
+                )
+            uvicorn.run(
+                app,
+                host=args.host,
+                port=args.port,
+                forwarded_allow_ips=args.forwarded_allow_ips,
+                log_config=uvicorn_log_config(localhost_startup_url=True),
+            )
+        finally:
+            if heartbeat is not None:
+                heartbeat.stop()
+            if instance_id is not None:
+                remove_runtime_record(cfg, instance_id)
+            lock.release()
         return
 
     if args.command == "mcp":
