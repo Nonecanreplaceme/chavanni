@@ -398,6 +398,7 @@ def _cache_preview_response(
         parser_version=prev.parser_version,
         already_imported=prev.already_imported,
         existing_import_id=prev.existing_import_id,
+        transcribed_by_agent=prev.transcribed_by_agent,
         new_count=prev.new_count,
         duplicate_count=prev.duplicate_count,
         conflict_count=prev.conflict_count,
@@ -915,6 +916,7 @@ def list_imports(request: Request, conn: DbDep) -> list[ImportFileDto]:
     rows = conn.execute(
         """
         SELECT f.id, f.filename, f.source_kind, f.parser_version, f.imported_at, f.status,
+               COALESCE(json_extract(f.summary, '$.transcribed_by_agent'), 0) AS transcribed_by_agent,
                (SELECT count(*) FROM ledger_events le WHERE le.import_file_id = f.id AND le.event_type != 'REVERSAL'
                 AND NOT EXISTS (SELECT 1 FROM ledger_events r WHERE r.event_type = 'REVERSAL' AND r.related_event_id = le.id)) AS cnt
         FROM import_files f
@@ -931,6 +933,7 @@ def list_imports(request: Request, conn: DbDep) -> list[ImportFileDto]:
             imported_at=r["imported_at"],
             status=r["status"],
             event_count=int(r["cnt"]),
+            transcribed_by_agent=bool(r["transcribed_by_agent"]),
         )
         for r in rows
     ]

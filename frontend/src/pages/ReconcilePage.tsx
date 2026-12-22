@@ -227,7 +227,7 @@ export const ReconcilePage: React.FC<ReconcilePageProps> = ({
                   <tr>
                     <td colSpan={9} className="text-center py-8 text-[var(--cv-ink-muted)]">
                       {rows.length === 0
-                        ? "No statements checked yet. Import a CAMS/KFintech/MFCentral mutual fund statement or a CDSL depository statement in Imports."
+                        ? "No statements checked yet. Import a CAMS/KFintech/MFCentral mutual fund statement or a CDSL depository statement in Inbox."
                         : "No rows match this filter."}
                     </td>
                   </tr>
@@ -263,6 +263,11 @@ export const ReconcilePage: React.FC<ReconcilePageProps> = ({
                           <div className="font-mono-code text-[11px] text-[var(--cv-ink-muted)]">
                             {r.isin || sourceKindLabel(r.source_kind)}
                           </div>
+                          {r.transcribed_by_agent && (
+                            <span className="inline-block mt-1 px-1.5 py-0.5 text-[10px] rounded-[2px] border border-[var(--cv-warning)]/60 bg-[var(--cv-warning-soft)] text-[var(--cv-warning)] font-semibold">
+                              Transcribed by an agent
+                            </span>
+                          )}
                         </td>
                         <td className="text-[12px] max-w-[220px] break-words">
                           <div>{r.account_label}</div>

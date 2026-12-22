@@ -403,6 +403,9 @@ def get_meta(request: Request, conn: DbDep) -> MetaResponse:
         first_yr = min(first_yr, int(indian_fy(date.fromisoformat(first)).split("-")[0]))
     fys = [f"{y}-{(y + 1) % 100:02d}" for y in range(cur_yr, first_yr - 1, -1)]
     controller = request.app.state.data_mode
+    from chavanni.core.review_queue import queue_status
+
+    pending_review_count, review_queue_version = queue_status(conn)
     return MetaResponse(
         pans=pans,
         accounts=accounts,
@@ -412,6 +415,8 @@ def get_meta(request: Request, conn: DbDep) -> MetaResponse:
         data_mode=controller.current_mode(),
         corporate_action_allotment_lead_days=corp_actions.MAX_ALLOTMENT_LEAD_DAYS,
         ledger_version=ledger_cache.version(),
+        pending_review_count=pending_review_count,
+        review_queue_version=review_queue_version,
     )
 
 

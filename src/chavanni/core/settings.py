@@ -203,13 +203,70 @@ def set_app_settings(
     return get_app_settings(conn)
 
 
+MCP_PERMISSIONS = frozenset({"read", "submit", "propose"})
+MCP_PERMISSION_ORDER: tuple[str, ...] = ("read", "submit", "propose")
+MCP_PERMISSION_PRESETS: dict[str, tuple[str, ...]] = {
+    "read_only": ("read",),
+    "submit_only": ("submit",),
+    "ai_agent": ("read", "submit", "propose"),
+}
+
+
+def normalize_mcp_permissions(
+    permissions: Sequence[str] | None = None,
+    *,
+    preset: str | None = None,
+) -> tuple[str, ...]:
+    """Validate and canonically order MCP token permissions."""
+    if preset is not None and permissions is not None:
+        raise ValueError("Specify either preset or permissions, not both.")
+    if preset is not None:
+        key = str(preset).strip().lower().replace("-", "_")
+        if key not in MCP_PERMISSION_PRESETS:
+            raise ValueError(
+                f"Unknown permission preset '{preset}'. "
+                f"Use one of: {', '.join(sorted(MCP_PERMISSION_PRESETS))}."
+            )
+        return MCP_PERMISSION_PRESETS[key]
+    if permissions is None:
+        return MCP_PERMISSION_PRESETS["read_only"]
+    cleaned: set[str] = set()
+    for p in permissions:
+        name = str(p).strip().lower()
+        if name not in MCP_PERMISSIONS:
+            raise ValueError(
+                f"Unknown MCP permission '{p}'. Use one of: {', '.join(MCP_PERMISSION_ORDER)}."
+            )
+        cleaned.add(name)
+    if not cleaned:
+        raise ValueError("An MCP token must have at least one permission.")
+    return tuple(p for p in MCP_PERMISSION_ORDER if p in cleaned)
+
+
+def parse_mcp_permissions(raw: str | None) -> tuple[str, ...]:
+    """Parse stored JSON permissions array; fails closed to empty tuple if damaged."""
+    if raw is None:
+        return ("read",)
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return ()
+    if not isinstance(parsed, list):
+        return ()
+    valid = {str(x).strip().lower() for x in parsed if str(x).strip().lower() in MCP_PERMISSIONS}
+    return tuple(p for p in MCP_PERMISSION_ORDER if p in valid)
+
+
 class McpTokenCheck(NamedTuple):
-    """A Bearer token that passed the checks (known, not revoked, not expired)."""
+    """A Bearer token that passed lookup (known, not revoked, not expired)."""
 
     token_id: int
     needs_touch: bool
     # Opaque `pans.pan_id` values the token may read; None means every PAN.
     allowed_pan_ids: tuple[str, ...] | None
+    label: str = "Remote AI Agent"
+    permissions: tuple[str, ...] = ("read",)
+    paused: bool = False
 
 
 def parse_allowed_pan_ids(raw: str | None) -> list[str] | None:
@@ -235,13 +292,17 @@ def create_mcp_token(
     *,
     expires_at: datetime | None = None,
     allowed_pan_ids: Sequence[str] | None = None,
+    permissions: Sequence[str] | None = None,
+    preset: str | None = None,
 ) -> tuple[int, str, str]:
     """Generate a Bearer token (`chv_...`), store only its SHA-256 hash, and return (id, prefix, raw_token).
 
     `expires_at` (timezone-aware) makes the token stop working then. `allowed_pan_ids` limits it to
     those PANs (opaque `pan_id` values, which must exist); None means every PAN.
+    `permissions` / `preset` control which MCP tools the token may call (default: `("read",)`).
     """
     clean_label = normalize_account_name(label, field="Token label") or "Remote AI Agent"
+    norm_perms = normalize_mcp_permissions(permissions, preset=preset)
     allowed_json: str | None = None
     if allowed_pan_ids is not None:
         wanted = list(dict.fromkeys(str(p) for p in allowed_pan_ids))
@@ -261,8 +322,10 @@ def create_mcp_token(
     with write_tx(conn):
         cur = conn.execute(
             """
-            INSERT INTO mcp_tokens (label, token_prefix, token_hash, created_at, expires_at, allowed_pan_ids)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO mcp_tokens (
+                label, token_prefix, token_hash, created_at, expires_at, allowed_pan_ids, permissions
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 clean_label,
@@ -271,6 +334,7 @@ def create_mcp_token(
                 now,
                 expires_at.astimezone(UTC).isoformat() if expires_at is not None else None,
                 allowed_json,
+                json.dumps(list(norm_perms)),
             ),
         )
         tid = int(cur.lastrowid)
@@ -280,9 +344,8 @@ def create_mcp_token(
 def check_mcp_token_ro(conn: sqlite3.Connection, raw_token: str) -> McpTokenCheck | None:
     """Verify a Bearer token read-only and report whether last_used_at should be refreshed.
 
-    Returns None for an unknown, revoked or expired token. Candidates are found by the token's
-    visible prefix and their stored hashes are compared with `hmac.compare_digest`, so the
-    comparison takes the same time whichever byte differs.
+    Returns None for an unknown, revoked or expired token. A paused token returns an
+    `McpTokenCheck` with `paused=True` so callers can answer 403 clearly.
     """
     cleaned = raw_token.strip()
     if not cleaned:
@@ -290,7 +353,8 @@ def check_mcp_token_ro(conn: sqlite3.Connection, raw_token: str) -> McpTokenChec
     digest = _hash_mcp_token(cleaned)
     rows = conn.execute(
         """
-        SELECT id, token_hash, revoked_at, last_used_at, expires_at, allowed_pan_ids
+        SELECT id, label, token_hash, revoked_at, last_used_at, expires_at, allowed_pan_ids,
+               permissions, paused_at
         FROM mcp_tokens WHERE token_prefix = ?
         """,
         (cleaned[:12],),
@@ -312,8 +376,43 @@ def check_mcp_token_ro(conn: sqlite3.Connection, raw_token: str) -> McpTokenChec
         except ValueError:
             needs_touch = True
     allowed = parse_allowed_pan_ids(row["allowed_pan_ids"])
+    perms = parse_mcp_permissions(row["permissions"])
     return McpTokenCheck(
-        int(row["id"]), needs_touch, tuple(allowed) if allowed is not None else None
+        token_id=int(row["id"]),
+        needs_touch=needs_touch,
+        allowed_pan_ids=tuple(allowed) if allowed is not None else None,
+        label=str(row["label"]),
+        permissions=perms,
+        paused=row["paused_at"] is not None,
+    )
+
+
+def recheck_mcp_token_write_permission(
+    conn: sqlite3.Connection, token_id: int, required_permission: str
+) -> McpTokenCheck | None:
+    """Recheck a token right before a write: must be active, unpaused, unexpired, and permitted."""
+    row = conn.execute(
+        """
+        SELECT id, label, revoked_at, expires_at, allowed_pan_ids, permissions, paused_at
+        FROM mcp_tokens WHERE id = ?
+        """,
+        (token_id,),
+    ).fetchone()
+    if row is None or row["revoked_at"] is not None or row["paused_at"] is not None:
+        return None
+    if row["expires_at"] is not None and str(row["expires_at"]) <= datetime.now(UTC).isoformat():
+        return None
+    perms = parse_mcp_permissions(row["permissions"])
+    if required_permission not in perms:
+        return None
+    allowed = parse_allowed_pan_ids(row["allowed_pan_ids"])
+    return McpTokenCheck(
+        token_id=int(row["id"]),
+        needs_touch=False,
+        allowed_pan_ids=tuple(allowed) if allowed is not None else None,
+        label=str(row["label"]),
+        permissions=perms,
+        paused=False,
     )
 
 
@@ -325,9 +424,9 @@ def touch_mcp_token(conn: sqlite3.Connection, token_id: int) -> None:
 
 
 def verify_mcp_token(conn: sqlite3.Connection, raw_token: str) -> int | None:
-    """Verify a Bearer token against non-revoked mcp_tokens rows and update last_used_at (throttled)."""
+    """Verify a Bearer token against active, unpaused mcp_tokens rows and update last_used_at."""
     res = check_mcp_token_ro(conn, raw_token)
-    if res is None:
+    if res is None or res.paused:
         return None
     if res.needs_touch:
         touch_mcp_token(conn, res.token_id)
@@ -341,7 +440,8 @@ def list_mcp_tokens(conn: sqlite3.Connection) -> list[dict]:
     """
     rows = conn.execute(
         """
-        SELECT id, label, token_prefix, created_at, last_used_at, revoked_at, expires_at, allowed_pan_ids
+        SELECT id, label, token_prefix, created_at, last_used_at, revoked_at, expires_at,
+               allowed_pan_ids, permissions, paused_at
         FROM mcp_tokens
         ORDER BY id DESC
         """
@@ -350,8 +450,38 @@ def list_mcp_tokens(conn: sqlite3.Connection) -> list[dict]:
     for r in rows:
         d = dict(r)
         d["allowed_pan_ids"] = parse_allowed_pan_ids(d["allowed_pan_ids"])
+        d["permissions"] = list(parse_mcp_permissions(d["permissions"]))
         out.append(d)
     return out
+
+
+def pause_mcp_token(conn: sqlite3.Connection, token_id: int) -> bool:
+    """Pause an active, non-revoked MCP token by id."""
+    now = datetime.now(UTC).isoformat()
+    with write_tx(conn):
+        cur = conn.execute(
+            """
+            UPDATE mcp_tokens
+            SET paused_at = ?
+            WHERE id = ? AND revoked_at IS NULL AND paused_at IS NULL
+            """,
+            (now, token_id),
+        )
+    return cur.rowcount > 0
+
+
+def resume_mcp_token(conn: sqlite3.Connection, token_id: int) -> bool:
+    """Resume a paused, non-revoked MCP token by id."""
+    with write_tx(conn):
+        cur = conn.execute(
+            """
+            UPDATE mcp_tokens
+            SET paused_at = NULL
+            WHERE id = ? AND revoked_at IS NULL AND paused_at IS NOT NULL
+            """,
+            (token_id,),
+        )
+    return cur.rowcount > 0
 
 
 def revoke_mcp_token(conn: sqlite3.Connection, token_id: int) -> bool:

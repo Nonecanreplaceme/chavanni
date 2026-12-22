@@ -135,6 +135,15 @@ export const InboxPreviewItem: React.FC<{
                               </div>
                             )
                           )}
+                          {prev?.transcribed_by_agent && (
+                            <div
+                              role="status"
+                              className="p-2.5 rounded-[2px] border border-[var(--cv-warning)]/60 bg-[var(--cv-warning-soft)] text-[12px] text-[var(--cv-warning)] font-semibold"
+                            >
+                              Transcribed by an agent — check every row, date, and amount before
+                              adding to your ledger.
+                            </div>
+                          )}
                           {prev?.recipe && (
                             <div
                               role="status"

@@ -242,12 +242,28 @@ class MetaResponse(BaseModel):
             "open tab can baseline and revalidate its in-memory cache."
         )
     )
+    pending_review_count: int = Field(
+        default=0,
+        description="Number of pending items waiting in Inbox -> To review.",
+    )
+    review_queue_version: str = Field(
+        default="",
+        description="Content version of the Inbox review queue; changes on submit/merge/resolve.",
+    )
 
 
 class DataModeResponse(BaseModel):
     data_mode: str = Field(description="real or sample")
     sample_database_path: str | None = Field(
         default=None, description="Where the disposable sample database lives, when active."
+    )
+    pending_review_count: int = Field(
+        default=0,
+        description="Number of pending items waiting in Inbox -> To review.",
+    )
+    review_queue_version: str = Field(
+        default="",
+        description="Content version of the Inbox review queue; changes on submit/merge/resolve.",
     )
     ledger_version: str = Field(
         description=(
@@ -1064,6 +1080,7 @@ class ReconcileRowDto(BaseModel):
     )
     breakdown: list[ReconcileAccountPartDto] = Field(default_factory=list)
     note: str = Field(default="", description="Why a row can't be compared, or how mixed dates were compared.")
+    transcribed_by_agent: bool = False
     quality: QualityDto
 
 
@@ -2041,6 +2058,7 @@ class ImportPreviewResponse(BaseModel):
     parser_version: str
     already_imported: bool
     existing_import_id: int | None
+    transcribed_by_agent: bool = False
     new_count: int
     duplicate_count: int
     conflict_count: int
@@ -2448,6 +2466,7 @@ class ImportFileDto(BaseModel):
     imported_at: str
     status: str
     event_count: int
+    transcribed_by_agent: bool = False
 
 
 class UndoDecisionDto(BaseModel):
@@ -2845,9 +2864,11 @@ class McpTokenDto(BaseModel):
     created_at: str
     last_used_at: str | None
     revoked_at: str | None
+    paused_at: str | None = None
     # None = the token never expires.
     expires_at: str | None = None
     expired: bool = False
+    permissions: list[str] = Field(default_factory=lambda: ["read"])
     # None = the token can read every PAN.
     allowed_pans: list[McpTokenPanDto] | None = None
 
@@ -2858,6 +2879,7 @@ class McpTokenCreatedResponse(BaseModel):
     token_prefix: str
     token: str
     expires_at: str | None = None
+    permissions: list[str] = Field(default_factory=lambda: ["read"])
     allowed_pans: list[McpTokenPanDto] | None = None
 
 
@@ -2867,6 +2889,178 @@ class McpTokenCreateRequest(BaseModel):
     expires_in_days: int | None = Field(default=None, ge=1, le=MCP_TOKEN_MAX_DAYS)
     # Opaque PAN ids (from /api/meta) the token may read; omit to allow every PAN.
     pan_ids: list[str] | None = None
+    preset: str | None = Field(
+        default=None,
+        description="Permission preset: read_only, submit_only, or ai_agent.",
+    )
+    permissions: list[str] | None = Field(
+        default=None,
+        description="Explicit permission list from {'read', 'submit', 'propose'}.",
+    )
+
+
+class ReviewEvidenceDto(BaseModel):
+    source: str
+    url: str | None = None
+    quote: str | None = None
+
+
+class ReviewSourceDto(BaseModel):
+    producer: str | None = None
+    producer_label: str | None = None
+    submitted_at: str | None = None
+    evidence: list[ReviewEvidenceDto] = Field(default_factory=list)
+
+
+class ReviewOptionDto(BaseModel):
+    id: str
+    label: str
+    operations: list[dict[str, Any]] = Field(default_factory=list)
+    evidence: list[ReviewEvidenceDto] = Field(default_factory=list)
+    producer_label: str | None = None
+
+
+class ReviewItemSummaryDto(BaseModel):
+    id: int
+    kind: str
+    state: str
+    producer: str
+    producer_label: str
+    title: str
+    summary: str
+    source_count: int = 1
+    transcribed_by_agent: bool = False
+    out_of_scope_pan: bool = False
+    option_count: int = 0
+    applied_result: dict[str, Any] | None = None
+    error: str | None = None
+    created_at: str
+    updated_at: str
+    resolved_at: str | None = None
+
+
+class ReviewItemListResponse(BaseModel):
+    items: list[ReviewItemSummaryDto]
+    pending_count: int
+    review_queue_version: str
+
+
+class ReviewItemDetailDto(ReviewItemSummaryDto):
+    sources: list[ReviewSourceDto] = Field(default_factory=list)
+    owner_choices: dict[str, Any] = Field(default_factory=dict)
+    preview_revision: str | None = None
+    evidence: list[ReviewEvidenceDto] = Field(default_factory=list)
+    options: list[ReviewOptionDto] = Field(default_factory=list)
+    filename: str | None = None
+
+
+class ReviewChangeSetOpEffectDto(BaseModel):
+    index: int
+    action_kind: str
+    description: str
+    status: str
+    message: str
+
+
+class ReviewAccountImpactDto(BaseModel):
+    account_id: int
+    account_label: str
+    owner_pan_masked: str | None = None
+    instrument_id: int
+    instrument_name: str
+    isin: str | None = None
+    before_units: str
+    after_units: str
+    delta_units: str
+    before_cost: str
+    after_cost: str
+
+
+class ReviewChangeSetPreviewDto(BaseModel):
+    as_of: str
+    can_apply: bool
+    blocking_errors: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    operations: list[ReviewChangeSetOpEffectDto] = Field(default_factory=list)
+    account_impacts: list[ReviewAccountImpactDto] = Field(default_factory=list)
+
+
+class ReviewStatementUnconfirmedAccountDto(BaseModel):
+    account_key: str
+    institution: str
+    external_id: str
+    kind: str
+    detected_pan: str | None = None
+    existing_pan: str | None = None
+    holding_pattern: str
+    needs_confirmation: bool
+    is_secondary_joint_copy: bool
+    pan_required: bool = False
+    pan_required_message: str | None = None
+    confirmed_pan: str | None = None
+    owner_conflict: bool = False
+    owner_choice_required: bool = False
+
+
+class ReviewStatementDiffEventDto(BaseModel):
+    row_index: int
+    conflicting_event_id: int | None = None
+    skipped_before: bool = False
+    status: str
+    reason: str
+    account_key: str
+    account_label: str
+    instrument_name: str
+    isin: str | None = None
+    event_type: str
+    trade_date: str
+    quantity: str
+    price: str
+    amount: str
+    fees: str
+
+
+class ReviewStatementPreviewDto(BaseModel):
+    file_sha256: str
+    filename: str
+    source_kind: str
+    parser_version: str
+    already_imported: bool
+    existing_import_id: int | None = None
+    transcribed_by_agent: bool = True
+    out_of_scope_pan: bool = False
+    new_count: int
+    duplicate_count: int
+    conflict_count: int
+    skipped_before_count: int = 0
+    snapshot_count: int
+    unconfirmed_accounts: list[ReviewStatementUnconfirmedAccountDto] = Field(default_factory=list)
+    diff_events: list[ReviewStatementDiffEventDto] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ReviewPreviewRequest(BaseModel):
+    owner_choices: dict[str, Any] | None = None
+
+
+class ReviewPreviewResponse(BaseModel):
+    item_id: int
+    kind: str
+    state: str
+    preview_revision: str
+    owner_choices: dict[str, Any] = Field(default_factory=dict)
+    selected_option_id: str | None = None
+    statement_preview: ReviewStatementPreviewDto | None = None
+    change_set_preview: ReviewChangeSetPreviewDto | None = None
+
+
+class ReviewApproveRequest(BaseModel):
+    preview_revision: str
+    owner_choices: dict[str, Any] | None = None
+
+
+class ReviewRejectRequest(BaseModel):
+    reason: str | None = None
 
 
 class SessionDto(BaseModel):

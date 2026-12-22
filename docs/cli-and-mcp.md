@@ -11,18 +11,19 @@ Data commands default to real data and print `Data source: real data (...)`; pas
 | `chavanni migrate [--yes]` | Apply SQLite migrations and enable WAL mode. Existing older databases show versions and backup folder, and ask before upgrading; non-interactive runs need `--yes`. Empty data folders need no prompt. |
 | `chavanni web [--host 127.0.0.1] [--port 8765] [--forwarded-allow-ips ...]` | Serve the SPA, `/api/*`, and Streamable HTTP `/mcp`; prints the local URL. Passkeys require `localhost` or a domain name. |
 | `chavanni scheduler [--poll-seconds 20]` | Run the database-backed IST scheduler for sync and backup jobs. This is the only scheduler. |
-| `chavanni mcp [--sample] [--http] [--host 127.0.0.1] [--port 8766]` | Run the read-only MCP server over stdio (default) or standalone Streamable HTTP (`--http`, plain HTTP, loopback by default). |
-| `chavanni mcp-token create [--label ...] [--expires-in-days N \| --no-expiry] [--pan-id <id> ...]` | Create an MCP Bearer token. Default expiry 90 days (range 1–3650); repeat `--pan-id` to limit PANs. |
-| `chavanni mcp-token list` | List tokens (read-only; creates or upgrades nothing). |
-| `chavanni mcp-token revoke <token_id>` | Revoke a token. |
+| `chavanni mcp [--sample] [--read-only] [--http] [--host 127.0.0.1] [--port 8766]` | Run the MCP server over stdio (default: `read`, `submit`, `propose`; pass `--read-only` to restrict to read tools) or standalone Streamable HTTP (`--http`, plain HTTP, loopback by default). |
+| `chavanni mcp-token create [--label ...] [--preset read-only\|submit-only\|ai-agent \| --permission ...] [--expires-in-days N \| --no-expiry] [--pan-id <id> ...]` | Create an MCP Bearer token. Default preset is `read-only`; default expiry 90 days (range 1–3650); repeat `--pan-id` to limit PANs. |
+| `chavanni mcp-token list` | List tokens with permissions and status (`ACTIVE`, `PAUSED`, `EXPIRED`, `REVOKED`). Read-only; creates or upgrades nothing. |
+| `chavanni mcp-token pause <token_id>` / `resume <token_id>` | Temporarily pause or resume an active token without revoking it. |
+| `chavanni mcp-token revoke <token_id>` | Permanently revoke a token. |
 | `chavanni pans` | List each PAN's label, opaque `pan_id`, and masked PAN. Read-only. |
-| `chavanni import <file> [--source ...] [--password ...] [--pan ...] [--include-conflicts] [--unmatched-depository add\|skip] [--force-reparse] [--commit]` | Preview (default) or commit a CAS PDF, Zerodha, CDSL Easi file, CSV, or Chavanni CSV. `--unmatched-depository` answers all depository questions; `--force-reparse` replaces already imported conflict rows; `--commit` prints the result and runs a foreground price refresh. |
+| `chavanni import <file> [--source ...] [--password ...] [--pan ...] [--include-conflicts] [--unmatched-depository add\|skip] [--force-reparse] [--commit]` | Preview (default) or commit a CAS PDF, Zerodha, CDSL Easi file, CSV, `statement-v1` JSON, or Chavanni CSV. `--unmatched-depository` answers all depository questions; `--force-reparse` replaces already imported conflict rows; `--commit` prints the result and runs a foreground price refresh. |
 | `chavanni run <job>` | Run one job: `sync-nav`, `sync-nps-nav`, `sync-bhavcopy`, `sync-historical-nav`, `sync-historical-equity`, `sync-equity-metadata`, `sync-mf-portfolios`, `sync-benchmark`, `sync-all`, or `backup`. |
 | `chavanni secret set <name>` / `chavanni secret list` | Store a secret from an interactive prompt (AES-256-GCM encrypted) or list secret names. `list` is read-only. |
 | `chavanni auth bootstrap` / `chavanni auth create-session` | Issue a 15-minute single-use passkey bootstrap token or create a local full session ID. |
 | `chavanni export-openapi --output <path>` | Write the FastAPI OpenAPI JSON schema without opening the database. |
 | `chavanni seed-demo` | Seed a made-up two-PAN family portfolio into the **real** ledger unless `--sample` is passed. |
-| `chavanni restore <file> [--yes]` | Replace the database with a checked backup, or restore an encrypted full backup (prompting for passphrase). Current state is saved first. |
+| `chavanni restore <file> [--yes]` | Replace the database with a checked backup, or restore an encrypted full backup (prompting for passphrase). Current state is saved first, and active MCP tokens with `submit` or `propose` permissions are automatically paused until you resume them. |
 | `chavanni backup-encrypted <file> [--overwrite]` | Write a complete encrypted backup (database, master key, config, installation id, raw statements). Alias: `backup-full`. |
 
 **Schema upgrades:** only `migrate` and long-running services (`web`, `scheduler`, `mcp`) upgrade the schema on start. Other commands refuse an out-of-date existing database, exit non-zero, and point to `chavanni migrate`. See [Getting Started](getting-started.md#upgrading).
@@ -31,7 +32,9 @@ Data commands default to real data and print `Data source: real data (...)`; pas
 
 ## MCP server
 
-Chavanni exposes 13 read-only tools:
+### Read tools (strictly read-only, require `read` permission)
+
+Chavanni exposes 13 strictly read-only tools backed by `connect_ro` (`?mode=ro` + `PRAGMA query_only=ON`):
 
 | Tool | Returns |
 | --- | --- |
@@ -49,12 +52,34 @@ Chavanni exposes 13 read-only tools:
 | `get_look_through` | Look-through company exposure and coverage |
 | `get_income_summary` | Dividends and interest for a PAN and financial year |
 
-Tools that take a person accept a label, full or masked PAN, or the opaque `pan_id` from `chavanni pans`. An unknown person is an error naming only the people the token may see (label and masked PAN). Invalid financial years, dates, `instrument_id`s, and overlap percentages are also errors.
+### Schema & proposal tools (wait in Inbox → To review)
+
+AI agents can never mutate your ledger directly. Write tools only queue items in **Inbox → To review**, where you inspect the exact preview and click **Approve**, **Reject**, or **Undo**:
+
+| Tool | Permission | Purpose |
+| --- | --- | --- |
+| `get_statement_schema` | `read` or `submit` | Returns the machine-readable `statement-v1` JSON Schema and 4 runnable examples (equity/MF, EPF, PPF, NPS). |
+| `submit_statement` | `submit` | Validates and queues a `statement-v1` JSON payload (up to 5 MiB; decimal strings only; supports explicit closing `snapshots`). Returns an opaque `{submission_id, state: "queued", deduplicated}` receipt. |
+| `propose_corporate_action` | `propose` | Validates and queues one or more corporate actions (`SPLIT`, `BONUS`, `DEMERGER`, `MERGER`, `ISIN_CHANGE`, including multi-op sets like `SPLIT` + `ISIN_CHANGE` and optional `evidence` / `choices`). Returns an opaque `{submission_id, state: "queued", deduplicated}` receipt. |
+
+### Permission presets & restore safety
+
+- **`read_only`** (`read`): query portfolio data only. Note: any token with `read` can send portfolio figures to whatever external AI provider your client uses.
+- **`submit_only`** (`submit`): can call `get_statement_schema` and `submit_statement`, without being able to read your portfolio.
+- **`ai_agent`** (`read`, `submit`, `propose`): full assistant workflow — reads your portfolio, submits transcribed statements, and proposes corporate actions. Every write waits in **Inbox → To review**.
+- **Restore auto-pause:** whenever you restore a SQLite or encrypted full backup (via CLI `chavanni restore` or Settings), Chavanni automatically pauses every active MCP token that has `submit` or `propose` permission so agents don't replay stale proposals against a restored database. Read-only tokens remain active. Paused tokens return HTTP `403` until you resume them in **Settings → Connected apps & AI** or via `chavanni mcp-token resume <id>`.
 
 ### stdio vs HTTP
 
-- **stdio (`chavanni mcp`):** runs as your user and reads the database directly. It has no token or PAN restriction and can read every PAN. Anything that can launch it, such as your AI client, sees the whole household.
-- **HTTP (`/mcp` on `chavanni web`, or `chavanni mcp --http`):** requires `Authorization: Bearer chv_...`. Tokens can expire and be limited to selected PANs; limited tokens cannot read or ask for other PANs, and results report scope `"Selected PANs"` instead of `"Family"`. Expired and revoked tokens return `401`.
+- **stdio (`chavanni mcp`):** runs as your user and defaults to `read, submit, propose` (pass `--read-only` to restrict to `read`). It has no token or PAN restriction and sees the whole household.
+- **HTTP (`/mcp` on `chavanni web`, or `chavanni mcp --http`):** requires `Authorization: Bearer chv_...`. Tokens can expire, be paused/resumed, be scoped to selected PANs, and be restricted by permission preset. Expired and revoked tokens return `401`; paused tokens return `403`.
 - `chavanni mcp --http` binds `127.0.0.1` by default and speaks plain HTTP. Binding it elsewhere sends Bearer tokens and portfolio data unencrypted and prints a warning; put a TLS proxy in front or serve `/mcp` through `chavanni web` behind Caddy.
 
-Token CRUD is in **Settings → MCP & AI Agents** or via `chavanni mcp-token`. Find `pan_id`s with `chavanni pans` or `list_pans`. Labels and names are length-limited and reject invisible/control characters. Tokens are masked to `chv_***` in logs, including in query strings or percent-encoded forms.
+Token management is in **Settings → Connected apps & AI** or via `chavanni mcp-token`. Find `pan_id`s with `chavanni pans` or `list_pans`. Labels and names are length-limited and reject invisible/control characters. Tokens are masked to `chv_***` in logs, and raw statement/proposal payloads are never logged.
+
+### Example prompts
+
+- **Turn an unsupported broker/EPF/PPF/NPS statement into `statement-v1`:**
+  > Call `get_statement_schema` on Chavanni, transcribe this PDF/CSV into a valid `statement-v1` JSON object (using decimal strings for all amounts, quantities, prices, and closing-balance `snapshots`), and submit it with `submit_statement` using a deterministic `retry_key`.
+- **Propose a corporate action with evidence:**
+  > Check my holdings via `get_holdings` and `get_reconcile_status`. If a stock split or ISIN change explains a unit mismatch, call `propose_corporate_action` with the exact ratio, ex-date, and exchange announcement URL/quote so I can review the before/after impact in Inbox.

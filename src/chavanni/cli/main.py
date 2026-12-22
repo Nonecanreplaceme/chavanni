@@ -65,9 +65,12 @@ from chavanni.core.scheduler import run_scheduler_loop
 from chavanni.core.secrets import list_secret_names, mask_pan, set_secret
 from chavanni.core.seed_demo import seed_demo_data
 from chavanni.core.settings import (
+    MCP_PERMISSION_ORDER,
     MCP_TOKEN_MAX_DAYS,
     create_mcp_token,
     list_mcp_tokens,
+    pause_mcp_token,
+    resume_mcp_token,
     revoke_mcp_token,
 )
 from chavanni.mcp.server import run_mcp_http, run_mcp_stdio
@@ -184,8 +187,13 @@ def main(argv: list[str] | None = None) -> None:
     p_dh_upd = dh_sub.add_parser("check-update", help=argparse.SUPPRESS)
     p_dh_upd.add_argument("--force", action="store_true", default=False, help=argparse.SUPPRESS)
 
-    p_mcp = sub.add_parser("mcp", help="Run read-only MCP server (stdio by default, or --http)")
+    p_mcp = sub.add_parser("mcp", help="Run MCP server (stdio by default, or --http)")
     p_mcp.add_argument("--http", action="store_true", help="Serve Streamable HTTP MCP over network")
+    p_mcp.add_argument(
+        "--read-only",
+        action="store_true",
+        help="Restrict local stdio MCP to read-only tools (disables submit_statement and propose_corporate_action)",
+    )
     p_mcp.add_argument(
         "--host",
         default="127.0.0.1",
@@ -197,6 +205,21 @@ def main(argv: list[str] | None = None) -> None:
     tok_sub = p_tok.add_subparsers(dest="tok_cmd", required=True)
     p_tok_c = tok_sub.add_parser("create", help="Create a new MCP Bearer token")
     p_tok_c.add_argument("--label", default="Remote AI Agent")
+    p_tok_perm = p_tok_c.add_mutually_exclusive_group()
+    p_tok_perm.add_argument(
+        "--preset",
+        choices=("read-only", "submit-only", "ai-agent"),
+        default=None,
+        help="Permission preset: read-only (default), submit-only, or ai-agent (read+submit+propose)",
+    )
+    p_tok_perm.add_argument(
+        "--permission",
+        action="append",
+        choices=MCP_PERMISSION_ORDER,
+        default=None,
+        dest="permissions",
+        help="Grant one permission (read, submit, propose); repeat for several",
+    )
     p_tok_exp = p_tok_c.add_mutually_exclusive_group()
     p_tok_exp.add_argument(
         "--expires-in-days",
@@ -215,6 +238,10 @@ def main(argv: list[str] | None = None) -> None:
         help="Limit the token to this PAN, by its opaque pan_id (list them with `chavanni pans`); repeat for several",
     )
     tok_sub.add_parser("list", help="List MCP Bearer tokens")
+    p_tok_p = tok_sub.add_parser("pause", help="Pause an MCP Bearer token by ID")
+    p_tok_p.add_argument("token_id", type=int)
+    p_tok_res = tok_sub.add_parser("resume", help="Resume a paused MCP Bearer token by ID")
+    p_tok_res.add_argument("token_id", type=int)
     p_tok_r = tok_sub.add_parser("revoke", help="Revoke an MCP Bearer token by ID")
     p_tok_r.add_argument("token_id", type=int)
 
@@ -1070,21 +1097,27 @@ def _run_command(
         if args.http:
             run_mcp_http(cfg, host=args.host, port=args.port)
         else:
-            run_mcp_stdio(cfg)
+            run_mcp_stdio(cfg, read_only=bool(args.read_only))
         return
 
     if args.command == "mcp-token":
         if args.tok_cmd == "list":
             rows = run_read_only(cfg.db_path, list_mcp_tokens)
             for r in rows:
-                status = "REVOKED" if r["revoked_at"] else "ACTIVE"
-                expires = r["expires_at"] or "no expiry"
-                if status == "ACTIVE" and r["expires_at"] and r["expires_at"] <= now_utc().isoformat():
+                if r["revoked_at"]:
+                    status = "REVOKED"
+                elif r["expires_at"] and r["expires_at"] <= now_utc().isoformat():
                     status = "EXPIRED"
+                elif r.get("paused_at"):
+                    status = "PAUSED"
+                else:
+                    status = "ACTIVE"
+                expires = r["expires_at"] or "no expiry"
                 pans = ", ".join(r["allowed_pan_ids"]) if r["allowed_pan_ids"] is not None else "all PANs"
+                perms = ",".join(r.get("permissions") or ["read"])
                 print(
                     f"#{r['id']} [{status}] {r['label']} ({r['token_prefix']}...) "
-                    f"created={r['created_at']} expires={expires} pans={pans}"
+                    f"permissions={perms} created={r['created_at']} expires={expires} pans={pans}"
                 )
             return
         _prepare_nonservice_database(cfg, state=db_state)
@@ -1103,7 +1136,12 @@ def _run_command(
                     expires_at = now_utc() + timedelta(days=args.expires_in_days)
                 try:
                     tid, prefix, raw = create_mcp_token(
-                        conn, args.label, expires_at=expires_at, allowed_pan_ids=args.pan_id
+                        conn,
+                        args.label,
+                        expires_at=expires_at,
+                        allowed_pan_ids=args.pan_id,
+                        permissions=args.permissions,
+                        preset=args.preset,
                     )
                 except ValueError as exc:
                     hint = " List the PAN ids with: chavanni pans" if args.pan_id else ""
@@ -1116,6 +1154,26 @@ def _run_command(
                     f"Expires: {to_ist_date(expires_at).isoformat() + ' IST' if expires_at else 'never'}. "
                     f"PANs: {'only ' + ', '.join(args.pan_id) if args.pan_id else 'all'}."
                 )
+            elif args.tok_cmd == "pause":
+                try:
+                    ok = pause_mcp_token(conn, args.token_id)
+                except (OverflowError, sqlite3.Error):
+                    ok = False
+                if ok:
+                    print("Paused.")
+                else:
+                    print("Active unpaused token not found.", file=sys.stderr)
+                    raise SystemExit(1)
+            elif args.tok_cmd == "resume":
+                try:
+                    ok = resume_mcp_token(conn, args.token_id)
+                except (OverflowError, sqlite3.Error):
+                    ok = False
+                if ok:
+                    print("Resumed.")
+                else:
+                    print("Paused token not found.", file=sys.stderr)
+                    raise SystemExit(1)
             elif args.tok_cmd == "revoke":
                 try:
                     ok = revoke_mcp_token(conn, args.token_id)

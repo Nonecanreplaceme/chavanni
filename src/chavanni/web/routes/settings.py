@@ -75,6 +75,9 @@ from chavanni.core.settings import (
     create_mcp_token,
     get_effective_app_settings,
     list_mcp_tokens,
+    normalize_mcp_permissions,
+    pause_mcp_token,
+    resume_mcp_token,
     revoke_mcp_token,
     set_app_settings,
 )
@@ -460,14 +463,24 @@ def post_mcp_token(
 ) -> McpTokenCreatedResponse:
     cfg = get_real_config(request)
     require_full_session(request, conn, cfg)
+    if ctx.mode == "sample":
+        raise HTTPException(
+            status_code=400,
+            detail="MCP tokens belong to your real data and cannot be changed in Sample Data mode.",
+        )
     expires_at = (
         datetime.now(UTC) + timedelta(days=body.expires_in_days)
         if body.expires_in_days is not None
         else None
     )
     try:
+        norm_perms = normalize_mcp_permissions(body.permissions, preset=body.preset)
         tid, prefix, raw = create_mcp_token(
-            conn, body.label, expires_at=expires_at, allowed_pan_ids=body.pan_ids
+            conn,
+            body.label,
+            expires_at=expires_at,
+            allowed_pan_ids=body.pan_ids,
+            permissions=norm_perms,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -478,8 +491,43 @@ def post_mcp_token(
         token_prefix=prefix,
         token=raw,
         expires_at=expires_at.isoformat() if expires_at is not None else None,
+        permissions=list(norm_perms),
         allowed_pans=_token_pans(conn, body.pan_ids),
     )
+
+
+@router.post("/api/settings/mcp-tokens/{token_id}/pause", tags=["settings"])
+def post_pause_mcp_token(
+    token_id: int, request: Request, conn: RealDbDep, ctx: DataContextDep
+) -> dict:
+    cfg = get_real_config(request)
+    require_full_session(request, conn, cfg)
+    if ctx.mode == "sample":
+        raise HTTPException(
+            status_code=400,
+            detail="MCP tokens belong to your real data and cannot be changed in Sample Data mode.",
+        )
+    paused = pause_mcp_token(conn, token_id)
+    if not paused:
+        raise HTTPException(status_code=404, detail="Active unpaused token not found.")
+    return {"paused": True, "id": token_id}
+
+
+@router.post("/api/settings/mcp-tokens/{token_id}/resume", tags=["settings"])
+def post_resume_mcp_token(
+    token_id: int, request: Request, conn: RealDbDep, ctx: DataContextDep
+) -> dict:
+    cfg = get_real_config(request)
+    require_full_session(request, conn, cfg)
+    if ctx.mode == "sample":
+        raise HTTPException(
+            status_code=400,
+            detail="MCP tokens belong to your real data and cannot be changed in Sample Data mode.",
+        )
+    resumed = resume_mcp_token(conn, token_id)
+    if not resumed:
+        raise HTTPException(status_code=404, detail="Paused token not found.")
+    return {"resumed": True, "id": token_id}
 
 
 @router.delete("/api/settings/mcp-tokens/{token_id}", tags=["settings"])
@@ -488,6 +536,11 @@ def delete_mcp_token(
 ) -> dict:
     cfg = get_real_config(request)
     require_full_session(request, conn, cfg)
+    if ctx.mode == "sample":
+        raise HTTPException(
+            status_code=400,
+            detail="MCP tokens belong to your real data and cannot be changed in Sample Data mode.",
+        )
     revoked = revoke_mcp_token(conn, token_id)
     if not revoked:
         raise HTTPException(status_code=404, detail="Active token not found.")

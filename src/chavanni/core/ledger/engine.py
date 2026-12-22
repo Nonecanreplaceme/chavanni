@@ -1114,7 +1114,8 @@ def load_ledger(
         marks = ",".join("?" for _ in loaded_ids)
         for r in conn.execute(
             f"""
-            SELECT s.* FROM statement_snapshots s
+            SELECT s.*, COALESCE(json_extract(f.summary, '$.transcribed_by_agent'), 0) AS transcribed_by_agent
+            FROM statement_snapshots s
             JOIN import_files f ON f.id = s.import_file_id
             WHERE f.status = 'committed' AND s.as_of <= ?
               AND s.instrument_id IN ({marks})
@@ -1134,6 +1135,7 @@ def load_ledger(
                         Decimal(r["reported_value"]) if r["reported_value"] is not None else None
                     ),
                     source_kind=r["source_kind"],
+                    transcribed_by_agent=bool(r["transcribed_by_agent"]),
                 )
             )
 
@@ -9933,6 +9935,7 @@ def compute_reconcile(
                         scope="account",
                         breakdown=(),
                         note=note,
+                        transcribed_by_agent=sn.transcribed_by_agent,
                     )
                 )
             continue
@@ -10127,6 +10130,7 @@ def compute_reconcile(
                         scope="pan",
                         breakdown=parts,
                         note=note,
+                        transcribed_by_agent=any(s.transcribed_by_agent for s in sns),
                     ),
                     sns,
                 ))
@@ -10175,6 +10179,7 @@ def compute_reconcile(
                         scope="pan",
                         breakdown=parts,
                         note=note,
+                        transcribed_by_agent=any(s.transcribed_by_agent for s in sns),
                     ),
                     sns,
                 ))
@@ -10229,6 +10234,7 @@ def compute_reconcile(
             status=status,
             scope=kind,
             breakdown=parts,
+            transcribed_by_agent=any(s.transcribed_by_agent for s in sns),
         )
         rows.append(_with_open_questions(row, sns) if kind == "pan" else row)
 

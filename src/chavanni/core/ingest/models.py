@@ -206,6 +206,7 @@ class ParsedStatement:
     # The column mapping used for a mapped CSV/XLSX file (issue #40), never row contents.
     column_mapping: dict[str, Any] | None = None
     recipe: AppliedRecipe | None = None
+    transcribed_by_agent: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,6 +357,7 @@ class ImportPreview:
     # same trade as a row the preview called new (None: not checked).
     last_event_id: int | None = None
     fd_matches: dict[str, int | None] = field(default_factory=dict)
+    transcribed_by_agent: bool = False
 
     @property
     def new_count(self) -> int:
@@ -447,6 +449,8 @@ def statement_to_json(
     instruments: dict[str, ParsedInstrument],
     events: list[ParsedEvent],
     snapshots: list[ParsedSnapshot],
+    *,
+    transcribed_by_agent: bool = False,
 ) -> dict[str, Any]:
     """A parsed statement as JSON with exact Decimal and date text, for replaying an import."""
     return {
@@ -482,6 +486,7 @@ def statement_to_json(
             }
             for s in snapshots
         ],
+        "transcribed_by_agent": bool(transcribed_by_agent),
     }
 
 
@@ -541,4 +546,5 @@ def statement_from_json(
             )
             for s in data["snapshots"]
         ],
+        transcribed_by_agent=bool(data.get("transcribed_by_agent", False)),
     )

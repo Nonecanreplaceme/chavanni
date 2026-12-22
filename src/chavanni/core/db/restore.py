@@ -314,6 +314,29 @@ def _finish_running_jobs(staged: Path) -> None:
         conn.close()
 
 
+def _pause_write_mcp_tokens(conn: sqlite3.Connection, now: str) -> None:
+    """Pause active MCP tokens that can submit statements or propose changes after a restore."""
+    cols = {
+        str(row[1])
+        for row in conn.execute("PRAGMA table_info(mcp_tokens)").fetchall()
+    }
+    if "permissions" not in cols or "paused_at" not in cols:
+        return
+    conn.execute(
+        """
+        UPDATE mcp_tokens
+        SET paused_at = COALESCE(paused_at, ?)
+        WHERE revoked_at IS NULL
+          AND json_valid(permissions)
+          AND EXISTS (
+              SELECT 1 FROM json_each(permissions)
+              WHERE value IN ('submit', 'propose')
+          )
+        """,
+        (now,),
+    )
+
+
 def finalize_staged_database(
     staged: Path,
     *,
@@ -321,19 +344,20 @@ def finalize_staged_database(
 ) -> None:
     """Finalize a staged, migrated database before saving the live DB or swapping files.
 
-    Marks any in-flight `job_runs` rows as interrupted and, when `post_stage_hook` is provided,
-    runs it inside a single IMMEDIATE transaction on the staged database.
+    Marks any in-flight `job_runs` rows as interrupted, pauses active MCP tokens with write
+    permissions (`submit` or `propose`), and when `post_stage_hook` is provided, runs it inside a
+    single IMMEDIATE transaction on the staged database.
     """
     _finish_running_jobs(staged)
-    if post_stage_hook is None:
-        return
     conn = sqlite3.connect(str(staged), isolation_level=None)
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("BEGIN IMMEDIATE")
         try:
-            post_stage_hook(conn)
+            _pause_write_mcp_tokens(conn, datetime.now(UTC).isoformat())
+            if post_stage_hook is not None:
+                post_stage_hook(conn)
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:

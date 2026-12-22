@@ -13,6 +13,7 @@ const imports = [
     imported_at: new Date(2026, 0, 5).toISOString(),
     status: "committed",
     event_count: 2,
+    transcribed_by_agent: false,
   },
 ];
 

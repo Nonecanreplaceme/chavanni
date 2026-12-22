@@ -1,0 +1,1081 @@
+"""Lean Inbox review queue for agent-submitted statements and change sets (issue #212)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from typing import Any
+
+from chavanni.core.change_sets import (
+    ChangeSetUndoBlockedError,
+    all_ops_already_recorded,
+    apply_change_set,
+    canonical_ops_fingerprint,
+    change_set_dedup_key,
+    describe_operation,
+    preview_change_set,
+    undo_change_set,
+    validate_change_set_payload,
+)
+from chavanni.core.clock import today_ist
+from chavanni.core.config import Config
+from chavanni.core.db.connect import write_tx
+from chavanni.core.ingest.models import ImportPreview, IngestionError
+from chavanni.core.ingest.parsers.standard_statement import parse_standard_statement_dict
+from chavanni.core.ingest.pipeline.commit import _import_transaction, prepare_commit
+from chavanni.core.ingest.pipeline.preview import preview_statement
+from chavanni.core.ingest.pipeline.undo import reverse_import_in_transaction
+from chavanni.core.ledger.cache import instruments_fingerprint, ledger_fingerprint
+from chavanni.core.log_redaction import redact_text_keep_example
+
+MAX_REVIEW_PAYLOAD_BYTES = 5 * 1024 * 1024  # 5 MiB
+
+
+class ReviewQueueError(ValueError):
+    """Bad review queue request (HTTP 400)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(redact_text_keep_example(message))
+
+
+class ReviewItemNotFoundError(LookupError):
+    """Review item does not exist (HTTP 404)."""
+
+
+class ReviewPayloadTooLargeError(ValueError):
+    """Submitted review payload exceeds MAX_REVIEW_PAYLOAD_BYTES (HTTP 413)."""
+
+
+class ReviewConflictError(ValueError):
+    """State, retry-key, preview-staleness, or undo conflict (HTTP 409)."""
+
+    def __init__(self, message: str, *, code: str = "conflict") -> None:
+        self.code = code
+        super().__init__(redact_text_keep_example(message))
+
+
+@dataclass(frozen=True, slots=True)
+class SubmissionReceipt:
+    """Strictly opaque receipt returned to external producers (never leaks portfolio/queue state)."""
+
+    submission_id: int
+    state: str  # always "queued"
+    deduplicated: bool
+
+
+def _canonical_json(obj: Any) -> str:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _enforce_size_limit(obj: Any) -> str:
+    serialized = _canonical_json(obj)
+    if len(serialized.encode("utf-8")) > MAX_REVIEW_PAYLOAD_BYTES:
+        raise ReviewPayloadTooLargeError(
+            f"Submitted payload exceeds the {MAX_REVIEW_PAYLOAD_BYTES // (1024 * 1024)} MiB limit."
+        )
+    return serialized
+
+
+def _clean_retry_key(retry_key: str | None) -> str | None:
+    if retry_key is None:
+        return None
+    if not isinstance(retry_key, str):
+        raise ReviewQueueError("retry_key must be a string.")
+    cleaned = retry_key.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 200:
+        raise ReviewQueueError("retry_key must be at most 200 characters.")
+    return cleaned
+
+
+def _clean_title(title: str | None, fallback: str) -> str:
+    if title is not None:
+        if not isinstance(title, str):
+            raise ReviewQueueError("title must be a string.")
+        cleaned = title.strip()
+        if cleaned:
+            return redact_text_keep_example(cleaned)[:200]
+    return redact_text_keep_example(fallback)[:200]
+
+
+def queue_status(conn: sqlite3.Connection) -> tuple[int, str]:
+    """Return `(pending_count, review_queue_version)` for `/api/meta` and `/api/data-mode`."""
+    row = conn.execute(
+        """
+        SELECT
+            SUM(CASE WHEN state = 'pending' THEN 1 ELSE 0 END) AS pending_cnt,
+            COUNT(*) AS total_cnt,
+            COALESCE(MAX(id), 0) AS max_id,
+            COALESCE(MAX(updated_at), '') AS max_updated
+        FROM review_items
+        """
+    ).fetchone()
+    pending = int(row["pending_cnt"] or 0) if row is not None else 0
+    total = int(row["total_cnt"] or 0) if row is not None else 0
+    max_id = int(row["max_id"] or 0) if row is not None else 0
+    max_updated = str(row["max_updated"] or "") if row is not None else ""
+    state_rows = conn.execute(
+        "SELECT state, COUNT(*) FROM review_items GROUP BY state ORDER BY state"
+    ).fetchall()
+    state_sig = ",".join(f"{r[0]}:{r[1]}" for r in state_rows)
+    version = hashlib.sha256(
+        f"{pending}|{total}|{max_id}|{max_updated}|{state_sig}".encode()
+    ).hexdigest()[:16]
+    return pending, version
+
+
+def _check_existing_retry(
+    conn: sqlite3.Connection,
+    *,
+    producer: str,
+    retry_key: str | None,
+    content_sha256: str,
+) -> SubmissionReceipt | None:
+    if retry_key is None:
+        return None
+    existing = conn.execute(
+        """
+        SELECT id, content_sha256 FROM review_submissions
+        WHERE producer = ? AND retry_key = ?
+        """,
+        (producer, retry_key),
+    ).fetchone()
+    if existing is None:
+        return None
+    if str(existing["content_sha256"]) == content_sha256:
+        return SubmissionReceipt(
+            submission_id=int(existing["id"]),
+            state="queued",
+            deduplicated=True,
+        )
+    raise ReviewConflictError(
+        "This retry_key was already used for a different submission payload.",
+        code="retry_key_conflict",
+    )
+
+
+def enqueue_statement(
+    conn: sqlite3.Connection,
+    *,
+    statement: Mapping[str, Any],
+    producer: str,
+    producer_label: str,
+    retry_key: str | None = None,
+    title: str | None = None,
+    allowed_pan_ids: Sequence[str] | None = None,
+    transcribed_by_agent: bool = True,
+    token_id: int | None = None,
+) -> SubmissionReceipt:
+    """Validate and queue a `statement-v1` payload for owner review in Inbox."""
+    clean_retry = _clean_retry_key(retry_key)
+    serialized = _enforce_size_limit(statement)
+    content_sha256 = _sha256_text(serialized)
+
+    # Validate statement-v1 strictly (row + field errors, redacted).
+    parsed = parse_standard_statement_dict(statement, transcribed_by_agent=transcribed_by_agent)
+
+    ev_count = len(parsed.events)
+    sn_count = len(parsed.snapshots)
+    default_title = str(statement.get("title") or "").strip() or (
+        f"Statement ({ev_count} event{'s' if ev_count != 1 else ''}"
+        + (f", {sn_count} snapshot{'s' if sn_count != 1 else ''}" if sn_count else "")
+        + ")"
+    )
+    clean_title = _clean_title(title, default_title)
+    summary = (
+        f"{ev_count} event{'s' if ev_count != 1 else ''}"
+        + (f", {sn_count} closing balance{'s' if sn_count != 1 else ''}" if sn_count else "")
+    )
+    now = datetime.now(UTC).isoformat()
+
+    with write_tx(conn):
+        if token_id is not None:
+            from chavanni.core.settings import recheck_mcp_token_write_permission
+
+            fresh = recheck_mcp_token_write_permission(conn, token_id, "submit")
+            if fresh is None:
+                raise PermissionError(
+                    "This MCP token is no longer active, has been paused, or lacks the "
+                    "'submit' permission."
+                )
+            allowed_pan_ids = fresh.allowed_pan_ids
+            producer_label = fresh.label
+
+        existing = _check_existing_retry(
+            conn, producer=producer, retry_key=clean_retry, content_sha256=content_sha256
+        )
+        if existing is not None:
+            return existing
+
+        # Silently record out-of-scope PAN for the owner without rejecting or disclosing to token!
+        out_of_scope_pan = False
+        if allowed_pan_ids is not None:
+            marks = ",".join("?" for _ in allowed_pan_ids)
+            allowed_pans = (
+                {
+                    str(r["pan"]).upper()
+                    for r in conn.execute(
+                        f"SELECT pan FROM pans WHERE pan_id IN ({marks})",
+                        tuple(allowed_pan_ids),
+                    ).fetchall()
+                }
+                if allowed_pan_ids
+                else set()
+            )
+            for acc in parsed.accounts:
+                if acc.detected_pan and acc.detected_pan.upper() not in allowed_pans:
+                    out_of_scope_pan = True
+                    break
+
+        payload = {
+            "statement": dict(statement),
+            "filename": f"{clean_title}.statement-v1.json",
+            "transcribed_by_agent": bool(transcribed_by_agent),
+            "out_of_scope_pan": out_of_scope_pan,
+        }
+        sources = [
+            {
+                "producer": producer,
+                "producer_label": producer_label,
+                "submitted_at": now,
+                "content_sha256": content_sha256,
+            }
+        ]
+        cur = conn.execute(
+            """
+            INSERT INTO review_items (
+                kind, state, producer, producer_label, title, summary, content_sha256,
+                payload_json, dedup_key, sources_json, owner_choices_json,
+                preview_revision, applied_result_json, error, created_at, updated_at, resolved_at
+            ) VALUES (?, 'pending', ?, ?, ?, ?, ?, ?, NULL, ?, '{}', NULL, NULL, NULL, ?, ?, NULL)
+            """,
+            (
+                "statement",
+                producer,
+                producer_label,
+                clean_title,
+                summary,
+                content_sha256,
+                _canonical_json(payload),
+                _canonical_json(sources),
+                now,
+                now,
+            ),
+        )
+        item_id = int(cur.lastrowid)
+        sub_cur = conn.execute(
+            """
+            INSERT INTO review_submissions (
+                review_item_id, producer, producer_label, retry_key, content_sha256, status, submitted_at
+            ) VALUES (?, ?, ?, ?, ?, 'queued', ?)
+            """,
+            (item_id, producer, producer_label, clean_retry, content_sha256, now),
+        )
+        return SubmissionReceipt(
+            submission_id=int(sub_cur.lastrowid),
+            state="queued",
+            deduplicated=False,
+        )
+
+
+def enqueue_change_set(
+    conn: sqlite3.Connection,
+    *,
+    operations: Any,
+    producer: str,
+    producer_label: str,
+    evidence: Any = None,
+    choices: Any = None,
+    retry_key: str | None = None,
+    title: str | None = None,
+    token_id: int | None = None,
+) -> SubmissionReceipt:
+    """Validate and queue a change set (corporate actions) with privacy-preserving dedup/merge."""
+    clean_retry = _clean_retry_key(retry_key)
+    raw_envelope = {"operations": operations, "evidence": evidence, "choices": choices}
+    _enforce_size_limit(raw_envelope)
+
+    validated = validate_change_set_payload(
+        operations=operations, evidence=evidence, choices=choices
+    )
+    norm_ops: list[dict[str, Any]] = validated["operations"]
+    norm_evidence: list[dict[str, str]] = validated["evidence"]
+    options: list[dict[str, Any]] = validated["options"]
+
+    content_sha256 = _sha256_text(_canonical_json(validated))
+
+    default_title = " + ".join(describe_operation(op) for op in norm_ops)
+    clean_title = _clean_title(title, default_title)
+    summary = (
+        f"{len(norm_ops)} operation{'s' if len(norm_ops) != 1 else ''}"
+        + (f" ({len(options)} options)" if len(options) > 1 else "")
+    )
+    now = datetime.now(UTC).isoformat()
+
+    with write_tx(conn):
+        if token_id is not None:
+            from chavanni.core.settings import recheck_mcp_token_write_permission
+
+            fresh = recheck_mcp_token_write_permission(conn, token_id, "propose")
+            if fresh is None:
+                raise PermissionError(
+                    "This MCP token is no longer active, has been paused, or lacks the "
+                    "'propose' permission."
+                )
+            producer_label = fresh.label
+
+        existing = _check_existing_retry(
+            conn, producer=producer, retry_key=clean_retry, content_sha256=content_sha256
+        )
+        if existing is not None:
+            return existing
+
+        # Canonicalize instrument_id <-> isin inside the tx so both spellings share one fingerprint.
+        ops_fp = canonical_ops_fingerprint(norm_ops, conn=conn)
+        for opt in options:
+            opt["ops_fingerprint"] = canonical_ops_fingerprint(opt["operations"], conn=conn)
+
+        # If every operation is already live in the DB (and there aren't multiple options),
+        # record a submission receipt with review_item_id=NULL without creating a pending item,
+        # and return the exact same neutral receipt so this is never an existence oracle!
+        if len(options) == 1 and all_ops_already_recorded(conn, norm_ops):
+            sub_cur = conn.execute(
+                """
+                INSERT INTO review_submissions (
+                    review_item_id, producer, producer_label, retry_key, content_sha256, status, submitted_at
+                ) VALUES (NULL, ?, ?, ?, ?, 'already_recorded', ?)
+                """,
+                (producer, producer_label, clean_retry, content_sha256, now),
+            )
+            return SubmissionReceipt(
+                submission_id=int(sub_cur.lastrowid),
+                state="queued",
+                deduplicated=False,
+            )
+
+        dedup_key = change_set_dedup_key(conn, norm_ops)
+        source_entry = {
+            "producer": producer,
+            "producer_label": producer_label,
+            "submitted_at": now,
+            "content_sha256": content_sha256,
+            "ops_fingerprint": ops_fp,
+            "evidence": norm_evidence,
+        }
+
+        # Check for matching pending item first.
+        pending_row = conn.execute(
+            """
+            SELECT * FROM review_items
+            WHERE kind = 'change_set' AND dedup_key = ? AND state = 'pending'
+            ORDER BY id DESC LIMIT 1
+            """,
+            (dedup_key,),
+        ).fetchone()
+        if pending_row is not None:
+            item_id = int(pending_row["id"])
+            payload = json.loads(pending_row["payload_json"])
+            sources = json.loads(pending_row["sources_json"] or "[]")
+            sources.append(source_entry)
+
+            existing_options: list[dict[str, Any]] = list(payload.get("options") or [])
+            existing_fps = {
+                canonical_ops_fingerprint(opt["operations"], conn=conn)
+                for opt in existing_options
+                if opt.get("operations")
+            }
+            for opt in options:
+                fp = str(opt.get("ops_fingerprint") or "")
+                if fp not in existing_fps:
+                    new_id = f"option-{len(existing_options) + 1}"
+                    existing_options.append(
+                        {
+                            "id": new_id,
+                            "label": str(opt["label"])[:200],
+                            "operations": opt["operations"],
+                            "evidence": opt.get("evidence") or norm_evidence,
+                            "ops_fingerprint": fp,
+                            "producer_label": producer_label,
+                        }
+                    )
+                    existing_fps.add(fp)
+            if norm_evidence:
+                merged_ev = list(payload.get("evidence") or [])
+                seen_ev = {_canonical_json(e) for e in merged_ev}
+                for ev in norm_evidence:
+                    ev_key = _canonical_json(ev)
+                    if ev_key not in seen_ev:
+                        merged_ev.append(ev)
+                        seen_ev.add(ev_key)
+                payload["evidence"] = merged_ev
+            payload["options"] = existing_options
+            new_summary = (
+                f"{len(existing_options[0]['operations'])} operation"
+                f"{'s' if len(existing_options[0]['operations']) != 1 else ''}"
+                + (
+                    f" ({len(existing_options)} options from {len({s['producer'] for s in sources})} sources)"
+                    if len(existing_options) > 1
+                    else (
+                        f" ({len({s['producer'] for s in sources})} sources)"
+                        if len({s["producer"] for s in sources}) > 1
+                        else ""
+                    )
+                )
+            )
+            conn.execute(
+                """
+                UPDATE review_items
+                SET payload_json = ?, sources_json = ?, summary = ?,
+                    preview_revision = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (_canonical_json(payload), _canonical_json(sources), new_summary, now, item_id),
+            )
+            sub_cur = conn.execute(
+                """
+                INSERT INTO review_submissions (
+                    review_item_id, producer, producer_label, retry_key, content_sha256, status, submitted_at
+                ) VALUES (?, ?, ?, ?, ?, 'merged', ?)
+                """,
+                (item_id, producer, producer_label, clean_retry, content_sha256, now),
+            )
+            return SubmissionReceipt(
+                submission_id=int(sub_cur.lastrowid),
+                state="queued",
+                deduplicated=False,
+            )
+
+        # Check ALL matching rejected items with identical canonical ops: suppress re-queueing!
+        rejected_rows = conn.execute(
+            """
+            SELECT * FROM review_items
+            WHERE kind = 'change_set' AND dedup_key = ? AND state = 'rejected'
+            ORDER BY id DESC
+            """,
+            (dedup_key,),
+        ).fetchall()
+        for rejected_row in rejected_rows:
+            rej_payload = json.loads(rejected_row["payload_json"])
+            rej_fps = {
+                canonical_ops_fingerprint(opt["operations"], conn=conn)
+                for opt in (rej_payload.get("options") or [])
+                if opt.get("operations")
+            }
+            if len(options) == 1 and ops_fp in rej_fps:
+                sources = json.loads(rejected_row["sources_json"] or "[]")
+                sources.append(source_entry)
+                conn.execute(
+                    "UPDATE review_items SET sources_json = ?, updated_at = ? WHERE id = ?",
+                    (_canonical_json(sources), now, int(rejected_row["id"])),
+                )
+                sub_cur = conn.execute(
+                    """
+                    INSERT INTO review_submissions (
+                        review_item_id, producer, producer_label, retry_key, content_sha256, status, submitted_at
+                    ) VALUES (?, ?, ?, ?, ?, 'suppressed_rejected', ?)
+                    """,
+                    (
+                        int(rejected_row["id"]),
+                        producer,
+                        producer_label,
+                        clean_retry,
+                        content_sha256,
+                        now,
+                    ),
+                )
+                return SubmissionReceipt(
+                    submission_id=int(sub_cur.lastrowid),
+                    state="queued",
+                    deduplicated=False,
+                )
+
+        # Create a new pending review item.
+        for opt in options:
+            opt.setdefault("producer_label", producer_label)
+        payload = {
+            "operations": norm_ops,
+            "evidence": norm_evidence,
+            "options": options,
+        }
+        cur = conn.execute(
+            """
+            INSERT INTO review_items (
+                kind, state, producer, producer_label, title, summary, content_sha256,
+                payload_json, dedup_key, sources_json, owner_choices_json,
+                preview_revision, applied_result_json, error, created_at, updated_at, resolved_at
+            ) VALUES (?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, '{}', NULL, NULL, NULL, ?, ?, NULL)
+            """,
+            (
+                "change_set",
+                producer,
+                producer_label,
+                clean_title,
+                summary,
+                content_sha256,
+                _canonical_json(payload),
+                dedup_key,
+                _canonical_json([source_entry]),
+                now,
+                now,
+            ),
+        )
+        item_id = int(cur.lastrowid)
+        sub_cur = conn.execute(
+            """
+            INSERT INTO review_submissions (
+                review_item_id, producer, producer_label, retry_key, content_sha256, status, submitted_at
+            ) VALUES (?, ?, ?, ?, ?, 'queued', ?)
+            """,
+            (item_id, producer, producer_label, clean_retry, content_sha256, now),
+        )
+        return SubmissionReceipt(
+            submission_id=int(sub_cur.lastrowid),
+            state="queued",
+            deduplicated=False,
+        )
+
+
+def compute_preview_revision(
+    conn: sqlite3.Connection,
+    *,
+    item_id: int,
+    content_sha256: str,
+    sources_json: str,
+    owner_choices: Mapping[str, Any],
+    as_of: date,
+    data_mode_generation: str = "real",
+) -> str:
+    """Compute the tamper-evident `preview_revision` bound to ledger + catalogue + choices + mode."""
+    parts = [
+        str(item_id),
+        content_sha256,
+        _sha256_text(sources_json),
+        _canonical_json(owner_choices),
+        as_of.isoformat(),
+        ledger_fingerprint(conn),
+        instruments_fingerprint(conn),
+        str(data_mode_generation),
+    ]
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+
+
+def _get_item_row(conn: sqlite3.Connection, item_id: int) -> sqlite3.Row:
+    row = conn.execute("SELECT * FROM review_items WHERE id = ?", (item_id,)).fetchone()
+    if row is None:
+        raise ReviewItemNotFoundError(f"Review item #{item_id} not found.")
+    return row
+
+
+def _row_to_summary(row: sqlite3.Row) -> dict[str, Any]:
+    payload = json.loads(row["payload_json"])
+    sources = json.loads(row["sources_json"] or "[]")
+    applied = json.loads(row["applied_result_json"]) if row["applied_result_json"] else None
+    return {
+        "id": int(row["id"]),
+        "kind": str(row["kind"]),
+        "state": str(row["state"]),
+        "producer": str(row["producer"]),
+        "producer_label": str(row["producer_label"]),
+        "title": str(row["title"]),
+        "summary": str(row["summary"]),
+        "source_count": len(sources),
+        "transcribed_by_agent": bool(payload.get("transcribed_by_agent", False))
+        if row["kind"] == "statement"
+        else False,
+        "out_of_scope_pan": bool(payload.get("out_of_scope_pan", False))
+        if row["kind"] == "statement"
+        else False,
+        "option_count": len(payload.get("options") or [])
+        if row["kind"] == "change_set"
+        else 0,
+        "applied_result": applied,
+        "error": row["error"],
+        "created_at": str(row["created_at"]),
+        "updated_at": str(row["updated_at"]),
+        "resolved_at": row["resolved_at"],
+    }
+
+
+def list_review_items(
+    conn: sqlite3.Connection,
+    *,
+    state: str = "all",
+) -> dict[str, Any]:
+    """List review item summaries along with `pending_count` and `review_queue_version`."""
+    if state == "pending":
+        rows = conn.execute(
+            "SELECT * FROM review_items WHERE state = 'pending' ORDER BY created_at DESC, id DESC"
+        ).fetchall()
+    elif state == "resolved":
+        rows = conn.execute(
+            "SELECT * FROM review_items WHERE state != 'pending' ORDER BY COALESCE(resolved_at, updated_at) DESC, id DESC"
+        ).fetchall()
+    elif state == "all":
+        rows = conn.execute(
+            "SELECT * FROM review_items ORDER BY (state != 'pending') ASC, created_at DESC, id DESC"
+        ).fetchall()
+    else:
+        raise ReviewQueueError(f"Invalid state filter '{state}'. Use 'pending', 'resolved', or 'all'.")
+    pending_count, version = queue_status(conn)
+    return {
+        "items": [_row_to_summary(r) for r in rows],
+        "pending_count": pending_count,
+        "review_queue_version": version,
+    }
+
+
+def get_review_item(conn: sqlite3.Connection, item_id: int) -> dict[str, Any]:
+    """Return full details of one review item (without leaking raw PANs in summaries)."""
+    row = _get_item_row(conn, item_id)
+    payload = json.loads(row["payload_json"])
+    sources = json.loads(row["sources_json"] or "[]")
+    owner_choices = json.loads(row["owner_choices_json"] or "{}")
+    detail = _row_to_summary(row)
+    detail["sources"] = [
+        {
+            "producer": s.get("producer"),
+            "producer_label": s.get("producer_label"),
+            "submitted_at": s.get("submitted_at"),
+            "evidence": s.get("evidence") or [],
+        }
+        for s in sources
+    ]
+    detail["owner_choices"] = owner_choices
+    detail["preview_revision"] = row["preview_revision"]
+    if row["kind"] == "change_set":
+        detail["evidence"] = payload.get("evidence") or []
+        detail["options"] = [
+            {
+                "id": opt["id"],
+                "label": opt["label"],
+                "operations": opt["operations"],
+                "evidence": opt.get("evidence") or [],
+                "producer_label": opt.get("producer_label"),
+            }
+            for opt in (payload.get("options") or [])
+        ]
+    else:
+        detail["filename"] = payload.get("filename") or f"review-{item_id}.statement-v1.json"
+    return detail
+
+
+def _normalize_owner_choices(
+    kind: str,
+    existing: Mapping[str, Any],
+    updates: Mapping[str, Any] | None,
+    payload: Mapping[str, Any],
+) -> dict[str, Any]:
+    merged: dict[str, Any] = dict(existing)
+    if updates is not None:
+        merged.update(updates)
+    if kind == "change_set":
+        options = payload.get("options") or []
+        valid_ids = [str(opt["id"]) for opt in options]
+        selected = str(merged.get("selected_option_id") or "")
+        if selected not in valid_ids and valid_ids:
+            selected = valid_ids[0]
+        return {"selected_option_id": selected}
+    # Statement choices: keep only stable keys (never ephemeral per-process masked keys).
+    out: dict[str, Any] = {}
+    if isinstance(merged.get("pan_confirmations"), Mapping):
+        out["pan_confirmations"] = {
+            str(k): str(v) for k, v in merged["pan_confirmations"].items()
+        }
+    if isinstance(merged.get("conflict_resolutions"), Mapping):
+        out["conflict_resolutions"] = {
+            str(k): str(v) for k, v in merged["conflict_resolutions"].items()
+        }
+    if isinstance(merged.get("depository_answers"), Mapping):
+        out["depository_answers"] = {
+            str(k): str(v) for k, v in merged["depository_answers"].items()
+        }
+    if isinstance(merged.get("account_overrides"), Mapping):
+        out["account_overrides"] = {
+            str(k): int(v) for k, v in merged["account_overrides"].items()
+        }
+    if "include_conflicts" in merged:
+        out["include_conflicts"] = bool(merged["include_conflicts"])
+    return out
+
+
+def _build_statement_preview(
+    conn: sqlite3.Connection,
+    payload: Mapping[str, Any],
+    owner_choices: Mapping[str, Any],
+) -> tuple[ImportPreview, bytes]:
+    transcribed = bool(payload.get("transcribed_by_agent", True))
+    statement = dict(payload["statement"])
+    if transcribed:
+        # Embed provenance into the stored statement bytes so Re-read preserves it natively.
+        statement["transcribed_by_agent"] = True
+    raw_bytes = _canonical_json(statement).encode("utf-8")
+    filename = str(payload.get("filename") or "agent-statement.statement-v1.json")
+    parsed = parse_standard_statement_dict(statement, transcribed_by_agent=transcribed)
+    pan_conf = owner_choices.get("pan_confirmations") or None
+    acc_over = owner_choices.get("account_overrides") or None
+    preview = preview_statement(
+        conn,
+        parsed,
+        hashlib.sha256(raw_bytes).hexdigest(),
+        filename,
+        pan_confirmations=pan_conf,
+        account_overrides=acc_over,
+    )
+    return preview, raw_bytes
+
+
+def preview_review_item(
+    conn: sqlite3.Connection,
+    config: Config,
+    item_id: int,
+    *,
+    owner_choices: Mapping[str, Any] | None = None,
+    as_of: date | None = None,
+    data_mode_generation: str = "real",
+) -> dict[str, Any]:
+    """Build a fresh preview for a pending review item and persist its `preview_revision` + choices."""
+    row = _get_item_row(conn, item_id)
+    if str(row["state"]) != "pending":
+        raise ReviewConflictError(
+            f"Review item #{item_id} is '{row['state']}' and cannot be previewed.",
+            code="invalid_state",
+        )
+    kind = str(row["kind"])
+    payload = json.loads(row["payload_json"])
+    existing_choices_json = str(row["owner_choices_json"] or "{}")
+    existing_choices = json.loads(existing_choices_json)
+    stable_choices = _normalize_owner_choices(kind, existing_choices, owner_choices, payload)
+    effective_as_of = as_of or today_ist()
+
+    result: dict[str, Any] = {
+        "item_id": item_id,
+        "kind": kind,
+        "state": str(row["state"]),
+        "owner_choices": stable_choices,
+    }
+
+    if kind == "statement":
+        imp_preview, _raw = _build_statement_preview(conn, payload, stable_choices)
+        result["statement_preview"] = imp_preview
+        result["out_of_scope_pan"] = bool(payload.get("out_of_scope_pan", False))
+        result["transcribed_by_agent"] = bool(payload.get("transcribed_by_agent", True))
+    else:
+        options = payload.get("options") or []
+        selected_id = stable_choices.get("selected_option_id")
+        chosen = next((o for o in options if o["id"] == selected_id), options[0])
+        cs_preview = preview_change_set(conn, chosen["operations"], as_of=effective_as_of)
+        result["change_set_preview"] = cs_preview
+        result["selected_option_id"] = chosen["id"]
+
+    rev = compute_preview_revision(
+        conn,
+        item_id=item_id,
+        content_sha256=str(row["content_sha256"]),
+        sources_json=str(row["sources_json"] or "[]"),
+        owner_choices=stable_choices,
+        as_of=effective_as_of,
+        data_mode_generation=data_mode_generation,
+    )
+    new_choices_json = _canonical_json(stable_choices)
+    choices_changed = new_choices_json != _canonical_json(existing_choices)
+    if choices_changed or row["preview_revision"] != rev:
+        with write_tx(conn):
+            if choices_changed:
+                conn.execute(
+                    """
+                    UPDATE review_items
+                    SET owner_choices_json = ?, preview_revision = ?, updated_at = ?
+                    WHERE id = ? AND state = 'pending'
+                    """,
+                    (new_choices_json, rev, datetime.now(UTC).isoformat(), item_id),
+                )
+            else:
+                # Passive preview: never bump updated_at so review_queue_version does not churn.
+                conn.execute(
+                    """
+                    UPDATE review_items
+                    SET preview_revision = ?
+                    WHERE id = ? AND state = 'pending'
+                    """,
+                    (rev, item_id),
+                )
+    result["preview_revision"] = rev
+    return result
+
+
+def approve_review_item(
+    conn: sqlite3.Connection,
+    config: Config,
+    item_id: int,
+    *,
+    preview_revision: str,
+    owner_choices: Mapping[str, Any] | None = None,
+    as_of: date | None = None,
+    data_mode_generation: str = "real",
+) -> dict[str, Any]:
+    """Approve and apply a pending review item inside a single `write_tx`."""
+    if not preview_revision or not isinstance(preview_revision, str):
+        raise ReviewQueueError("preview_revision is required to approve a review item.")
+    effective_as_of = as_of or today_ist()
+    now = datetime.now(UTC).isoformat()
+    raw_bytes_to_save: tuple[str, bytes] | None = None
+
+    with write_tx(conn):
+        row = _get_item_row(conn, item_id)
+        if str(row["state"]) != "pending":
+            raise ReviewConflictError(
+                f"Review item #{item_id} is '{row['state']}' and cannot be approved.",
+                code="invalid_state",
+            )
+        kind = str(row["kind"])
+        payload = json.loads(row["payload_json"])
+        existing_choices = json.loads(row["owner_choices_json"] or "{}")
+        stable_choices = _normalize_owner_choices(kind, existing_choices, owner_choices, payload)
+
+        expected_rev = compute_preview_revision(
+            conn,
+            item_id=item_id,
+            content_sha256=str(row["content_sha256"]),
+            sources_json=str(row["sources_json"] or "[]"),
+            owner_choices=stable_choices,
+            as_of=effective_as_of,
+            data_mode_generation=data_mode_generation,
+        )
+        if preview_revision != expected_rev:
+            raise ReviewConflictError(
+                "This preview is out of date because the ledger, instruments, or item changed. "
+                "Refresh preview to verify the latest impact before approving.",
+                code="preview_stale",
+            )
+
+        if kind == "statement":
+            imp_preview, raw_bytes = _build_statement_preview(conn, payload, stable_choices)
+            if imp_preview.already_imported and imp_preview.existing_import_id is not None:
+                applied_result = {
+                    "import_file_id": imp_preview.existing_import_id,
+                    "commit_seq": None,
+                    "inserted_events": 0,
+                    "inserted_snapshots": 0,
+                    "skipped_duplicates": imp_preview.duplicate_count,
+                    "already_imported": True,
+                }
+            else:
+                conflict_res = {
+                    int(k): str(v)
+                    for k, v in (stable_choices.get("conflict_resolutions") or {}).items()
+                }
+                resolutions, group_answers, overrides, confirmations = prepare_commit(
+                    conn,
+                    imp_preview,
+                    pan_confirmations=stable_choices.get("pan_confirmations") or None,
+                    include_conflicts=bool(stable_choices.get("include_conflicts", False)),
+                    conflict_resolutions=conflict_res or None,
+                    depository_answers=stable_choices.get("depository_answers") or None,
+                    account_overrides=stable_choices.get("account_overrides") or None,
+                )
+                outcome = _import_transaction(
+                    conn,
+                    imp_preview,
+                    now=now,
+                    pan_confirmations=confirmations,
+                    include_conflicts=bool(stable_choices.get("include_conflicts", False)),
+                    resolutions=resolutions,
+                    group_answers=group_answers,
+                    account_overrides=overrides,
+                    force_reparse=False,
+                    extra_summary={
+                        "transcribed_by_agent": bool(payload.get("transcribed_by_agent", True)),
+                        "review_item_id": item_id,
+                        "producer_label": str(row["producer_label"]),
+                    },
+                )
+                seq_row = conn.execute(
+                    "SELECT MAX(seq) AS max_seq FROM import_commits WHERE import_file_id = ?",
+                    (outcome.result.import_file_id,),
+                ).fetchone()
+                commit_seq = int(seq_row["max_seq"]) if seq_row and seq_row["max_seq"] is not None else None
+                applied_result = {
+                    "import_file_id": outcome.result.import_file_id,
+                    "commit_seq": commit_seq,
+                    "inserted_events": outcome.result.inserted_events,
+                    "inserted_snapshots": outcome.result.inserted_snapshots,
+                    "skipped_duplicates": outcome.result.skipped_duplicates,
+                    "already_imported": outcome.result.already_imported,
+                }
+                raw_bytes_to_save = (imp_preview.file_sha256, raw_bytes)
+        else:
+            options = payload.get("options") or []
+            selected_id = stable_choices.get("selected_option_id")
+            chosen = next((o for o in options if o["id"] == selected_id), options[0])
+            applied_result = apply_change_set(conn, chosen["operations"])
+            applied_result["selected_option_id"] = chosen["id"]
+
+        conn.execute(
+            """
+            UPDATE review_items
+            SET state = 'applied',
+                owner_choices_json = ?,
+                applied_result_json = ?,
+                error = NULL,
+                updated_at = ?,
+                resolved_at = ?
+            WHERE id = ?
+            """,
+            (
+                _canonical_json(stable_choices),
+                _canonical_json(applied_result),
+                now,
+                now,
+                item_id,
+            ),
+        )
+
+    if raw_bytes_to_save is not None:
+        from chavanni.core.data_mode import guard_sample_write
+
+        file_sha, raw_bytes = raw_bytes_to_save
+        config.ensure_dirs()
+        raw_dest = guard_sample_write(config, config.imports_dir / file_sha)
+        if not raw_dest.exists():
+            raw_dest.write_bytes(raw_bytes)
+
+    return get_review_item(conn, item_id)
+
+
+def reject_review_item(
+    conn: sqlite3.Connection,
+    item_id: int,
+    *,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    """Mark a pending review item as rejected."""
+    now = datetime.now(UTC).isoformat()
+    safe_reason = redact_text_keep_example(reason.strip())[:500] if reason and reason.strip() else None
+    with write_tx(conn):
+        row = _get_item_row(conn, item_id)
+        if str(row["state"]) != "pending":
+            raise ReviewConflictError(
+                f"Review item #{item_id} is '{row['state']}' and cannot be rejected.",
+                code="invalid_state",
+            )
+        conn.execute(
+            """
+            UPDATE review_items
+            SET state = 'rejected', error = ?, updated_at = ?, resolved_at = ?
+            WHERE id = ?
+            """,
+            (safe_reason, now, now, item_id),
+        )
+    return get_review_item(conn, item_id)
+
+
+def reopen_review_item(conn: sqlite3.Connection, item_id: int) -> dict[str, Any]:
+    """Reopen a rejected, failed, or undone review item back to pending."""
+    now = datetime.now(UTC).isoformat()
+    with write_tx(conn):
+        row = _get_item_row(conn, item_id)
+        if str(row["state"]) not in ("rejected", "failed", "undone"):
+            raise ReviewConflictError(
+                f"Review item #{item_id} is '{row['state']}' and cannot be reopened.",
+                code="invalid_state",
+            )
+        conn.execute(
+            """
+            UPDATE review_items
+            SET state = 'pending', preview_revision = NULL, error = NULL,
+                updated_at = ?, resolved_at = NULL
+            WHERE id = ?
+            """,
+            (now, item_id),
+        )
+    return get_review_item(conn, item_id)
+
+
+def undo_review_item(conn: sqlite3.Connection, item_id: int) -> dict[str, Any]:
+    """Atomically undo an applied review item inside a single `write_tx`."""
+    now = datetime.now(UTC).isoformat()
+    with write_tx(conn):
+        row = _get_item_row(conn, item_id)
+        if str(row["state"]) != "applied":
+            raise ReviewConflictError(
+                f"Review item #{item_id} is '{row['state']}' and cannot be undone.",
+                code="invalid_state",
+            )
+        applied = json.loads(row["applied_result_json"] or "{}")
+        kind = str(row["kind"])
+
+        if kind == "statement":
+            if applied.get("already_imported"):
+                raise ReviewConflictError(
+                    "This statement was already imported before approval; nothing new was added to undo.",
+                    code="undo_blocked",
+                )
+            inserted_events = int(applied.get("inserted_events") or 0)
+            inserted_snapshots = int(applied.get("inserted_snapshots") or 0)
+            if inserted_events == 0 and inserted_snapshots == 0:
+                raise ReviewConflictError(
+                    "Approving this statement added no new events or closing balances to undo.",
+                    code="undo_blocked",
+                )
+            import_file_id = applied.get("import_file_id")
+            commit_seq = applied.get("commit_seq")
+            if not isinstance(import_file_id, int):
+                raise ReviewConflictError(
+                    "Missing import record for this statement; cannot undo.",
+                    code="undo_blocked",
+                )
+            imp_row = conn.execute(
+                "SELECT status FROM import_files WHERE id = ?", (import_file_id,)
+            ).fetchone()
+            if imp_row is None or str(imp_row["status"]) != "committed":
+                raise ReviewConflictError(
+                    "This import has already been reversed or removed.",
+                    code="undo_blocked",
+                )
+            latest_seq_row = conn.execute(
+                "SELECT MAX(seq) AS max_seq FROM import_commits WHERE import_file_id = ?",
+                (import_file_id,),
+            ).fetchone()
+            latest_seq = (
+                int(latest_seq_row["max_seq"])
+                if latest_seq_row and latest_seq_row["max_seq"] is not None
+                else None
+            )
+            if commit_seq is not None and latest_seq != int(commit_seq):
+                raise ReviewConflictError(
+                    "This import was modified or re-read after approval and cannot be undone from Inbox.",
+                    code="undo_blocked",
+                )
+            try:
+                rev_res = reverse_import_in_transaction(conn, import_file_id)
+            except IngestionError as exc:
+                raise ReviewConflictError(str(exc), code="undo_blocked") from exc
+            undo_info = {
+                "reversed_events": rev_res.reversed_events,
+                "restored_events": rev_res.restored_events,
+            }
+        else:
+            try:
+                undo_info = undo_change_set(conn, applied)
+            except ChangeSetUndoBlockedError as exc:
+                raise ReviewConflictError(str(exc), code="undo_blocked") from exc
+
+        updated_applied = {**applied, "undo": undo_info}
+        conn.execute(
+            """
+            UPDATE review_items
+            SET state = 'undone', applied_result_json = ?, updated_at = ?, resolved_at = ?
+            WHERE id = ?
+            """,
+            (_canonical_json(updated_applied), now, now, item_id),
+        )
+    return get_review_item(conn, item_id)

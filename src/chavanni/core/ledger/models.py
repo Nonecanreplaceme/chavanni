@@ -494,6 +494,7 @@ class StatementSnapshot:
     reported_units: Decimal
     reported_value: Decimal | None
     source_kind: str
+    transcribed_by_agent: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1086,3 +1087,4 @@ class ReconcileRow:
     scope: str = "account"  # account | pan
     breakdown: tuple[ReconcileAccountPart, ...] = ()
     note: str = ""
+    transcribed_by_agent: bool = False

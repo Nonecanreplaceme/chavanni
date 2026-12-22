@@ -9,6 +9,7 @@ export function sourceKindLabel(kind: string): string {
   if (k.startsWith("zerodha")) return "Zerodha tradebook";
   if (k.startsWith("cdsl")) return "CDSL transaction file";
   if (k === "chavanni_csv") return "Chavanni CSV";
+  if (k === "statement_v1") return "Statement (statement-v1)";
   if (k === "manual") return "Entered by hand";
   if (k === "manual_edit") return "Edited by hand";
   if (k === "imported_ledger_export") return "Ledger archive";

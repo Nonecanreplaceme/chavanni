@@ -26,6 +26,8 @@ from chavanni.web.auth import hash_session_id, session_cookie_name
 SIGNIN_REQUEST_LIMIT = 16 * 1024
 FEW_KB_REQUEST_LIMIT = 16 * 1024
 JSON_REQUEST_LIMIT = 4 * 1024 * 1024
+# 5 MiB statement payload plus JSON-RPC envelope overhead (issue #212).
+MCP_REQUEST_LIMIT = 6 * 1024 * 1024
 # A 50 MiB statement file plus multipart overhead (existing endpoint cap is 50 * 1024 * 1024).
 IMPORT_REQUEST_LIMIT = 54_000_000
 # A 512 MiB encrypted full backup plus small multipart overhead allowance.
@@ -53,7 +55,7 @@ def request_limit(method: str, path: str) -> int:
     if path in _IMPORT_PATHS or _REREAD_RE.match(path):
         return IMPORT_REQUEST_LIMIT
     if path == "/mcp" or path.startswith("/mcp/"):
-        return JSON_REQUEST_LIMIT
+        return MCP_REQUEST_LIMIT
     return JSON_REQUEST_LIMIT
 
 
@@ -154,7 +156,8 @@ def _mcp_token_valid(config: Config, headers: dict[bytes, bytes]) -> bool:
         try:
             if get_app_settings(conn).get("mcp_http_enabled", "true") != "true":
                 return False
-            return check_mcp_token_ro(conn, token) is not None
+            check = check_mcp_token_ro(conn, token)
+            return check is not None and not check.paused
         finally:
             conn.close()
     except Exception:  # noqa: BLE001

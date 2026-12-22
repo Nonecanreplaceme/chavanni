@@ -2,7 +2,7 @@ import { Database, Lock, Network, Users } from "lucide-react";
 import React, { useEffect, useState } from "react";
 import type { components } from "../api/schema";
 import { SettingsFamilyTab } from "../components/settings/SettingsFamilyTab";
-import { SettingsMcpTab } from "../components/settings/SettingsMcpTab";
+import { SettingsMcpTab, type McpPreset } from "../components/settings/SettingsMcpTab";
 import { SettingsSecurityTab } from "../components/settings/SettingsSecurityTab";
 import { SettingsSystemTab } from "../components/settings/SettingsSystemTab";
 
@@ -34,6 +34,7 @@ export interface SettingsPageProps {
   currentRpId?: string | null;
   /** Open a specific tab when arriving from a Quality fix link. */
   initialSubTab?: "family" | "system" | "security" | "mcp";
+  onChangeSubTab?: (tab: "family" | "system" | "security" | "mcp") => void;
   /** Scroll to and focus one account's link choice when arriving from Quality. */
   initialAccountId?: number | null;
   /** Focus the fund folio selector for this mutual fund when arriving from Quality. */
@@ -46,8 +47,11 @@ export interface SettingsPageProps {
   onCreateMcpToken: (
     label: string,
     expiresInDays: number | null,
-    panIds: string[] | null
+    panIds: string[] | null,
+    preset?: McpPreset
   ) => Promise<McpTokenCreatedResponse>;
+  onPauseMcpToken?: (id: number) => Promise<void>;
+  onResumeMcpToken?: (id: number) => Promise<void>;
   onRevokeMcpToken: (id: number) => Promise<void>;
   onUpsertPan: (pan: string, label: string, isPrimary: boolean) => Promise<void>;
   onReassignAccountPan: (accountId: number, ownerPan: string) => Promise<void>;
@@ -100,6 +104,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   launchMode = "web",
   currentRpId = null,
   initialSubTab,
+  onChangeSubTab,
   initialAccountId,
   initialInstrumentId,
   summary,
@@ -112,6 +117,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   accounts,
   onUpdatePreferences,
   onCreateMcpToken,
+  onPauseMcpToken,
+  onResumeMcpToken,
   onRevokeMcpToken,
   onUpsertPan,
   onReassignAccountPan,
@@ -331,7 +338,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               ["family", "Family & PANs", Users],
               ["system", "Sync & Backups", Database],
               ["security", "Security & Secrets", Lock],
-              ["mcp", "MCP & AI Agents", Network],
+              ["mcp", "Connected apps & AI", Network],
             ] as const
           ).map(([id, lbl, Icon]) => (
             <button
@@ -339,6 +346,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               type="button"
               onClick={() => {
                 setSubTab(id);
+                onChangeSubTab?.(id);
                 setErrMsg(null);
                 setStatusMsg(null);
                 setConfirmRevokeId(null);
@@ -465,6 +473,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           summary={summary}
           mcpTokens={mcpTokens}
           pans={pans}
+          sampleMode={dataMode === "sample"}
           tokenLabel={tokenLabel}
           setTokenLabel={setTokenLabel}
           createdToken={createdToken}
@@ -481,6 +490,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           httpConfigSnippet={httpConfigSnippet}
           stdioConfigSnippet={stdioConfigSnippet}
           onCreateMcpToken={onCreateMcpToken}
+          onPauseMcpToken={onPauseMcpToken}
+          onResumeMcpToken={onResumeMcpToken}
           onRevokeMcpToken={onRevokeMcpToken}
           onUpdatePreferences={onUpdatePreferences}
           setErrMsg={setErrMsg}

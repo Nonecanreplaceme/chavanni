@@ -954,6 +954,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/review-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Api List Review Items */
+        get: operations["api_list_review_items_api_review_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/review-items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Api Get Review Item */
+        get: operations["api_get_review_item_api_review_items__item_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/review-items/{item_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Api Preview Review Item */
+        post: operations["api_preview_review_item_api_review_items__item_id__preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/review-items/{item_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Api Approve Review Item */
+        post: operations["api_approve_review_item_api_review_items__item_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/review-items/{item_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Api Reject Review Item */
+        post: operations["api_reject_review_item_api_review_items__item_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/review-items/{item_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Api Reopen Review Item */
+        post: operations["api_reopen_review_item_api_review_items__item_id__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/review-items/{item_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Api Undo Review Item */
+        post: operations["api_undo_review_item_api_review_items__item_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/manual-events": {
         parameters: {
             query?: never;
@@ -1303,6 +1422,40 @@ export interface paths {
         put?: never;
         /** Post Mcp Token */
         post: operations["post_mcp_token_api_settings_mcp_tokens_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/mcp-tokens/{token_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Pause Mcp Token */
+        post: operations["post_pause_mcp_token_api_settings_mcp_tokens__token_id__pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/mcp-tokens/{token_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Resume Mcp Token */
+        post: operations["post_resume_mcp_token_api_settings_mcp_tokens__token_id__resume_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3237,6 +3390,18 @@ export interface components {
              */
             sample_database_path?: string | null;
             /**
+             * Pending Review Count
+             * @description Number of pending items waiting in Inbox -> To review.
+             * @default 0
+             */
+            pending_review_count: number;
+            /**
+             * Review Queue Version
+             * @description Content version of the Inbox review queue; changes on submit/merge/resolve.
+             * @default
+             */
+            review_queue_version: string;
+            /**
              * Ledger Version
              * @description Content version of the active ledger; changes when a ledger input changes, so an open tab can revalidate its in-memory cache.
              */
@@ -4364,6 +4529,11 @@ export interface components {
             status: string;
             /** Event Count */
             event_count: number;
+            /**
+             * Transcribed By Agent
+             * @default false
+             */
+            transcribed_by_agent: boolean;
         };
         /** ImportPreviewErrorResponse */
         ImportPreviewErrorResponse: {
@@ -4386,6 +4556,11 @@ export interface components {
             already_imported: boolean;
             /** Existing Import Id */
             existing_import_id: number | null;
+            /**
+             * Transcribed By Agent
+             * @default false
+             */
+            transcribed_by_agent: boolean;
             /** New Count */
             new_count: number;
             /** Duplicate Count */
@@ -5154,6 +5329,16 @@ export interface components {
             expires_in_days?: number | null;
             /** Pan Ids */
             pan_ids?: string[] | null;
+            /**
+             * Preset
+             * @description Permission preset: read_only, submit_only, or ai_agent.
+             */
+            preset?: string | null;
+            /**
+             * Permissions
+             * @description Explicit permission list from {'read', 'submit', 'propose'}.
+             */
+            permissions?: string[] | null;
         };
         /** McpTokenCreatedResponse */
         McpTokenCreatedResponse: {
@@ -5167,6 +5352,8 @@ export interface components {
             token: string;
             /** Expires At */
             expires_at?: string | null;
+            /** Permissions */
+            permissions?: string[];
             /** Allowed Pans */
             allowed_pans?: components["schemas"]["McpTokenPanDto"][] | null;
         };
@@ -5184,6 +5371,8 @@ export interface components {
             last_used_at: string | null;
             /** Revoked At */
             revoked_at: string | null;
+            /** Paused At */
+            paused_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /**
@@ -5191,6 +5380,8 @@ export interface components {
              * @default false
              */
             expired: boolean;
+            /** Permissions */
+            permissions?: string[];
             /** Allowed Pans */
             allowed_pans?: components["schemas"]["McpTokenPanDto"][] | null;
         };
@@ -5232,6 +5423,18 @@ export interface components {
              * @description Content version of the active ledger; changes when a ledger input changes, so an open tab can baseline and revalidate its in-memory cache.
              */
             ledger_version: string;
+            /**
+             * Pending Review Count
+             * @description Number of pending items waiting in Inbox -> To review.
+             * @default 0
+             */
+            pending_review_count: number;
+            /**
+             * Review Queue Version
+             * @description Content version of the Inbox review queue; changes on submit/merge/resolve.
+             * @default
+             */
+            review_queue_version: string;
         };
         /** MonthlyCashflowDto */
         MonthlyCashflowDto: {
@@ -6342,6 +6545,11 @@ export interface components {
              * @default
              */
             note: string;
+            /**
+             * Transcribed By Agent
+             * @default false
+             */
+            transcribed_by_agent: boolean;
             quality: components["schemas"]["QualityDto"];
         };
         /** RecoveryKeyCreatedResponse */
@@ -6546,6 +6754,375 @@ export interface components {
             restored_events: number;
             /** Decisions */
             decisions: components["schemas"]["UndoDecisionDto"][];
+        };
+        /** ReviewAccountImpactDto */
+        ReviewAccountImpactDto: {
+            /** Account Id */
+            account_id: number;
+            /** Account Label */
+            account_label: string;
+            /** Owner Pan Masked */
+            owner_pan_masked?: string | null;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Instrument Name */
+            instrument_name: string;
+            /** Isin */
+            isin?: string | null;
+            /** Before Units */
+            before_units: string;
+            /** After Units */
+            after_units: string;
+            /** Delta Units */
+            delta_units: string;
+            /** Before Cost */
+            before_cost: string;
+            /** After Cost */
+            after_cost: string;
+        };
+        /** ReviewApproveRequest */
+        ReviewApproveRequest: {
+            /** Preview Revision */
+            preview_revision: string;
+            /** Owner Choices */
+            owner_choices?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** ReviewChangeSetOpEffectDto */
+        ReviewChangeSetOpEffectDto: {
+            /** Index */
+            index: number;
+            /** Action Kind */
+            action_kind: string;
+            /** Description */
+            description: string;
+            /** Status */
+            status: string;
+            /** Message */
+            message: string;
+        };
+        /** ReviewChangeSetPreviewDto */
+        ReviewChangeSetPreviewDto: {
+            /** As Of */
+            as_of: string;
+            /** Can Apply */
+            can_apply: boolean;
+            /** Blocking Errors */
+            blocking_errors?: string[];
+            /** Warnings */
+            warnings?: string[];
+            /** Operations */
+            operations?: components["schemas"]["ReviewChangeSetOpEffectDto"][];
+            /** Account Impacts */
+            account_impacts?: components["schemas"]["ReviewAccountImpactDto"][];
+        };
+        /** ReviewEvidenceDto */
+        ReviewEvidenceDto: {
+            /** Source */
+            source: string;
+            /** Url */
+            url?: string | null;
+            /** Quote */
+            quote?: string | null;
+        };
+        /** ReviewItemDetailDto */
+        ReviewItemDetailDto: {
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /** State */
+            state: string;
+            /** Producer */
+            producer: string;
+            /** Producer Label */
+            producer_label: string;
+            /** Title */
+            title: string;
+            /** Summary */
+            summary: string;
+            /**
+             * Source Count
+             * @default 1
+             */
+            source_count: number;
+            /**
+             * Transcribed By Agent
+             * @default false
+             */
+            transcribed_by_agent: boolean;
+            /**
+             * Out Of Scope Pan
+             * @default false
+             */
+            out_of_scope_pan: boolean;
+            /**
+             * Option Count
+             * @default 0
+             */
+            option_count: number;
+            /** Applied Result */
+            applied_result?: {
+                [key: string]: unknown;
+            } | null;
+            /** Error */
+            error?: string | null;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Sources */
+            sources?: components["schemas"]["ReviewSourceDto"][];
+            /** Owner Choices */
+            owner_choices?: {
+                [key: string]: unknown;
+            };
+            /** Preview Revision */
+            preview_revision?: string | null;
+            /** Evidence */
+            evidence?: components["schemas"]["ReviewEvidenceDto"][];
+            /** Options */
+            options?: components["schemas"]["ReviewOptionDto"][];
+            /** Filename */
+            filename?: string | null;
+        };
+        /** ReviewItemListResponse */
+        ReviewItemListResponse: {
+            /** Items */
+            items: components["schemas"]["ReviewItemSummaryDto"][];
+            /** Pending Count */
+            pending_count: number;
+            /** Review Queue Version */
+            review_queue_version: string;
+        };
+        /** ReviewItemSummaryDto */
+        ReviewItemSummaryDto: {
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /** State */
+            state: string;
+            /** Producer */
+            producer: string;
+            /** Producer Label */
+            producer_label: string;
+            /** Title */
+            title: string;
+            /** Summary */
+            summary: string;
+            /**
+             * Source Count
+             * @default 1
+             */
+            source_count: number;
+            /**
+             * Transcribed By Agent
+             * @default false
+             */
+            transcribed_by_agent: boolean;
+            /**
+             * Out Of Scope Pan
+             * @default false
+             */
+            out_of_scope_pan: boolean;
+            /**
+             * Option Count
+             * @default 0
+             */
+            option_count: number;
+            /** Applied Result */
+            applied_result?: {
+                [key: string]: unknown;
+            } | null;
+            /** Error */
+            error?: string | null;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+            /** Resolved At */
+            resolved_at?: string | null;
+        };
+        /** ReviewOptionDto */
+        ReviewOptionDto: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Operations */
+            operations?: {
+                [key: string]: unknown;
+            }[];
+            /** Evidence */
+            evidence?: components["schemas"]["ReviewEvidenceDto"][];
+            /** Producer Label */
+            producer_label?: string | null;
+        };
+        /** ReviewPreviewRequest */
+        ReviewPreviewRequest: {
+            /** Owner Choices */
+            owner_choices?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** ReviewPreviewResponse */
+        ReviewPreviewResponse: {
+            /** Item Id */
+            item_id: number;
+            /** Kind */
+            kind: string;
+            /** State */
+            state: string;
+            /** Preview Revision */
+            preview_revision: string;
+            /** Owner Choices */
+            owner_choices?: {
+                [key: string]: unknown;
+            };
+            /** Selected Option Id */
+            selected_option_id?: string | null;
+            statement_preview?: components["schemas"]["ReviewStatementPreviewDto"] | null;
+            change_set_preview?: components["schemas"]["ReviewChangeSetPreviewDto"] | null;
+        };
+        /** ReviewRejectRequest */
+        ReviewRejectRequest: {
+            /** Reason */
+            reason?: string | null;
+        };
+        /** ReviewSourceDto */
+        ReviewSourceDto: {
+            /** Producer */
+            producer?: string | null;
+            /** Producer Label */
+            producer_label?: string | null;
+            /** Submitted At */
+            submitted_at?: string | null;
+            /** Evidence */
+            evidence?: components["schemas"]["ReviewEvidenceDto"][];
+        };
+        /** ReviewStatementDiffEventDto */
+        ReviewStatementDiffEventDto: {
+            /** Row Index */
+            row_index: number;
+            /** Conflicting Event Id */
+            conflicting_event_id?: number | null;
+            /**
+             * Skipped Before
+             * @default false
+             */
+            skipped_before: boolean;
+            /** Status */
+            status: string;
+            /** Reason */
+            reason: string;
+            /** Account Key */
+            account_key: string;
+            /** Account Label */
+            account_label: string;
+            /** Instrument Name */
+            instrument_name: string;
+            /** Isin */
+            isin?: string | null;
+            /** Event Type */
+            event_type: string;
+            /** Trade Date */
+            trade_date: string;
+            /** Quantity */
+            quantity: string;
+            /** Price */
+            price: string;
+            /** Amount */
+            amount: string;
+            /** Fees */
+            fees: string;
+        };
+        /** ReviewStatementPreviewDto */
+        ReviewStatementPreviewDto: {
+            /** File Sha256 */
+            file_sha256: string;
+            /** Filename */
+            filename: string;
+            /** Source Kind */
+            source_kind: string;
+            /** Parser Version */
+            parser_version: string;
+            /** Already Imported */
+            already_imported: boolean;
+            /** Existing Import Id */
+            existing_import_id?: number | null;
+            /**
+             * Transcribed By Agent
+             * @default true
+             */
+            transcribed_by_agent: boolean;
+            /**
+             * Out Of Scope Pan
+             * @default false
+             */
+            out_of_scope_pan: boolean;
+            /** New Count */
+            new_count: number;
+            /** Duplicate Count */
+            duplicate_count: number;
+            /** Conflict Count */
+            conflict_count: number;
+            /**
+             * Skipped Before Count
+             * @default 0
+             */
+            skipped_before_count: number;
+            /** Snapshot Count */
+            snapshot_count: number;
+            /** Unconfirmed Accounts */
+            unconfirmed_accounts?: components["schemas"]["ReviewStatementUnconfirmedAccountDto"][];
+            /** Diff Events */
+            diff_events?: components["schemas"]["ReviewStatementDiffEventDto"][];
+            /** Warnings */
+            warnings?: string[];
+        };
+        /** ReviewStatementUnconfirmedAccountDto */
+        ReviewStatementUnconfirmedAccountDto: {
+            /** Account Key */
+            account_key: string;
+            /** Institution */
+            institution: string;
+            /** External Id */
+            external_id: string;
+            /** Kind */
+            kind: string;
+            /** Detected Pan */
+            detected_pan?: string | null;
+            /** Existing Pan */
+            existing_pan?: string | null;
+            /** Holding Pattern */
+            holding_pattern: string;
+            /** Needs Confirmation */
+            needs_confirmation: boolean;
+            /** Is Secondary Joint Copy */
+            is_secondary_joint_copy: boolean;
+            /**
+             * Pan Required
+             * @default false
+             */
+            pan_required: boolean;
+            /** Pan Required Message */
+            pan_required_message?: string | null;
+            /** Confirmed Pan */
+            confirmed_pan?: string | null;
+            /**
+             * Owner Conflict
+             * @default false
+             */
+            owner_conflict: boolean;
+            /**
+             * Owner Choice Required
+             * @default false
+             */
+            owner_choice_required: boolean;
         };
         /** RiskNoteDto */
         RiskNoteDto: {
@@ -9274,6 +9851,235 @@ export interface operations {
             };
         };
     };
+    api_list_review_items_api_review_items_get: {
+        parameters: {
+            query?: {
+                state?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewItemListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_get_review_item_api_review_items__item_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewItemDetailDto"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_preview_review_item_api_review_items__item_id__preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_approve_review_item_api_review_items__item_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewItemDetailDto"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_reject_review_item_api_review_items__item_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewRejectRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewItemDetailDto"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_reopen_review_item_api_review_items__item_id__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewItemDetailDto"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_undo_review_item_api_review_items__item_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewItemDetailDto"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     add_manual_event_api_manual_events_post: {
         parameters: {
             query?: never;
@@ -9997,6 +10803,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpTokenCreatedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_pause_mcp_token_api_settings_mcp_tokens__token_id__pause_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_resume_mcp_token_api_settings_mcp_tokens__token_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

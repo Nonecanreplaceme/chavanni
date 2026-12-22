@@ -194,7 +194,11 @@ def test_settings_api_creates_limited_expiring_tokens(env) -> None:
 def test_there_are_exactly_the_thirteen_tools(env) -> None:
     r = _rpc(env["client"], env["a"], "tools/list")
     names = {t["name"] for t in r.json()["result"]["tools"]}
-    assert names == set(TOOL_ARGS)
+    assert names == set(TOOL_ARGS) | {
+        "get_statement_schema",
+        "submit_statement",
+        "propose_corporate_action",
+    }
 
 
 @pytest.mark.parametrize("tool", list(TOOL_ARGS))

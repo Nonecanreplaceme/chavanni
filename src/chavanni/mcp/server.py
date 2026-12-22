@@ -34,7 +34,10 @@ from chavanni.core.analytics.returns import (
 from chavanni.core.clock import today_ist
 from chavanni.core.config import Config
 from chavanni.core.db.connect import connect_ro, connect_rw
-from chavanni.core.ingest.parsers.chavanni_csv import ALLOWED_EVENT_TYPES
+from chavanni.core.ingest.statement_schema import (
+    ALLOWED_EVENT_TYPES,
+    statement_v1_json_schema,
+)
 from chavanni.core.ledger.account_links import account_links, account_role
 from chavanni.core.ledger.cache import LedgerCache
 from chavanni.core.ledger.corporate_actions import units_text
@@ -81,7 +84,14 @@ from chavanni.core.ledger.quality import (
     statement_display_amount,
     total_quality,
 )
-from chavanni.core.log_redaction import redact_text, uvicorn_log_config
+from chavanni.core.log_redaction import redact_text, redact_text_keep_example, uvicorn_log_config
+from chavanni.core.review_queue import (
+    ReviewConflictError,
+    ReviewPayloadTooLargeError,
+    ReviewQueueError,
+    enqueue_change_set,
+    enqueue_statement,
+)
 from chavanni.core.rounding import to_paisa
 from chavanni.core.secrets import mask_pan, mask_pran
 from chavanni.core.settings import (
@@ -89,6 +99,7 @@ from chavanni.core.settings import (
     check_mcp_token_ro,
     effective_staleness_days,
     get_app_settings,
+    recheck_mcp_token_write_permission,
     touch_mcp_token,
 )
 from chavanni.core.sgb import effective_sgb_details
@@ -136,10 +147,13 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class TokenScope:
-    """What the Bearer token behind the current HTTP request may read."""
+    """What the Bearer token behind the current HTTP request may access."""
 
     # Opaque `pans.pan_id` values; None means every PAN.
     allowed_pan_ids: tuple[str, ...] | None
+    token_id: int | None = None
+    label: str = "Remote AI Agent"
+    permissions: frozenset[str] = frozenset({"read"})
 
 
 # Set by `BearerTokenMcpMiddleware` for the length of one request. Tools read it through
@@ -822,14 +836,21 @@ def create_mcp_server(
     *,
     ledger_cache: LedgerCache | None = None,
     config_getter: Callable[[], Config] | None = None,
+    read_only: bool = False,
 ) -> MCPServer:
+    _ = ledger_cache  # Read tools always stay strictly on connect_ro (issue #212).
     initial_cfg = config_getter() if config_getter is not None else (config or Config.load())
     get_cfg = config_getter or (lambda: initial_cfg)
     source = "sample" if initial_cfg.sample_mode else "real"
+    stdio_permissions = (
+        frozenset({"read"}) if read_only else frozenset({"read", "submit", "propose"})
+    )
     mcp = MCPServer(
         "Chavanni",
         instructions=(
-            f"Read-only access to the {source} Chavanni data set. "
+            f"Access to the {source} Chavanni data set. Read tools are strictly read-only; "
+            "write tools (`submit_statement`, `propose_corporate_action`) only queue items for "
+            "owner approval in Inbox. "
             + (
                 "The CLI and MCP use the real installation unless --sample is passed."
                 if not initial_cfg.sample_mode
@@ -839,40 +860,81 @@ def create_mcp_server(
     )
 
     def _tool(fn):
-        """Register a read tool whose anticipated validation errors reach the client."""
+        """Register an MCP tool whose anticipated validation errors reach the client redacted."""
 
         @functools.wraps(fn)
         def wrapped(*args, **kwargs):
             try:
                 return fn(*args, **kwargs)
-            except ToolError:
-                raise
-            except (ValueError, PermissionError, KeyError) as exc:
-                raise ToolError(str(exc)) from exc
+            except ToolError as exc:
+                raise ToolError(redact_text_keep_example(str(exc))) from exc
+            except (
+                ValueError,
+                PermissionError,
+                KeyError,
+                ReviewQueueError,
+                ReviewConflictError,
+                ReviewPayloadTooLargeError,
+            ) as exc:
+                raise ToolError(redact_text_keep_example(str(exc))) from exc
 
         return mcp.tool()(wrapped)
+
     # Over HTTP every request carries a token scope, set by the middleware. `create_http_mcp_asgi`
     # turns this on; a request that reaches a tool without one is refused rather than served in full.
     mcp.chavanni_require_token_scope = False  # type: ignore[attr-defined]
 
+    def _effective_scope() -> TokenScope:
+        scope = _TOKEN_SCOPE.get()
+        if scope is not None:
+            return scope
+        if mcp.chavanni_require_token_scope:  # type: ignore[attr-defined]
+            raise PermissionError("This request is not authorised.")
+        return TokenScope(
+            allowed_pan_ids=None,
+            token_id=None,
+            label="Local MCP (stdio)",
+            permissions=stdio_permissions,
+        )
+
+    def _require_any_permission(*required: str) -> TokenScope:
+        scope = _effective_scope()
+        if not any(perm in scope.permissions for perm in required):
+            needed = " or ".join(required)
+            raise PermissionError(
+                f"This MCP session does not have the '{needed}' permission."
+            )
+        return scope
+
     def _open_ro():
-        if mcp.chavanni_require_token_scope and _TOKEN_SCOPE.get() is None:  # type: ignore[attr-defined]
-            raise PermissionError("This request is not authorised for any PAN.")
+        _require_any_permission("read")
         return connect_ro(get_cfg().db_path)
 
+    def _open_rw_for_write(required_permission: str):
+        scope = _require_any_permission(required_permission)
+        conn = connect_rw(get_cfg().db_path)
+        if scope.token_id is not None:
+            fresh = recheck_mcp_token_write_permission(conn, scope.token_id, required_permission)
+            if fresh is None:
+                conn.close()
+                raise PermissionError(
+                    "This MCP token is no longer active, has been paused, or lacks the "
+                    f"'{required_permission}' permission."
+                )
+            scope = TokenScope(
+                allowed_pan_ids=fresh.allowed_pan_ids,
+                token_id=fresh.token_id,
+                label=fresh.label,
+                permissions=frozenset(fresh.permissions),
+            )
+        return conn, scope
+
     def _ledger(conn, as_of: date | None = None) -> Ledger:
-        """Load the ledger, limited to the PANs the request's token may read (stdio: all)."""
-        shared = ledger_cache is not None
-        if ledger_cache is not None:
-            # Inside the web app, share the same cache (and invalidation) as /api endpoints.
-            ledger = ledger_cache.get(as_of)
-        else:
-            ledger = load_ledger(conn, as_of=as_of) if as_of is not None else load_ledger(conn)
+        """Load the ledger strictly via the read-only connection, limited to allowed PANs."""
+        ledger = load_ledger(conn, as_of=as_of) if as_of is not None else load_ledger(conn)
         scope = _TOKEN_SCOPE.get()
         if scope is None or scope.allowed_pan_ids is None:
-            # MCP tools memoise derived indexes; give them a fresh memo so the cached Ledger is
-            # never changed by a read tool.
-            return dataclasses.replace(ledger, memo={}) if shared else ledger
+            return ledger
         wanted = set(scope.allowed_pan_ids)
         allowed = {
             str(r["pan"]) for r in conn.execute("SELECT pan, pan_id FROM pans") if str(r["pan_id"]) in wanted
@@ -2167,6 +2229,72 @@ def create_mcp_server(
             "rules_disclaimer": RULES_DISCLAIMER,
         }
 
+    @_tool
+    def get_statement_schema() -> dict[str, Any]:
+        """Return the machine-readable `statement-v1` JSON Schema and valid examples."""
+        _require_any_permission("read", "submit")
+        return statement_v1_json_schema()
+
+    @_tool
+    def submit_statement(
+        statement: dict[str, Any],
+        retry_key: str | None = None,
+        title: str | None = None,
+    ) -> dict[str, Any]:
+        """Submit a `statement-v1` payload to the owner's Inbox review queue (never mutates ledger directly)."""
+        conn, scope = _open_rw_for_write("submit")
+        try:
+            producer = f"mcp_token:{scope.token_id}" if scope.token_id is not None else "mcp_stdio"
+            receipt = enqueue_statement(
+                conn,
+                statement=statement,
+                producer=producer,
+                producer_label=scope.label,
+                retry_key=retry_key,
+                title=title,
+                allowed_pan_ids=scope.allowed_pan_ids,
+                transcribed_by_agent=True,
+                token_id=scope.token_id,
+            )
+            return {
+                "submission_id": receipt.submission_id,
+                "state": receipt.state,
+                "deduplicated": receipt.deduplicated,
+            }
+        finally:
+            conn.close()
+
+    @_tool
+    def propose_corporate_action(
+        operations: list[dict[str, Any]],
+        evidence: dict[str, Any] | list[dict[str, Any]] | None = None,
+        choices: list[dict[str, Any]] | None = None,
+        retry_key: str | None = None,
+        title: str | None = None,
+    ) -> dict[str, Any]:
+        """Propose one or more corporate actions (e.g. split, bonus, demerger, merger, ISIN change) for owner review in Inbox."""
+        conn, scope = _open_rw_for_write("propose")
+        try:
+            producer = f"mcp_token:{scope.token_id}" if scope.token_id is not None else "mcp_stdio"
+            receipt = enqueue_change_set(
+                conn,
+                operations=operations,
+                producer=producer,
+                producer_label=scope.label,
+                evidence=evidence,
+                choices=choices,
+                retry_key=retry_key,
+                title=title,
+                token_id=scope.token_id,
+            )
+            return {
+                "submission_id": receipt.submission_id,
+                "state": receipt.state,
+                "deduplicated": receipt.deduplicated,
+            }
+        finally:
+            conn.close()
+
     # Validate argument names before Pydantic drops unknown fields, so the error names valid ones.
     original_call_tool = mcp.call_tool
 
@@ -2181,10 +2309,15 @@ def create_mcp_server(
             unknown = sorted(set(arguments or {}) - set(props))
             if unknown:
                 raise ToolError(
-                    f"Unknown argument(s) for {name}: {', '.join(unknown)}. "
-                    f"Valid arguments: {', '.join(props)}."
+                    redact_text_keep_example(
+                        f"Unknown argument(s) for {name}: {', '.join(unknown)}. "
+                        f"Valid arguments: {', '.join(props)}."
+                    )
                 )
-        return await original_call_tool(name, arguments, context)
+        try:
+            return await original_call_tool(name, arguments, context)
+        except ToolError as exc:
+            raise ToolError(redact_text_keep_example(str(exc))) from exc
 
     mcp.call_tool = strict_call_tool  # type: ignore[method-assign]
     return mcp
@@ -2273,6 +2406,17 @@ class BearerTokenMcpMiddleware:
             )
             return
 
+        if token_check.paused:
+            await self._send_json(
+                send,
+                403,
+                {
+                    "error": "This MCP Bearer token is paused. Resume it in Chavanni Settings -> "
+                    "Connected apps & AI (or with `chavanni mcp-token resume`)."
+                },
+            )
+            return
+
         if token_check.needs_touch:
             conn_rw = connect_rw(cfg.db_path)
             try:
@@ -2283,7 +2427,14 @@ class BearerTokenMcpMiddleware:
         # Normalize mounted sub-path "" -> "/" for Starlette Streamable HTTP route
         if not scope.get("path"):
             scope = dict(scope, path="/")
-        reset = _TOKEN_SCOPE.set(TokenScope(allowed_pan_ids=token_check.allowed_pan_ids))
+        reset = _TOKEN_SCOPE.set(
+            TokenScope(
+                allowed_pan_ids=token_check.allowed_pan_ids,
+                token_id=token_check.token_id,
+                label=token_check.label,
+                permissions=frozenset(token_check.permissions),
+            )
+        )
         try:
             await self.app(scope, receive, send)
         finally:
@@ -2318,11 +2469,14 @@ def create_http_mcp_asgi(
 
     Serving `mcp_server` over HTTP makes its tools refuse any request that has no token scope.
     """
+    from chavanni.web.request_limits import MCP_REQUEST_LIMIT
+
     mcp_server.chavanni_require_token_scope = True  # type: ignore[attr-defined]
     inner = mcp_server.streamable_http_app(
         streamable_http_path="/",
         stateless_http=True,
         json_response=True,
+        max_request_body_size=MCP_REQUEST_LIMIT,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
     return BearerTokenMcpMiddleware(inner, config, config_getter=config_getter)
@@ -2353,10 +2507,10 @@ def _say_data_source(config: Config) -> None:
         )
 
 
-def run_mcp_stdio(config: Config | None = None) -> None:
+def run_mcp_stdio(config: Config | None = None, *, read_only: bool = False) -> None:
     cfg = _recover_mcp_config(config)
     _say_data_source(cfg)
-    server = create_mcp_server(cfg)
+    server = create_mcp_server(cfg, read_only=read_only)
     server.run(transport="stdio")
 
 

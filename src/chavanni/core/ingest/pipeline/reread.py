@@ -792,6 +792,10 @@ def reread_import_preview(
             account_pins=account_pins or None,
             fd_instrument_pins=fd_instrument_pins or None,
         )
+        preview.transcribed_by_agent = bool(
+            preview.transcribed_by_agent
+            or any(c.statement.transcribed_by_agent for c in saved_commits)
+        )
         if (
             isinstance(saved_mapping, dict)
             and saved_mapping.get("used_recipe")

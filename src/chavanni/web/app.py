@@ -48,6 +48,7 @@ from chavanni.web.routes import (
     nps,
     portfolio,
     reconcile,
+    review,
     sample,
     settings,
     spa,
@@ -466,6 +467,7 @@ def create_app(
     app.include_router(tax.router)
     app.include_router(analytics.router)
     app.include_router(imports.router)
+    app.include_router(review.router)
     app.include_router(portfolio.actions_router)
     app.include_router(jobs.router)
     app.include_router(portfolio.notes_router)
