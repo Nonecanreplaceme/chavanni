@@ -2,6 +2,7 @@ import { Clock, Play, RotateCcw } from "lucide-react";
 import React from "react";
 import type { components } from "../../api/schema";
 import { ToggleSwitch } from "../common/ToggleSwitch";
+import { BrokerRecipesCard } from "./BrokerRecipesCard";
 import { DatabaseBackupCard } from "./DatabaseBackupCard";
 import { DiagnosticsCard } from "./DiagnosticsCard";
 import { SavedColumnMappingsCard } from "./SavedColumnMappingsCard";
@@ -416,6 +417,7 @@ export const SettingsSystemTab: React.FC<{
             onRestored={onRestored}
           />
           <DiagnosticsCard />
+          <BrokerRecipesCard onMessage={(m) => setStatusMsg(m)} />
           <SavedColumnMappingsCard onMessage={(m) => setStatusMsg(m)} />
 
           <div className="cv-card p-5 space-y-3">

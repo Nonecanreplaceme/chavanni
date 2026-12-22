@@ -2022,6 +2022,17 @@ class SettledDepositoryRowDto(BaseModel):
     reason: str
 
 
+class AppliedRecipeDto(BaseModel):
+    """Provenance for a broker recipe that matched an uploaded file (issue #211)."""
+
+    id: str
+    name: str
+    broker: str
+    report_name: str
+    status: str = Field(description="confirmed | community | unverified")
+    source: str = Field(description="bundled | user")
+
+
 class ImportPreviewResponse(BaseModel):
     preview_token: str
     file_sha256: str
@@ -2064,6 +2075,10 @@ class ImportPreviewResponse(BaseModel):
         default=None,
         description="The column mapping used for this file (never row contents).",
     )
+    recipe: AppliedRecipeDto | None = Field(
+        default=None,
+        description="Broker recipe used automatically or explicitly for this file, if any.",
+    )
     reread: RereadPreviewDto | None = Field(
         default=None,
         description="Set by Read this file again: what undo+import shows and the saved starting choices.",
@@ -2097,8 +2112,70 @@ class UnknownFileDto(BaseModel):
     )
     mapping_missing: list[str] = Field(
         default_factory=list,
-        description="Open questions of a saved column mapping that fits this file.",
+        description="Open questions of a saved column mapping or matched recipe that fits this file.",
     )
+    mapping_errors: list[str] = Field(
+        default_factory=list,
+        description="Row-level parse errors from a matched recipe or saved column mapping.",
+    )
+    matched_recipe: AppliedRecipeDto | None = Field(
+        default=None,
+        description="Matched broker recipe when it still needs extra answers before preview.",
+    )
+    recipe_mapping: dict[str, Any] | None = Field(
+        default=None,
+        description="Prefilled column mapping from the matched recipe when extra answers are needed.",
+    )
+
+
+class RecipeAmbiguousDto(BaseModel):
+    """Multiple enabled broker recipes match the file's exact raw headings."""
+
+    code: str = "recipe_ambiguous"
+    message: str
+    recipes: list[AppliedRecipeDto]
+    can_match_columns: bool = True
+
+
+class ContributeRecipeRequest(BaseModel):
+    broker: str
+    report_name: str
+    download_hint: str = ""
+
+
+class ContributeRecipeResponse(BaseModel):
+    recipe_id: str
+    recipe_filename: str
+    recipe_toml: str
+    sample_filename: str
+    sample_mime_type: str
+    sample_base64: str
+    sample_preview_text: str
+    issue_url: str
+
+
+class BrokerRecipeDto(BaseModel):
+    id: str
+    name: str
+    broker: str
+    report_name: str
+    status: str = Field(description="confirmed | community | unverified")
+    source: str = Field(description="bundled | user")
+    file_kind: str = Field(description="csv | xlsx")
+    kind: str = Field(description="shares_etf | mutual_fund")
+    download_hint: str = ""
+    enabled: bool
+    columns: list[str]
+    created_at: str | None = None
+
+
+class BrokerRecipeUpdateRequest(BaseModel):
+    enabled: bool
+
+
+class BrokerRecipeDeleteResponse(BaseModel):
+    deleted: bool = True
+    id: str
 
 
 class ColumnMappingSuggestedDto(BaseModel):
@@ -2299,6 +2376,7 @@ class ImportPreviewErrorResponse(BaseModel):
         | MappingQuestionsDto
         | OwnerConflictDto
         | ColumnMappingSuggestedDto
+        | RecipeAmbiguousDto
     )
 
 

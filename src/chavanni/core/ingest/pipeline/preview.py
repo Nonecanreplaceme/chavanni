@@ -183,6 +183,7 @@ def detect_and_parse(
     password: str | None = None,
     source_kind: str | None = None,
     mapping: Mapping[str, object] | None = None,
+    recipe_id: str | None = None,
     conn: sqlite3.Connection | None = None,
     from_saved_mapping: bool = False,
 ) -> ParsedStatement:
@@ -193,6 +194,7 @@ def detect_and_parse(
         password=password,
         source_kind=source_kind,
         mapping=mapping,
+        recipe_id=recipe_id,
         conn=conn,
         from_saved_mapping=from_saved_mapping,
     )
@@ -207,6 +209,7 @@ def _detect_and_parse(
     password: str | None,
     source_kind: str | None,
     mapping: Mapping[str, object] | None,
+    recipe_id: str | None,
     conn: sqlite3.Connection | None,
     from_saved_mapping: bool,
 ) -> ParsedStatement:
@@ -231,6 +234,14 @@ def _detect_and_parse(
             source_kind=source_kind,
             context=context,
         )
+    if recipe_id is not None:
+        if conn is None:
+            raise IngestionError("Cannot apply a broker recipe without a database connection.")
+        res = mapped.parse_with_saved_mapping_or_recipe(
+            conn, raw_bytes, filename, recipe_id=recipe_id
+        )
+        assert res is not None
+        return res
     unknown_exc: IngestionError | None = None
     try:
         detection = parser_registry.detect(raw_bytes, filename, source_kind)
@@ -259,9 +270,9 @@ def _detect_and_parse(
                 raise
     assert unknown_exc is not None
     if conn is not None and source_kind is None:
-        saved = mapped.parse_with_saved_mapping(conn, raw_bytes, filename)
-        if saved is not None:
-            return saved
+        saved_or_recipe = mapped.parse_with_saved_mapping_or_recipe(conn, raw_bytes, filename)
+        if saved_or_recipe is not None:
+            return saved_or_recipe
     raise unknown_exc
 
 
@@ -469,6 +480,7 @@ def preview_import(
     pan_confirmations: Mapping[str, str] | None = None,
     account_overrides: Mapping[str, int] | None = None,
     mapping: Mapping[str, object] | None = None,
+    recipe_id: str | None = None,
     account_pins: Mapping[str, int] | None = None,
     fd_instrument_pins: Mapping[str, int] | None = None,
 ) -> ImportPreview:
@@ -490,6 +502,7 @@ def preview_import(
         password=password,
         source_kind=source_kind,
         mapping=mapping,
+        recipe_id=recipe_id,
         conn=conn,
     )
     return preview_statement(
@@ -1331,6 +1344,7 @@ def preview_statement(
             isinstance(parsed.column_mapping, dict)
             and parsed.column_mapping.get("used_saved_mapping")
         ),
+        recipe=parsed.recipe,
         account_pins=dict(pins),
     )
 
@@ -2021,6 +2035,7 @@ def preview_import_with_auto_unlock(
     pan_confirmations: Mapping[str, str] | None = None,
     account_overrides: Mapping[str, int] | None = None,
     mapping: Mapping[str, object] | None = None,
+    recipe_id: str | None = None,
     account_pins: Mapping[str, int] | None = None,
     fd_instrument_pins: Mapping[str, int] | None = None,
 ) -> ImportPreview:
@@ -2036,6 +2051,7 @@ def preview_import_with_auto_unlock(
             pan_confirmations=pan_confirmations,
             account_overrides=account_overrides,
             mapping=mapping,
+            recipe_id=recipe_id,
             account_pins=account_pins,
             fd_instrument_pins=fd_instrument_pins,
         )
@@ -2061,6 +2077,7 @@ def preview_import_with_auto_unlock(
                     pan_confirmations=pan_confirmations,
                     account_overrides=account_overrides,
                     mapping=mapping,
+                    recipe_id=recipe_id,
                     account_pins=account_pins,
                     fd_instrument_pins=fd_instrument_pins,
                 )

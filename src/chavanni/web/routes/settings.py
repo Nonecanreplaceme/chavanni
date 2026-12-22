@@ -50,6 +50,17 @@ from chavanni.core.db.restore import RestoreError, restore_database
 from chavanni.core.diagnostics import build_diagnostics_payload, build_diagnostics_text
 from chavanni.core.ingest.accounts import normalize_account_name
 from chavanni.core.ingest.models import IngestionError
+from chavanni.core.ingest.recipes import (
+    MAX_RECIPE_BYTES,
+    RecipeAlreadyExistsError,
+    RecipeBundledCollisionError,
+    RecipeNotFoundError,
+    RecipeValidationError,
+    delete_user_recipe,
+    install_user_recipe,
+    list_all_recipes,
+    set_recipe_enabled,
+)
 from chavanni.core.ledger.account_links import set_account_link
 from chavanni.core.ledger.mutations import (
     list_ignored_instruments,
@@ -90,6 +101,9 @@ from chavanni.web.schemas import (
     AccountLinkResponse,
     AccountLinkUpdateRequest,
     BackupFileDto,
+    BrokerRecipeDeleteResponse,
+    BrokerRecipeDto,
+    BrokerRecipeUpdateRequest,
     DiagnosticsResponse,
     IgnoredInstrumentDto,
     McpTokenCreatedResponse,
@@ -953,3 +967,93 @@ def download_diagnostics_api(
         media_type="text/plain; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def _recipe_dto(recipe, enabled: bool) -> BrokerRecipeDto:
+    return BrokerRecipeDto(
+        id=recipe.id,
+        name=recipe.name,
+        broker=recipe.broker,
+        report_name=recipe.report_name,
+        status=recipe.status,
+        source=recipe.source,
+        file_kind=recipe.file_kind,
+        kind=recipe.kind,
+        download_hint=recipe.download_hint,
+        enabled=enabled,
+        columns=list(recipe.columns),
+        created_at=recipe.created_at,
+    )
+
+
+@router.get("/api/settings/recipes", response_model=list[BrokerRecipeDto], tags=["settings"])
+def list_broker_recipes_api(request: Request, conn: DbDep) -> list[BrokerRecipeDto]:
+    cfg = get_config(request)
+    require_full_session(request, conn, cfg, touch=False)
+    return [_recipe_dto(r, enabled) for r, enabled in list_all_recipes(conn)]
+
+
+@router.post("/api/settings/recipes", response_model=BrokerRecipeDto, tags=["settings"])
+def upload_broker_recipe_api(
+    request: Request,
+    conn: DbDep,
+    file: Annotated[UploadFile, File()],
+) -> BrokerRecipeDto:
+    cfg = get_config(request)
+    require_full_session(request, conn, cfg)
+    raw = file.file.read(MAX_RECIPE_BYTES + 1)
+    if len(raw) > MAX_RECIPE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Recipe file exceeds the {MAX_RECIPE_BYTES // 1024} KB limit.",
+        )
+    try:
+        recipe, enabled = install_user_recipe(conn, raw)
+    except RecipeAlreadyExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (RecipeBundledCollisionError, RecipeValidationError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _recipe_dto(recipe, enabled)
+
+
+@router.patch(
+    "/api/settings/recipes/{recipe_id}",
+    response_model=BrokerRecipeDto,
+    tags=["settings"],
+)
+def update_broker_recipe_api(
+    recipe_id: str,
+    body: BrokerRecipeUpdateRequest,
+    request: Request,
+    conn: DbDep,
+) -> BrokerRecipeDto:
+    cfg = get_config(request)
+    require_full_session(request, conn, cfg)
+    try:
+        recipe, enabled = set_recipe_enabled(conn, recipe_id, body.enabled)
+    except RecipeNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (RecipeValidationError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _recipe_dto(recipe, enabled)
+
+
+@router.delete(
+    "/api/settings/recipes/{recipe_id}",
+    response_model=BrokerRecipeDeleteResponse,
+    tags=["settings"],
+)
+def delete_broker_recipe_api(
+    recipe_id: str,
+    request: Request,
+    conn: DbDep,
+) -> BrokerRecipeDeleteResponse:
+    cfg = get_config(request)
+    require_full_session(request, conn, cfg)
+    try:
+        delete_user_recipe(conn, recipe_id)
+    except RecipeNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (RecipeValidationError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return BrokerRecipeDeleteResponse(deleted=True, id=recipe_id)

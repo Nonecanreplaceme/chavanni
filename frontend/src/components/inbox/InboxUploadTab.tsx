@@ -1,9 +1,15 @@
 import { BookOpen, ChevronDown, ChevronRight, Download, Upload, X } from "lucide-react";
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { ContributeRecipeModal } from "./ContributeRecipeModal";
 import { InboxErrorBanner } from "./InboxErrorBanner";
 import { InboxPreview } from "./InboxPreview";
 import type { InboxImportState } from "../../hooks/useInboxImport";
-import { fileId, type AccountDto, type PanDto } from "../../lib/inbox";
+import {
+  fileId,
+  type AccountDto,
+  type ContributedFormatContext,
+  type PanDto,
+} from "../../lib/inbox";
 import { maskPanText } from "../../lib/pan";
 import { CDSL_CSV_SOURCE_KIND, CDSL_TILDE_SOURCE_KIND, STATEMENT_FILE_ACCEPT } from "../../lib/sourceLabels";
 
@@ -13,7 +19,10 @@ export const InboxUploadTab: React.FC<{
   accounts: AccountDto[];
   privacy: boolean;
 }> = ({ s, pans, accounts, privacy }) => {
-  const { files, dragActive, setDragActive, fileInputRef, password, setPassword, sourceKind, setSourceKind, stepText, batchItems, commitResult, previewing, previewSlow, committing, error, guideOpen, setGuideOpen, addFiles, removeFile, clearAllFiles, handlePreview, downloadCsvTemplate, currentStep } = s;
+  const { files, dragActive, setDragActive, fileInputRef, password, setPassword, sourceKind, setSourceKind, stepText, batchItems, commitResult, manualCommits = [], dismissManualCommit, dismissAllManualCommits, previewing, previewSlow, committing, error, guideOpen, setGuideOpen, addFiles, removeFile, clearAllFiles, handlePreview, downloadCsvTemplate, currentStep } = s;
+  const [contributingContext, setContributingContext] = useState<ContributedFormatContext | null>(
+    null
+  );
   const commitResultRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (commitResult) commitResultRef.current?.focus();
@@ -317,6 +326,71 @@ export const InboxUploadTab: React.FC<{
             >
               {commitResult}
             </div>
+          )}
+
+          {manualCommits.length > 0 && (
+            <div
+              role="region"
+              aria-label="Contribute broker format"
+              className="p-3 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface-raised)] text-[12px] space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold text-[var(--cv-ink)]">
+                    Want others with this broker format to import it automatically?
+                  </span>{" "}
+                  <span className="text-[var(--cv-ink-muted)]">
+                    Generate a local <span className="font-mono-code">.toml</span> recipe and
+                    made-up sample with zero personal data.
+                  </span>
+                </div>
+                {manualCommits.length > 1 && dismissAllManualCommits && (
+                  <button
+                    type="button"
+                    onClick={dismissAllManualCommits}
+                    className="text-[11px] font-semibold text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]"
+                  >
+                    Dismiss all
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {manualCommits.map((ctx) => (
+                  <div
+                    key={ctx.importFileId}
+                    className="inline-flex items-center gap-2 px-2.5 py-1 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)]"
+                  >
+                    <span className="font-semibold text-[var(--cv-ink)] max-w-[200px] truncate">
+                      {maskPanText(ctx.fileName)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setContributingContext(ctx)}
+                      className="min-h-6 px-2.5 py-1 rounded-[2px] bg-[var(--cv-accent)] hover:bg-[var(--cv-accent-hover)] text-[var(--cv-accent-ink)] text-[11px] font-semibold"
+                    >
+                      Contribute this format
+                    </button>
+                    {dismissManualCommit && (
+                      <button
+                        type="button"
+                        aria-label={`Dismiss contribute prompt for ${maskPanText(ctx.fileName)}`}
+                        onClick={() => dismissManualCommit(ctx.importFileId)}
+                        className="inline-flex items-center justify-center min-w-6 min-h-6 text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {contributingContext && (
+            <ContributeRecipeModal
+              context={contributingContext}
+              onClose={() => setContributingContext(null)}
+            />
           )}
 
       {batchItems.length > 0 && (

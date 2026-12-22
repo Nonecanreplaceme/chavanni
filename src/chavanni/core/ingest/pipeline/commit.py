@@ -1458,7 +1458,11 @@ def _import_transaction(
             },
             force_reparse=force_reparse,
         )
-        if preview.column_mapping:
+        is_recipe_import = preview.recipe is not None or (
+            isinstance(preview.column_mapping, dict)
+            and bool(preview.column_mapping.get("used_recipe"))
+        )
+        if preview.column_mapping and not is_recipe_import:
             from chavanni.core.ingest.parsers.mapped import save_mapping
 
             save_mapping(conn, import_file_id, preview.column_mapping)

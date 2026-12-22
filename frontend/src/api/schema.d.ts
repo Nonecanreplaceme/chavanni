@@ -869,6 +869,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/imports/{import_file_id}/contribute-recipe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Api Contribute Recipe */
+        post: operations["api_contribute_recipe_api_imports__import_file_id__contribute_recipe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/imports/{import_file_id}/reread": {
         parameters: {
             query?: never;
@@ -1552,6 +1569,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/recipes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Broker Recipes Api */
+        get: operations["list_broker_recipes_api_api_settings_recipes_get"];
+        put?: never;
+        /** Upload Broker Recipe Api */
+        post: operations["upload_broker_recipe_api_api_settings_recipes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/recipes/{recipe_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Broker Recipe Api */
+        delete: operations["delete_broker_recipe_api_api_settings_recipes__recipe_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Broker Recipe Api */
+        patch: operations["update_broker_recipe_api_api_settings_recipes__recipe_id__patch"];
+        trace?: never;
+    };
     "/api/export/ledger.csv": {
         parameters: {
             query?: never;
@@ -1769,6 +1822,30 @@ export interface components {
             unpriced_count: number;
             quality: components["schemas"]["QualityDto"];
         };
+        /**
+         * AppliedRecipeDto
+         * @description Provenance for a broker recipe that matched an uploaded file (issue #211).
+         */
+        AppliedRecipeDto: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Broker */
+            broker: string;
+            /** Report Name */
+            report_name: string;
+            /**
+             * Status
+             * @description confirmed | community | unverified
+             */
+            status: string;
+            /**
+             * Source
+             * @description bundled | user
+             */
+            source: string;
+        };
         /** AuthStatusResponse */
         AuthStatusResponse: {
             /** Authenticated */
@@ -1857,6 +1934,8 @@ export interface components {
             account_overrides?: string | null;
             /** Mapping */
             mapping?: string | null;
+            /** Recipe Id */
+            recipe_id?: string | null;
         };
         /** Body_api_mapping_plan_api_imports_mapping_plan_post */
         Body_api_mapping_plan_api_imports_mapping_plan_post: {
@@ -1904,6 +1983,14 @@ export interface components {
              * @default false
              */
             confirm: string;
+        };
+        /** Body_upload_broker_recipe_api_api_settings_recipes_post */
+        Body_upload_broker_recipe_api_api_settings_recipes_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
         };
         /**
          * BonusCreditPrefillDto
@@ -1953,6 +2040,63 @@ export interface components {
             value: string;
             /** Pct */
             pct: string;
+        };
+        /** BrokerRecipeDeleteResponse */
+        BrokerRecipeDeleteResponse: {
+            /**
+             * Deleted
+             * @default true
+             */
+            deleted: boolean;
+            /** Id */
+            id: string;
+        };
+        /** BrokerRecipeDto */
+        BrokerRecipeDto: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Broker */
+            broker: string;
+            /** Report Name */
+            report_name: string;
+            /**
+             * Status
+             * @description confirmed | community | unverified
+             */
+            status: string;
+            /**
+             * Source
+             * @description bundled | user
+             */
+            source: string;
+            /**
+             * File Kind
+             * @description csv | xlsx
+             */
+            file_kind: string;
+            /**
+             * Kind
+             * @description shares_etf | mutual_fund
+             */
+            kind: string;
+            /**
+             * Download Hint
+             * @default
+             */
+            download_hint: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Columns */
+            columns: string[];
+            /** Created At */
+            created_at?: string | null;
+        };
+        /** BrokerRecipeUpdateRequest */
+        BrokerRecipeUpdateRequest: {
+            /** Enabled */
+            enabled: boolean;
         };
         /** BulkDeleteEventsRequest */
         BulkDeleteEventsRequest: {
@@ -2365,6 +2509,37 @@ export interface components {
              * @default false
              */
             confirm_lost_edits: boolean;
+        };
+        /** ContributeRecipeRequest */
+        ContributeRecipeRequest: {
+            /** Broker */
+            broker: string;
+            /** Report Name */
+            report_name: string;
+            /**
+             * Download Hint
+             * @default
+             */
+            download_hint: string;
+        };
+        /** ContributeRecipeResponse */
+        ContributeRecipeResponse: {
+            /** Recipe Id */
+            recipe_id: string;
+            /** Recipe Filename */
+            recipe_filename: string;
+            /** Recipe Toml */
+            recipe_toml: string;
+            /** Sample Filename */
+            sample_filename: string;
+            /** Sample Mime Type */
+            sample_mime_type: string;
+            /** Sample Base64 */
+            sample_base64: string;
+            /** Sample Preview Text */
+            sample_preview_text: string;
+            /** Issue Url */
+            issue_url: string;
         };
         /** CorporateActionDto */
         CorporateActionDto: {
@@ -4193,7 +4368,7 @@ export interface components {
         /** ImportPreviewErrorResponse */
         ImportPreviewErrorResponse: {
             /** Detail */
-            detail: string | components["schemas"]["UnknownFileDto"] | components["schemas"]["CommitBlockedDto"] | components["schemas"]["PreviewOutdatedDto"] | components["schemas"]["MappingQuestionsDto"] | components["schemas"]["OwnerConflictDto"] | components["schemas"]["ColumnMappingSuggestedDto"];
+            detail: string | components["schemas"]["UnknownFileDto"] | components["schemas"]["CommitBlockedDto"] | components["schemas"]["PreviewOutdatedDto"] | components["schemas"]["MappingQuestionsDto"] | components["schemas"]["OwnerConflictDto"] | components["schemas"]["ColumnMappingSuggestedDto"] | components["schemas"]["RecipeAmbiguousDto"];
         };
         /** ImportPreviewResponse */
         ImportPreviewResponse: {
@@ -4266,6 +4441,8 @@ export interface components {
             column_mapping?: {
                 [key: string]: unknown;
             } | null;
+            /** @description Broker recipe used automatically or explicitly for this file, if any. */
+            recipe?: components["schemas"]["AppliedRecipeDto"] | null;
             /** @description Set by Read this file again: what undo+import shows and the saved starting choices. */
             reread?: components["schemas"]["RereadPreviewDto"] | null;
         };
@@ -6083,6 +6260,26 @@ export interface components {
              */
             statement_note?: string | null;
         };
+        /**
+         * RecipeAmbiguousDto
+         * @description Multiple enabled broker recipes match the file's exact raw headings.
+         */
+        RecipeAmbiguousDto: {
+            /**
+             * Code
+             * @default recipe_ambiguous
+             */
+            code: string;
+            /** Message */
+            message: string;
+            /** Recipes */
+            recipes: components["schemas"]["AppliedRecipeDto"][];
+            /**
+             * Can Match Columns
+             * @default true
+             */
+            can_match_columns: boolean;
+        };
         /** ReconcileAccountPartDto */
         ReconcileAccountPartDto: {
             /** Account Label */
@@ -7106,9 +7303,23 @@ export interface components {
             can_match_columns: boolean;
             /**
              * Mapping Missing
-             * @description Open questions of a saved column mapping that fits this file.
+             * @description Open questions of a saved column mapping or matched recipe that fits this file.
              */
             mapping_missing?: string[];
+            /**
+             * Mapping Errors
+             * @description Row-level parse errors from a matched recipe or saved column mapping.
+             */
+            mapping_errors?: string[];
+            /** @description Matched broker recipe when it still needs extra answers before preview. */
+            matched_recipe?: components["schemas"]["AppliedRecipeDto"] | null;
+            /**
+             * Recipe Mapping
+             * @description Prefilled column mapping from the matched recipe when extra answers are needed.
+             */
+            recipe_mapping?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * UnmatchedSaleDto
@@ -8900,6 +9111,41 @@ export interface operations {
             };
         };
     };
+    api_contribute_recipe_api_imports__import_file_id__contribute_recipe_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_file_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContributeRecipeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContributeRecipeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     api_reread_import_api_imports__import_file_id__reread_post: {
         parameters: {
             query?: never;
@@ -10208,6 +10454,125 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_broker_recipes_api_api_settings_recipes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerRecipeDto"][];
+                };
+            };
+        };
+    };
+    upload_broker_recipe_api_api_settings_recipes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_broker_recipe_api_api_settings_recipes_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerRecipeDto"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_broker_recipe_api_api_settings_recipes__recipe_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recipe_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerRecipeDeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_broker_recipe_api_api_settings_recipes__recipe_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recipe_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrokerRecipeUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerRecipeDto"];
                 };
             };
             /** @description Validation Error */
