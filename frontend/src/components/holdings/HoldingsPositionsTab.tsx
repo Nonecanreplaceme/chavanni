@@ -105,7 +105,7 @@ export const HoldingsPositionsTab: React.FC<{
                 <QualityBadge quality={h.quality} subject={h.name} compact />
               </div>
               <div className="text-[11px] text-[var(--cv-ink-muted)] font-mono-code">
-                {h.isin || h.ticker || (h.kind === "fixed_deposit" ? "Fixed Deposit" : h.kind.toUpperCase())}
+                {h.isin || h.ticker || (h.kind === "fixed_deposit" ? ["Fixed Deposit", !privacy && h.fd_reference_masked].filter(Boolean).join(" · ") : h.kind.toUpperCase())}
                 {h.sub_category ? ` · ${h.sub_category}` : ""}
               </div>
               {h.pending_bonus_note && (
@@ -551,7 +551,7 @@ export const HoldingsPositionsTab: React.FC<{
                               {h.name}
                             </div>
                             <div className="text-[11px] text-[var(--cv-ink-muted)] font-mono-code break-all">
-                              {h.isin || h.ticker || (h.kind === "fixed_deposit" ? "Fixed Deposit" : h.kind.toUpperCase())}
+                              {h.isin || h.ticker || (h.kind === "fixed_deposit" ? ["Fixed Deposit", !privacy && h.fd_reference_masked].filter(Boolean).join(" · ") : h.kind.toUpperCase())}
                               {h.sub_category ? ` · ${h.sub_category}` : ""}
                             </div>
                           </div>

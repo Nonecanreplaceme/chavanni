@@ -42,14 +42,16 @@ Removing a holding from Holdings does not make a later file re-add it. Tick **Ig
 
 **Add manual transaction or asset** records buys, sells, opening balances, dividends, interest, splits, bonuses, EPF/PPF deposits and withdrawals, SGB issues, transfers, and stated balances. Forms show only event types valid for the chosen asset kind. Numbers use plain ASCII decimals; dates are `YYYY-MM-DD` and not in the future (IST).
 
-**Fixed deposits:** Select **Fixed Deposit** and give each deposit a distinct name, such as `Example Bank FD 1`. Use the same name and account for its later entries. Record the original principal as `CONTRIBUTION`, interest retained in the deposit as `INTEREST`, and money taken out on the withdrawal date as `WITHDRAWAL`. At maturity, record any final interest credit separately, then withdraw the full recorded balance. Holdings uses the recorded balance. This workflow covers cumulative deposits with known principal, credited interest and withdrawals.
+**Fixed deposits:** Select **Fixed Deposit**. Enter the optional FD account or receipt reference to distinguish deposits under the same bank account. Use the same owner and account for later entries. Give each deposit without a reference a distinct name. Record the principal as `CONTRIBUTION`, interest retained in the deposit as `INTEREST`, and money taken out as `WITHDRAWAL`. At maturity, record any final interest credit separately, then withdraw the recorded balance.
 
-To import these movements, use **Chavanni CSV** with `kind=fixed_deposit`, an explicit INR `amount` and blank ISIN and ticker fields. Quantity and price can be left blank or set to `1`.
+Open the holding to see recorded principal, credited interest, withdrawals, and the current balance. **Edit FD details** adds a reference to a deposit already in the ledger and saves its optional annual rate and maturity date. Recorded movements determine the balance. If entries from two deposits were recorded together, use **Assign transactions** to select the movements for a new deposit, review the split, and confirm it.
+
+For **Chavanni CSV**, add the optional `fd_reference` column and use the same reference and bank account on each row. Keep leading zeros in the reference. Use `kind=fixed_deposit`, an explicit INR `amount`, and blank ISIN and ticker fields. Quantity and price can be blank or set to `1`. An updated file can include previous entries. The preview skips exact matches and flags changed same-day amounts for review.
 
 ```csv
-account,pan,kind,name,event_type,trade_date,amount
-Example Bank,ABCDE1234F,fixed_deposit,Example Bank FD 1,CONTRIBUTION,2026-04-10,100000.00
-Example Bank,ABCDE1234F,fixed_deposit,Example Bank FD 1,INTEREST,2026-07-10,1750.00
+account,pan,kind,name,event_type,trade_date,amount,fd_reference
+Example Bank,ABCDE1234F,fixed_deposit,Example Bank FD 1,CONTRIBUTION,2026-04-10,100000.00,FD-0001
+Example Bank,ABCDE1234F,fixed_deposit,Example Bank FD 1,INTEREST,2026-07-10,1750.00,FD-0001
 ```
 
 If an entry, edit, or delete would leave a sale larger than the recorded holdings on that date, the app shows the shortfall and asks for confirmation. You can store it anyway and import the missing purchase later. Each open form uses an idempotency key, so retrying a save after a lost connection is safe.

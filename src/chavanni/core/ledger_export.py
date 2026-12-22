@@ -568,7 +568,8 @@ def _parse_manifest(zf: zipfile.ZipFile) -> tuple[int, str, str, int, int]:
             f"The ledger archive was written for schema version {schema_version}, which is newer "
             f"than this version of Chavanni supports ({SCHEMA_VERSION}). Nothing was saved."
         )
-    if schema_version != SCHEMA_VERSION:
+    # Schema 2 adds a user-action kind but keeps the archive tables and columns of schema 1.
+    if schema_version not in (1, SCHEMA_VERSION):
         raise IngestionError(
             f"The ledger archive was written for schema version {schema_version}; this version "
             f"reads schema version {SCHEMA_VERSION}. Export it again with this version. Nothing was saved."
