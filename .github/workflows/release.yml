@@ -84,9 +84,14 @@ jobs:
           print(f"CHANGELOG.md has release highlights for {expected}.")
           PY
 
+  ci:
+    name: Run CI
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+
   image:
     name: Publish public GHCR image
-    needs: verify
+    needs: [verify, ci]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -688,7 +693,7 @@ jobs:
 
   release:
     name: Create GitHub Release
-    needs: [verify, image, macos-arm64, linux-x86_64]
+    needs: [verify, ci, image, macos-arm64, linux-x86_64]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -56,11 +56,12 @@ git push origin v0.4.0
 Pushing a `vMAJOR.MINOR.PATCH` tag runs `.github/workflows/release.yml`, which:
 
 1. Refuses unless the tag matches all version declarations and `CHANGELOG.md` has a bulleted section for that version.
-2. Builds and pushes a multi-arch (`linux/amd64`, `linux/arm64`) image to `ghcr.io/shantanugoel/chavanni`, tagged with version, `MAJOR.MINOR`, and `latest` (prerelease tags skip `latest`), and verifies anonymous pullability.
-3. Builds, signs/notarizes, and smoke-tests the macOS arm64 DMG (`Chavanni-<version>-macos-arm64.dmg`) and builds/smoke-tests the Linux x86_64 `.deb` and `.tar.gz` packages.
-4. Creates the GitHub Release with that version's changelog highlights, container pull command, desktop artifacts, and `SHA256SUMS.txt`.
+2. Runs the full `CI` workflow (`.github/workflows/ci.yml`) on the tagged commit in parallel with desktop builds, gating GHCR image publishing and the final GitHub Release on CI passing.
+3. Builds and pushes a multi-arch (`linux/amd64`, `linux/arm64`) image to `ghcr.io/shantanugoel/chavanni`, tagged with version, `MAJOR.MINOR`, and `latest` (prerelease tags skip `latest`), and verifies anonymous pullability.
+4. Builds, signs/notarizes, and smoke-tests the macOS arm64 DMG (`Chavanni-<version>-macos-arm64.dmg`) and builds/smoke-tests the Linux x86_64 `.deb` and `.tar.gz` packages.
+5. Creates the GitHub Release with that version's changelog highlights, container pull command, desktop artifacts, and `SHA256SUMS.txt`.
 
-A failed verification, image, or desktop packaging job stops the release before the GitHub Release is created.
+A failed verification, CI, image, or desktop packaging job stops the release before the GitHub Release is created.
 
 ### Desktop packaging
 
