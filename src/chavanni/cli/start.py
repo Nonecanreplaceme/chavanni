@@ -11,10 +11,12 @@ import http.client
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -23,12 +25,16 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 
+from chavanni import __version__
+from chavanni.core.clock import now_ist
 from chavanni.core.config import Config
-from chavanni.core.db.connect import connect_rw
-from chavanni.core.db.migrate import migrate
+from chavanni.core.db.backup import BackupError, write_checked_backup
+from chavanni.core.db.connect import connect_rw, write_tx
+from chavanni.core.db.migrate import inspect_database, migrate
 from chavanni.core.log_redaction import uvicorn_log_config
 from chavanni.core.permissions import PRIVATE_FILE_MODE, ensure_private_dir
 from chavanni.web.app import create_app
@@ -51,6 +57,8 @@ from chavanni.web.runtime_state import (
 log = logging.getLogger(__name__)
 
 DEFAULT_START_PORT = 8765
+LAST_STARTED_VERSION_KEY = "_last_started_version"
+PRE_UPGRADE_DIRNAME = "pre-upgrade"
 _IPV6_UNAVAILABLE_ERRNOS = frozenset(
     {errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL, errno.EPROTONOSUPPORT}
 )
@@ -59,6 +67,121 @@ _EPHEMERAL_BIND_ATTEMPTS = 10
 
 class StartError(RuntimeError):
     """Raised when `chavanni start` cannot start or reopen cleanly."""
+
+
+class _StatusEmitter:
+    """Single-line NDJSON writer for `--status-fd` launcher events."""
+
+    def __init__(self, status_fd: int | None) -> None:
+        self._fd = status_fd
+        self._closed = status_fd is None
+
+    def emit(self, payload: dict[str, Any]) -> None:
+        if self._fd is None or self._closed:
+            return
+        raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+        view = memoryview(raw)
+        written = 0
+        try:
+            while written < len(raw):
+                n = os.write(self._fd, view[written:])
+                if n <= 0:
+                    break
+                written += n
+        except OSError:
+            self.close()
+
+    def close(self) -> None:
+        if self._fd is None or self._closed:
+            return
+        self._closed = True
+        with contextlib.suppress(OSError):
+            os.close(self._fd)
+
+
+def emit_status_error(status_fd: int | None, message: str) -> None:
+    """Emit a single `error` NDJSON event to `--status-fd` and close it."""
+    emitter = _StatusEmitter(status_fd)
+    try:
+        emitter.emit({"event": "error", "message": message})
+    finally:
+        emitter.close()
+
+
+def _safe_version_label(version: str | None) -> str:
+    raw = (version or "").strip()
+    if not raw:
+        return "unknown"
+    cleaned = re.sub(r"[^0-9A-Za-z._-]+", "_", raw).strip("._-")
+    return cleaned or "unknown"
+
+
+def _store_started_version(conn: sqlite3.Connection, version: str) -> None:
+    now_iso = datetime.now(UTC).isoformat()
+    with write_tx(conn):
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = excluded.updated_at
+            """,
+            (LAST_STARTED_VERSION_KEY, version, now_iso),
+        )
+
+
+def ensure_upgrade_backup(
+    cfg: Config,
+    *,
+    is_new_db: bool,
+    migration_backed_up: bool,
+    current_version: str = __version__,
+) -> Path | None:
+    """Write a checked pre-upgrade backup when the app version changes on an existing DB."""
+    conn = connect_rw(cfg.db_path)
+    try:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            (LAST_STARTED_VERSION_KEY,),
+        ).fetchone()
+        stored_version = (
+            str(row[0]).strip() if row is not None and row[0] is not None else None
+        ) or None
+
+        if is_new_db:
+            _store_started_version(conn, current_version)
+            return None
+
+        if stored_version == current_version:
+            return None
+
+        backup_path: Path | None = None
+        if not migration_backed_up:
+            pre_upgrade_dir = cfg.backups_dir / PRE_UPGRADE_DIRNAME
+            old_label = _safe_version_label(stored_version)
+            new_label = _safe_version_label(current_version)
+            stamp = now_ist().strftime("%Y%m%dT%H%M%S")
+            try:
+                ensure_private_dir(pre_upgrade_dir)
+                base = pre_upgrade_dir / f"chavanni-v{old_label}-to-v{new_label}-{stamp}.db"
+                target = base
+                suffix = 1
+                while target.exists():
+                    suffix += 1
+                    target = base.with_name(f"{base.stem}-{suffix}{base.suffix}")
+                write_checked_backup(conn, target)
+                backup_path = target
+            except (OSError, sqlite3.Error, BackupError, RuntimeError) as exc:
+                raise StartError(
+                    f"Could not write pre-upgrade backup before starting Chavanni "
+                    f"v{current_version}: {exc}"
+                ) from exc
+
+        _store_started_version(conn, current_version)
+        return backup_path
+    finally:
+        conn.close()
 
 
 def has_gui_session() -> bool:
@@ -381,8 +504,33 @@ def run_start_command(
     port: int | None = None,
     log_file: Path | None = None,
     no_browser: bool = False,
+    status_fd: int | None = None,
 ) -> int:
     """Run `chavanni start` (or reopen an already-running local start instance)."""
+    emitter = _StatusEmitter(status_fd)
+    try:
+        return _run_start_command_inner(
+            cfg,
+            port=port,
+            log_file=log_file,
+            no_browser=no_browser,
+            emitter=emitter,
+        )
+    except Exception as exc:
+        emitter.emit({"event": "error", "message": str(exc)})
+        raise
+    finally:
+        emitter.close()
+
+
+def _run_start_command_inner(
+    cfg: Config,
+    *,
+    port: int | None = None,
+    log_file: Path | None = None,
+    no_browser: bool = False,
+    emitter: _StatusEmitter,
+) -> int:
     check_frontend_built()
     if not no_browser and not has_gui_session():
         raise StartError(
@@ -405,6 +553,15 @@ def run_start_command(
                 record = _wait_for_ready_record(cfg, record)
             if verify_running_start_instance(record, cfg=cfg):
                 url = f"http://{LOCAL_START_HOST}:{record.port}"
+                emitter.emit(
+                    {
+                        "event": "reopened",
+                        "url": url,
+                        "port": record.port,
+                        "pid": record.pid,
+                        "data_dir": str(cfg.data_dir),
+                    }
+                )
                 if no_browser:
                     print(f"Chavanni is already running at {url}", flush=True)
                     return 0
@@ -484,7 +641,27 @@ def run_start_command(
         )
         heartbeat.start()
 
-        migrate(cfg.db_path)
+        emitter.emit(
+            {
+                "event": "starting",
+                "pid": os.getpid(),
+                "data_dir": str(cfg.data_dir),
+                "config_dir": str(cfg.config_dir),
+                "version": __version__,
+            }
+        )
+
+        db_info = inspect_database(cfg.db_path)
+        was_new = db_info.is_new
+        used_backups: list[Path] = []
+        migrate(cfg.db_path, used_backup=used_backups)
+        upgrade_backup = ensure_upgrade_backup(
+            cfg,
+            is_new_db=was_new,
+            migration_backed_up=bool(used_backups),
+            current_version=__version__,
+        )
+
         chosen_port, sockets, fell_back = bind_loopback_sockets(port)
         if fell_back:
             print(
@@ -541,6 +718,17 @@ def run_start_command(
                 chosen_port,
             )
             print(f"Chavanni ready at {url}", flush=True)
+            emitter.emit(
+                {
+                    "event": "ready",
+                    "url": url,
+                    "port": chosen_port,
+                    "pid": os.getpid(),
+                    "instance_id": instance_id,
+                    "data_dir": str(cfg.data_dir),
+                    "upgrade_backup": str(upgrade_backup) if upgrade_backup else None,
+                }
+            )
             if not no_browser:
                 _mint_and_open_browser(cfg, instance_id=instance_id, url=url)
 

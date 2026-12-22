@@ -1127,6 +1127,15 @@ export const App: React.FC = () => {
               selectedPeriod={selectedPeriod}
               onSelectPeriod={setSelectedPeriod}
               sampleMode={dataMode === "sample"}
+              launchMode={auth.launch_mode ?? "web"}
+              onOpenBackups={() => {
+                setSettingsSubTabRequest("system");
+                setSettingsAccountRequest(null);
+                setSettingsInstrumentRequest(null);
+                setSelectedInstrumentId(null);
+                setManualPanelOpen(false);
+                setTab("settings");
+              }}
               onOpenManual={() => {
                 setTab("holdings");
                 setSelectedInstrumentId(null);
