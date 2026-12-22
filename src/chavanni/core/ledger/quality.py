@@ -24,6 +24,7 @@ from datetime import date
 from decimal import Decimal
 
 from chavanni.core.config import DEFAULT_STALENESS_DAYS
+from chavanni.core.ledger.cash import CASH_LEDGER_KINDS, FIXED_DEPOSIT_KIND
 from chavanni.core.ledger.fmv_2018 import unverified_rule_note
 
 COST_UNKNOWN = "cost_unknown"
@@ -54,6 +55,8 @@ GIFT_MATCH_AMBIGUOUS = "gift_match_ambiguous"
 CUSTOM_ASSET_TAX_UNSUPPORTED = "custom_asset_tax_unsupported"
 # A custom asset's latest price is from an earlier date than today.
 CUSTOM_PRICE_OLD = "custom_price_old"
+# An open fixed deposit has passed maturity or has no interest recorded in over a year.
+FD_BALANCE_ESTIMATED = "fd_balance_estimated"
 
 # Keys in `ledger_events.detail`.
 COST_KNOWN_KEY = "cost_known"
@@ -299,6 +302,7 @@ RETURN_LEFT_OUT_LABELS = {
     CORPORATE_ACTION_SIDE: "a merger, demerger or ISIN change is counted on one side only",
     NPS_SCHEME_CHANGE: "units moved between NPS schemes",
     PROVIDENT_INVESTED_UNKNOWN: "a provident fund stated balance does not match its rows",
+    FD_BALANCE_ESTIMATED: "a fixed deposit has passed maturity or is missing recent interest",
     GIFT_MATCH_AMBIGUOUS: "a transfer between family members could not be matched clearly",
 }
 # Reasons that also leave an instrument out of TWR: the units left without a value, or with no
@@ -311,6 +315,7 @@ TWR_LEFT_OUT_REASONS = frozenset(
         UNMATCHED_DISPOSAL,
         CORPORATE_ACTION_SIDE,
         PROVIDENT_INVESTED_UNKNOWN,
+        FD_BALANCE_ESTIMATED,
         GIFT_MATCH_AMBIGUOUS,
     }
 )
@@ -675,6 +680,14 @@ _REASON_SPECS: dict[str, ReasonSpec] = {
         None,
         None,
     ),
+    FD_BALANCE_ESTIMATED: ReasonSpec(
+        FD_BALANCE_ESTIMATED,
+        "FD balance may be outdated",
+        "This fixed deposit has passed its maturity date or has no interest recorded in the last year. Record credited interest or maturity withdrawal.",
+        ESTIMATED,
+        "/holdings",
+        "Open fixed deposit",
+    ),
     NPS_SCHEME_CHANGE: ReasonSpec(
         NPS_SCHEME_CHANGE,
         "Units moved between NPS schemes",
@@ -904,6 +917,7 @@ REASON_ORDER: tuple[str, ...] = (
     UNITS_MISMATCH,
     PRICE_STALE,
     CUSTOM_PRICE_OLD,
+    FD_BALANCE_ESTIMATED,
     CLASSIFICATION_GUESSED,
     HOLDING_PERIOD_UNVERIFIED,
     DEMAT_LINK_UNVERIFIED,
@@ -942,6 +956,7 @@ _NET_VALUE_CODES = frozenset(
         PRICE_MISSING,
         PRICE_STALE,
         CUSTOM_PRICE_OLD,
+        FD_BALANCE_ESTIMATED,
         UNITS_MISMATCH,
         POSSIBLE_DOUBLE_COUNT,
         SGB_PRICE_ESTIMATED,
@@ -960,6 +975,7 @@ _GAIN_CODES = frozenset(
         PRICE_MISSING,
         PRICE_STALE,
         CUSTOM_PRICE_OLD,
+        FD_BALANCE_ESTIMATED,
         UNITS_MISMATCH,
         POSSIBLE_DOUBLE_COUNT,
         BONUS_STRIPPING,
@@ -993,10 +1009,10 @@ _TAX_CODES = _REALIZED_CODES | frozenset(
     }
 )
 _XIRR_CODES = frozenset(RETURN_LEFT_OUT_LABELS) | frozenset(
-    {PRICE_STALE, CUSTOM_PRICE_OLD, UNITS_MISMATCH, SGB_PRICE_ESTIMATED}
+    {PRICE_STALE, CUSTOM_PRICE_OLD, FD_BALANCE_ESTIMATED, UNITS_MISMATCH, SGB_PRICE_ESTIMATED}
 )
 _TWR_CODES = frozenset(TWR_LEFT_OUT_REASONS) | frozenset(
-    {COST_UNKNOWN, PRICE_STALE, CUSTOM_PRICE_OLD, UNITS_MISMATCH, SGB_PRICE_ESTIMATED}
+    {COST_UNKNOWN, PRICE_STALE, CUSTOM_PRICE_OLD, FD_BALANCE_ESTIMATED, UNITS_MISMATCH, SGB_PRICE_ESTIMATED}
 )
 FIGURE_REASON_CODES: dict[str, frozenset[str]] = {
     "net_worth": _NET_VALUE_CODES,
@@ -1500,8 +1516,8 @@ PRICE_STALE_KIND_KEY: dict[str, str] = {
     "etf": "nse_bhavcopy",
     "sgb": "nse_bhavcopy",
 }
-# Instruments valued from the ledger itself (EPF/PPF/custom valuation) have no feed price.
-_LEDGER_VALUED_KINDS = frozenset({"epf", "ppf", "benchmark"})
+# Instruments valued from the ledger itself have no feed price.
+_LEDGER_VALUED_KINDS = CASH_LEDGER_KINDS | {"benchmark"}
 
 
 def price_stale_days(
@@ -1873,7 +1889,7 @@ def event_quality(ledger, ev, *, pan_id: str | None = None, replay=None) -> Qual
     inst = ledger.instruments.get(ev.instrument_id)
     if (
         inst is not None
-        and inst.kind in ("epf", "ppf")
+        and inst.kind in CASH_LEDGER_KINDS
         and ev.event_type == "WITHDRAWAL"
     ):
         if replay is None:
@@ -1884,7 +1900,7 @@ def event_quality(ledger, ev, *, pan_id: str | None = None, replay=None) -> Qual
         if state is not None and ev.id in state.over_withdrawn_event_ids:
             reasons.append(
                 make_reason(
-                    PROVIDENT_INVESTED_UNKNOWN,
+                    COST_UNKNOWN if inst.kind == FIXED_DEPOSIT_KIND else PROVIDENT_INVESTED_UNKNOWN,
                     value=None,
                     detail=(
                         "This withdrawal is more than the balance on its date, so invested "
@@ -2543,6 +2559,20 @@ def holding_quality(
     else:
         if kind == "custom" and price_date is not None and price_date < ledger.as_of:
             reasons.append(make_reason(CUSTOM_PRICE_OLD, value=market_value))
+        elif kind == FIXED_DEPOSIT_KIND:
+            from chavanni.core.ledger.fixed_deposits import fd_balance_estimate_reason
+
+            fd_detail = fd_balance_estimate_reason(ledger, h.instrument_id, pan=pan)
+            if fd_detail is not None:
+                reasons.append(
+                    make_reason(
+                        FD_BALANCE_ESTIMATED,
+                        value=market_value,
+                        detail=fd_detail,
+                        link_path=f"/holdings?instrument={h.instrument_id}",
+                        link_label="Open fixed deposit",
+                    )
+                )
         elif (
             price is not None
             and price_date is not None

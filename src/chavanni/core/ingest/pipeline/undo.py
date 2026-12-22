@@ -582,7 +582,12 @@ class _Replay:
         if not keep and not snapshots and not has_account_lists:
             return
         parsed = dataclasses.replace(
-            full, events=[full.events[i] for i in keep], snapshots=snapshots
+            full, events=[full.events[i] for i in keep], snapshots=snapshots,
+            instruments={
+                key: dataclasses.replace(inst, fd_instrument_id=ids[key])
+                if inst.kind == "fixed_deposit" and ids[key] in self.scope else inst
+                for key, inst in full.instruments.items()
+            },
         )
         file_row = self.db.execute(
             "SELECT sha256, filename FROM import_files WHERE id = ?", (c.import_file_id,)

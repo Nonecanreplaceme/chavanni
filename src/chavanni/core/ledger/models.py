@@ -10,6 +10,7 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Any, NamedTuple
 
+from chavanni.core.ledger.cash import FIXED_DEPOSIT_KIND
 from chavanni.core.ledger.quality import (
     COST_UNKNOWN,
     DEMAT_LINK_UNVERIFIED,
@@ -188,6 +189,8 @@ def classify_asset_label(
     the fund holds, so it is never used to call a fund debt.
     """
     text = f"{category or ''} {sub_category or ''} {name} {ticker or ''}".lower()
+    if kind == FIXED_DEPOSIT_KIND:
+        return "Fixed Deposits"
     if kind in ("epf", "ppf"):
         return "Provident & Fixed (EPF/PPF)"
     if kind == "nps":
@@ -302,7 +305,7 @@ def is_demat_security(instrument: object) -> bool:
 @dataclass(frozen=True, slots=True)
 class Instrument:
     id: int
-    kind: str  # mutual_fund | equity | etf | sgb | epf | ppf | custom | benchmark
+    kind: str
     isin: str | None
     amfi_code: str | None
     ticker: str | None
@@ -751,7 +754,7 @@ class FyInterestSplit(NamedTuple):
 
 @dataclass(slots=True)
 class CashBalanceState:
-    """Tracks EPF/PPF/manual valuation balance buckets."""
+    """Tracks the value and recorded cash movements of a balance-based holding."""
 
     account_id: int
     instrument_id: int

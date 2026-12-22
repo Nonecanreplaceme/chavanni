@@ -26,6 +26,7 @@ from chavanni.core.ingest.depository import (
 from chavanni.core.ingest.models import (
     GroupSnapshot,
     ImportResult,
+    IngestionError,
     ParsedAccount,
     ParsedEvent,
     ParsedInstrument,
@@ -174,7 +175,23 @@ def commit_blockers(
     return missing
 
 
-def _find_existing_instrument(conn: sqlite3.Connection, inst: ParsedInstrument) -> sqlite3.Row | None:
+def _find_existing_instrument(
+    conn: sqlite3.Connection, inst: ParsedInstrument, fd_account_id: int | None = None,
+) -> sqlite3.Row | None:
+    if inst.kind == "fixed_deposit":
+        if inst.fd_instrument_id is not None:
+            return conn.execute(
+                "SELECT * FROM instruments WHERE id = ? AND kind = 'fixed_deposit'",
+                (inst.fd_instrument_id,),
+            ).fetchone()
+        from chavanni.core.ledger.fixed_deposits import deposit_terms, find_deposit
+
+        try:
+            return find_deposit(
+                conn, fd_account_id, inst.name, deposit_terms(inst.metadata).get("reference", ""),
+            )
+        except ValueError as exc:
+            raise IngestionError(str(exc)) from exc
     if inst.kind == "nps":
         from chavanni.core.nps import nps_details_from_metadata
 

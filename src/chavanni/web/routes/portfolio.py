@@ -30,6 +30,7 @@ from chavanni.core.ingest.accounts import normalize_account_name
 from chavanni.core.ingest.instrument_kind import kind_for_isin
 from chavanni.core.ingest.models import IngestionError
 from chavanni.core.ledger import corporate_actions as corp_actions
+from chavanni.core.ledger.cash import FIXED_DEPOSIT_KIND, validate_fixed_deposit_event
 from chavanni.core.ledger.engine import (
     compute_holdings,
     compute_reconcile,
@@ -38,6 +39,17 @@ from chavanni.core.ledger.engine import (
     held_instrument_ids,
     indian_fy,
     load_ledger,
+)
+from chavanni.core.ledger.fixed_deposits import (
+    create_deposit,
+    deposit_for_account,
+    deposit_terms,
+    earliest_deposit_date,
+    find_deposit,
+    fixed_deposit_terms,
+    masked_reference,
+    set_deposit_terms,
+    validate_maturity_date,
 )
 from chavanni.core.ledger.fmv_2018 import USER_SOURCE as FMV_USER_SOURCE
 from chavanni.core.ledger.fmv_2018 import (
@@ -156,6 +168,9 @@ from chavanni.web.schemas import (
     DataHealthResponse,
     DeleteEventRequest,
     EventUpdateRequest,
+    FixedDepositChangeResponse,
+    FixedDepositDto,
+    FixedDepositTermsRequest,
     HoldingDetailResponse,
     HoldingDto,
     HoldingsSummaryResponse,
@@ -187,7 +202,9 @@ notes_router = APIRouter()
 search_router = APIRouter()
 
 _PAN_RE = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
-_ALLOWED_MANUAL_KINDS = frozenset({"equity", "etf", "mutual_fund", "sgb", "epf", "ppf", "custom", "nps"})
+_ALLOWED_MANUAL_KINDS = frozenset(
+    {"equity", "etf", "mutual_fund", "sgb", "epf", "ppf", "custom", "nps", FIXED_DEPOSIT_KIND}
+)
 _ALLOWED_MANUAL_EVENTS = frozenset(
     {
         "OPENING_LOT",
@@ -898,6 +915,7 @@ def get_holding_detail(
                 pan=pan or None,
                 staleness_days=staleness,
             ),
+            fixed_deposits=_fixed_deposit_details(ledger, rep, instrument_id, pan),
             lots=lots_out,
             events=evs_out,
             price_history=px_hist,
@@ -914,6 +932,70 @@ def get_holding_detail(
         )
 
     return ledger_cache.derived(ledger, key, build, key_check=key_check)
+
+
+def _fixed_deposit_details(ledger, replay, instrument_id: int, pan: str | None) -> list[FixedDepositDto]:
+    instrument = ledger.instruments[instrument_id]
+    if instrument.kind != FIXED_DEPOSIT_KIND:
+        return []
+    terms = deposit_terms(instrument.metadata)
+    withdrawals: dict[int, Decimal] = {}
+    for ev in ledger.listed_events:
+        if ev.instrument_id != instrument_id:
+            continue
+        if ev.event_type == "WITHDRAWAL":
+            withdrawals[ev.account_id] = withdrawals.get(ev.account_id, ZERO) + ev.amount
+    return [
+        FixedDepositDto(
+            account_id=account_id,
+            account_label=format_account_label(acc.institution, acc.external_id, acc.kind),
+            reference_masked=masked_reference(terms.get("reference", "")),
+            rate_pct=terms.get("rate_pct"),
+            maturity_date=terms.get("maturity_date"),
+            principal=format_event_decimal(state.total_contributions, 2) if state.total_contributions else None,
+            interest_credited=format_event_decimal(state.taxable_interest, 2),
+            withdrawals=format_event_decimal(withdrawals.get(account_id, ZERO), 2),
+            balance=format_event_decimal(state.balance, 2),
+        )
+        for (account_id, iid), state in replay.cash_balances.items()
+        if iid == instrument_id
+        and (acc := ledger.accounts.get(account_id)) is not None
+        and (not pan or acc.owner_pan == pan)
+    ]
+
+
+@router.patch(
+    "/api/fixed-deposits/{instrument_id}",
+    response_model=FixedDepositChangeResponse,
+    tags=["portfolio"],
+)
+def update_fixed_deposit(
+    instrument_id: SqliteId, body: FixedDepositTermsRequest, request: Request, conn: DbDep,
+) -> FixedDepositChangeResponse:
+    require_full_session(request, conn, get_config(request))
+    try:
+        with write_tx(conn):
+            instrument = deposit_for_account(conn, body.account_id, instrument_id)
+            previous = deposit_terms(instrument["metadata"])
+            values = {**previous, **body.model_dump(exclude_unset=True)}
+            terms = fixed_deposit_terms(
+                values.get("reference"), values.get("rate_pct"), values.get("maturity_date")
+            )
+            validate_maturity_date(
+                terms.get("maturity_date"),
+                earliest_deposit_date(conn, body.account_id, instrument_id),
+            )
+            existing = find_deposit(conn, body.account_id, instrument["name"], terms["reference"])
+            if existing is not None and int(existing["id"]) != instrument_id:
+                raise ValueError(
+                    "A deposit with this reference or unnumbered name already exists in this account."
+                )
+            set_deposit_terms(conn, instrument, terms)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return FixedDepositChangeResponse(instrument_id=instrument_id)
 
 
 @router.patch(
@@ -1368,7 +1450,13 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
         save_key = clean_save_key(body.save_key)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    save_fp = fingerprint_request_body(body) if save_key else None
+    # A legacy retry without FD fields keeps its original request fingerprint.
+    empty_fd_fields = {
+        name
+        for name in ("fd_reference", "fd_rate_pct", "fd_maturity_date", "fd_instrument_id")
+        if not getattr(body, name)
+    }
+    save_fp = fingerprint_request_body(body, omit=empty_fd_fields) if save_key else None
     now = datetime.now(UTC).isoformat()
     pan = body.pan.strip().upper()
     if not _PAN_RE.match(pan):
@@ -1388,10 +1476,18 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
     raw_name = str(body.name or "").strip()
     raw_isin = clean_isin(body.isin) if body.isin else None
     raw_ticker = str(body.ticker or "").strip().upper() or None
+    if kind != FIXED_DEPOSIT_KIND and (
+        body.fd_reference or body.fd_rate_pct or body.fd_maturity_date or body.fd_instrument_id
+    ):
+        raise HTTPException(status_code=400, detail="FD details apply only to fixed deposits.")
+    if kind == FIXED_DEPOSIT_KIND and (raw_isin or raw_ticker):
+        raise HTTPException(
+            status_code=400, detail="Use a name for the fixed deposit and leave ISIN and ticker blank."
+        )
     existing_inst_id: int | None = None
     existing_inst_row = None
     try:
-        if kind != "nps":
+        if kind not in ("nps", FIXED_DEPOSIT_KIND):
             if raw_isin:
                 existing_inst_row = resolve_isin_row(conn, raw_isin)
             if existing_inst_row is None and raw_ticker and not raw_isin:
@@ -1517,6 +1613,10 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
         else:
             px_d = parse_event_decimal("price", body.price)
         fees_d = parse_event_decimal("fees", body.fees.strip() or "0")
+        if kind == FIXED_DEPOSIT_KIND:
+            validate_fixed_deposit_event(
+                ev_type, amount=amt_d, fees=fees_d, quantity=qty_d, price=px_d
+            )
         validate_event_values(ev_type, qty_d, px_d, amt_d)
         if kind == "nps":
             from chavanni.core.nps import (
@@ -1639,51 +1739,78 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
                 assert acc_row is not None
                 acc_id = int(acc_row["id"])
 
-                inst = None
-                if existing_inst_id is not None:
-                    inst = conn.execute(
-                        "SELECT id FROM instruments WHERE id = ?", (existing_inst_id,)
-                    ).fetchone()
-                if inst is None and isin_value:
-                    inst = resolve_isin_row(conn, isin_value)
-                if inst is None and ticker_value and not isin_value:
-                    inst = _find_instrument_by_ticker(conn, ticker_value, kind)
-                if inst is None and not isin_value and not ticker_value:
-                    # Manual EPF/PPF/custom entries have no ISIN or ticker; reuse the same
-                    # unnamed-identifier instrument by kind and name so later contributions and
-                    # interest land on the same fund.
-                    inst = conn.execute(
-                        "SELECT id FROM instruments WHERE kind = ? AND lower(name) = lower(?) "
-                        "AND isin IS NULL AND ticker IS NULL",
-                        (kind, inst_name),
-                    ).fetchone()
-                if inst is None:
-                    if isin_value:
-                        if not valid_isin_format(isin_value):
-                            raise ValueError(
-                                "ISIN must be 12 letters or digits (for example INE040A01034)."
-                            )
-                        if not valid_isin_check_digit(isin_value):
-                            raise ValueError(
-                                "ISIN has a wrong check digit. Check the ISIN and try again."
-                            )
-                    inst_id = int(
-                        conn.execute(
-                            """
-                            INSERT INTO instruments (kind, isin, ticker, exchange, name, currency)
-                            VALUES (?, ?, ?, ?, ?, 'INR')
-                            """,
-                            (
-                                kind,
-                                isin_value,
-                                ticker_value,
-                                "NSE" if kind in ("equity", "etf", "sgb") else None,
-                                inst_name,
-                            ),
-                        ).lastrowid
+                if kind == FIXED_DEPOSIT_KIND:
+                    terms = fixed_deposit_terms(
+                        body.fd_reference, body.fd_rate_pct, body.fd_maturity_date
                     )
+                    if body.fd_instrument_id is not None:
+                        inst = deposit_for_account(conn, acc_id, body.fd_instrument_id)
+                        if terms["reference"] and terms["reference"] != deposit_terms(inst["metadata"]).get("reference"):
+                            raise ValueError("The FD reference does not match the selected deposit.")
+                    else:
+                        inst = find_deposit(conn, acc_id, inst_name, terms["reference"])
+                    if inst is not None:
+                        inst_id = int(inst["id"])
+                        earliest = earliest_deposit_date(conn, acc_id, inst_id)
+                        first_day = min(earliest, trade_d) if earliest is not None else trade_d
+                        if body.fd_rate_pct or body.fd_maturity_date:
+                            previous = deposit_terms(inst["metadata"])
+                            merged = fixed_deposit_terms(
+                                previous.get("reference"),
+                                body.fd_rate_pct if body.fd_rate_pct else previous.get("rate_pct"),
+                                body.fd_maturity_date if body.fd_maturity_date else previous.get("maturity_date"),
+                            )
+                            validate_maturity_date(merged.get("maturity_date"), first_day)
+                            set_deposit_terms(conn, inst, merged)
+                    else:
+                        validate_maturity_date(terms.get("maturity_date"), trade_d)
+                        inst_id = create_deposit(conn, inst_name, terms)
                 else:
-                    inst_id = int(inst["id"])
+                    inst = None
+                    if existing_inst_id is not None:
+                        inst = conn.execute(
+                            "SELECT id FROM instruments WHERE id = ?", (existing_inst_id,)
+                        ).fetchone()
+                    if inst is None and isin_value:
+                        inst = resolve_isin_row(conn, isin_value)
+                    if inst is None and ticker_value and not isin_value:
+                        inst = _find_instrument_by_ticker(conn, ticker_value, kind)
+                    if inst is None and not isin_value and not ticker_value:
+                        # For manual entries without an ISIN or ticker, reuse the same
+                        # unnamed-identifier instrument by kind and name so later contributions and
+                        # interest land on the same fund.
+                        inst = conn.execute(
+                            "SELECT id FROM instruments WHERE kind = ? AND lower(name) = lower(?) "
+                            "AND isin IS NULL AND ticker IS NULL",
+                            (kind, inst_name),
+                        ).fetchone()
+                    if inst is None:
+                        if isin_value:
+                            if not valid_isin_format(isin_value):
+                                raise ValueError(
+                                    "ISIN must be 12 letters or digits (for example INE040A01034)."
+                                )
+                            if not valid_isin_check_digit(isin_value):
+                                raise ValueError(
+                                    "ISIN has a wrong check digit. Check the ISIN and try again."
+                                )
+                        inst_id = int(
+                            conn.execute(
+                                """
+                                INSERT INTO instruments (kind, isin, ticker, exchange, name, currency)
+                                VALUES (?, ?, ?, ?, ?, 'INR')
+                                """,
+                                (
+                                    kind,
+                                    isin_value,
+                                    ticker_value,
+                                    "NSE" if kind in ("equity", "etf", "sgb") else None,
+                                    inst_name,
+                                ),
+                            ).lastrowid
+                        )
+                    else:
+                        inst_id = int(inst["id"])
 
             acc_row = conn.execute(
                 "SELECT kind, institution, external_id FROM accounts WHERE id = ?",
@@ -1743,6 +1870,8 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
                 status_code=409,
                 detail={"code": "shared_folio", "message": str(exc)},
             ) from exc
+        if isinstance(exc, LookupError):
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         if isinstance(exc, ValueError):
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         raise

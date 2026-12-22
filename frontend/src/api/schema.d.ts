@@ -313,6 +313,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/fixed-deposits/{instrument_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Fixed Deposit */
+        patch: operations["update_fixed_deposit_api_fixed_deposits__instrument_id__patch"];
+        trace?: never;
+    };
     "/api/instruments/{instrument_id}/sgb-details": {
         parameters: {
             query?: never;
@@ -3029,6 +3046,8 @@ export interface components {
             instrument_key: string;
             /** Instrument Name */
             instrument_name: string;
+            /** Fd Reference Masked */
+            fd_reference_masked?: string | null;
             /** Isin */
             isin: string | null;
             /** Event Type */
@@ -3209,6 +3228,43 @@ export interface components {
              * @default false
              */
             confirm_shortfall: boolean;
+        };
+        /** FixedDepositChangeResponse */
+        FixedDepositChangeResponse: {
+            /** Instrument Id */
+            instrument_id: number;
+        };
+        /** FixedDepositDto */
+        FixedDepositDto: {
+            /** Account Id */
+            account_id: number;
+            /** Account Label */
+            account_label: string;
+            /** Reference Masked */
+            reference_masked: string | null;
+            /** Rate Pct */
+            rate_pct: string | null;
+            /** Maturity Date */
+            maturity_date: string | null;
+            /** Principal */
+            principal: string | null;
+            /** Interest Credited */
+            interest_credited: string;
+            /** Withdrawals */
+            withdrawals: string;
+            /** Balance */
+            balance: string;
+        };
+        /** FixedDepositTermsRequest */
+        FixedDepositTermsRequest: {
+            /** Account Id */
+            account_id: number;
+            /** Reference */
+            reference?: string | null;
+            /** Rate Pct */
+            rate_pct?: string | null;
+            /** Maturity Date */
+            maturity_date?: string | null;
         };
         /** Fmv2018Request */
         Fmv2018Request: {
@@ -3695,6 +3751,8 @@ export interface components {
         /** HoldingDetailResponse */
         HoldingDetailResponse: {
             holding: components["schemas"]["HoldingDto"];
+            /** Fixed Deposits */
+            fixed_deposits?: components["schemas"]["FixedDepositDto"][];
             /** Lots */
             lots: components["schemas"]["LotDto"][];
             /** Events */
@@ -3760,6 +3818,8 @@ export interface components {
             kind: string;
             /** Bucket */
             bucket: string;
+            /** Fd Reference Masked */
+            fd_reference_masked?: string | null;
             /** Amc */
             amc: string | null;
             /** Category */
@@ -4652,6 +4712,14 @@ export interface components {
             event_type: string;
             /** Trade Date */
             trade_date: string;
+            /** Fd Reference */
+            fd_reference?: string | null;
+            /** Fd Rate Pct */
+            fd_rate_pct?: string | null;
+            /** Fd Maturity Date */
+            fd_maturity_date?: string | null;
+            /** Fd Instrument Id */
+            fd_instrument_id?: number | null;
             /**
              * Quantity
              * @default 1
@@ -7371,6 +7439,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HoldingDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_fixed_deposit_api_fixed_deposits__instrument_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                instrument_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FixedDepositTermsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FixedDepositChangeResponse"];
                 };
             };
             /** @description Validation Error */

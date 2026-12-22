@@ -27,6 +27,7 @@ export interface ManualPrefill {
   isin: string;
   ticker: string;
   price: string;
+  fixedDeposit?: { instrumentId: number; accountId: number; pan: string };
 }
 
 export interface ManualEntryResult {
@@ -92,6 +93,9 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
     taxable_corpus: "",
     account_id: "",
     account_external_id: "",
+    fd_reference: "",
+    fd_rate_pct: "",
+    fd_maturity_date: "",
   });
 
   useEffect(() => {
@@ -118,6 +122,13 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
           ticker: prefill.ticker,
           price: prefill.price,
           event_type: eventTypeForKind(prefill.kind, "BUY"),
+          fd_reference: "",
+          fd_rate_pct: "",
+          fd_maturity_date: "",
+          ...(prefill.fixedDeposit ? {
+            account_id: String(prefill.fixedDeposit.accountId),
+            pan: prefill.fixedDeposit.pan,
+          } : {}),
         }));
       }
       setTimeout(() => kindInputRef.current?.focus(), 50);
@@ -223,7 +234,17 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
       if (mForm.ticker.trim()) payload.ticker = mForm.ticker;
     }
     // The picked account counts; a name is sent only without one.
-    const accountId = chosenAccountId(accounts, mForm);
+    const lockedDeposit = prefill?.fixedDeposit;
+    const accountId = lockedDeposit ? String(lockedDeposit.accountId) : chosenAccountId(accounts, mForm);
+    if (mForm.kind === "fixed_deposit") {
+      if (lockedDeposit) {
+        payload.fd_instrument_id = String(lockedDeposit.instrumentId);
+      } else {
+        if (mForm.fd_reference.trim()) payload.fd_reference = mForm.fd_reference;
+        if (mForm.fd_rate_pct.trim()) payload.fd_rate_pct = mForm.fd_rate_pct;
+        if (mForm.fd_maturity_date.trim()) payload.fd_maturity_date = mForm.fd_maturity_date;
+      }
+    }
     if (accountId) payload.account_id = accountId;
     else if (mForm.account_external_id.trim()) {
       payload.account_external_id = mForm.account_external_id;
@@ -262,6 +283,9 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
           nextKind === "epf" && nextEvent === "CONTRIBUTION" ? prev.employee_amount : "",
         employer_amount:
           nextKind === "epf" && nextEvent === "CONTRIBUTION" ? prev.employer_amount : "",
+        fd_reference: "",
+        fd_rate_pct: "",
+        fd_maturity_date: "",
         taxable_corpus:
           nextKind === "epf" && nextEvent === "OPENING_LOT" ? prev.taxable_corpus : "",
       };
@@ -290,6 +314,9 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
         employee_amount: "",
         employer_amount: "",
         taxable_corpus: "",
+        fd_reference: "",
+        fd_rate_pct: "",
+        fd_maturity_date: "",
       }));
       onClose();
     } catch (err) {
@@ -413,6 +440,7 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
           pans={pans}
           accounts={accounts}
           mForm={mForm}
+          lockedDeposit={!!prefill?.fixedDeposit}
           setMForm={setMForm}
           customPanMode={customPanMode}
           setCustomPanMode={setCustomPanMode}

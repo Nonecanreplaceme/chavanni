@@ -54,11 +54,13 @@ from chavanni.core.ingest.models import (
     ImportPreview,
     IngestionError,
     ParsedEvent,
+    ParsedInstrument,
     ParsedSnapshot,
     ParsedStatement,
     PasswordRequiredError,
     SettledDepositoryRow,
     UnconfirmedAccount,
+    compute_dedup_key,
 )
 from chavanni.core.ingest.parsers import mapped
 from chavanni.core.ingest.pipeline.commit import (
@@ -82,6 +84,14 @@ from chavanni.core.ingest.pipeline.common import (
     number_repeated_rows,
 )
 from chavanni.core.ledger.action_notes import share_action_statement_notes
+from chavanni.core.ledger.cash import CASH_LEDGER_KINDS, FIXED_DEPOSIT_KIND
+from chavanni.core.ledger.fixed_deposits import (
+    deposit_dedup_key,
+    deposit_identity,
+    deposit_terms,
+    find_ignored_deposit_id,
+    new_deposit_basis,
+)
 from chavanni.core.ledger.fmv_2018 import listed_fmv_for_isin
 from chavanni.core.ledger.isin_history import link_resolution
 from chavanni.core.ledger.models import is_etf_instrument
@@ -354,6 +364,7 @@ _KIND_LABELS = {
     "sgb": "an SGB",
     "epf": "EPF",
     "ppf": "PPF",
+    FIXED_DEPOSIT_KIND: "Fixed Deposit",
     "nps": "NPS",
     "benchmark": "a benchmark",
 }
@@ -459,6 +470,7 @@ def preview_import(
     account_overrides: Mapping[str, int] | None = None,
     mapping: Mapping[str, object] | None = None,
     account_pins: Mapping[str, int] | None = None,
+    fd_instrument_pins: Mapping[str, int] | None = None,
 ) -> ImportPreview:
     """Pure read-only preview: classifies +New, =Duplicate, !Conflict and PAN confirmations."""
     confirmations = clean_confirmations(pan_confirmations)
@@ -489,6 +501,7 @@ def preview_import(
         pan_confirmations=confirmations,
         account_overrides=account_overrides,
         account_pins=account_pins,
+        fd_instrument_pins=fd_instrument_pins,
     )
 
 
@@ -503,6 +516,7 @@ def preview_statement(
     ask_depository: bool = True,
     account_overrides: Mapping[str, int] | None = None,
     account_pins: Mapping[str, int] | None = None,
+    fd_instrument_pins: Mapping[str, int] | None = None,
     joint_primary_account_ids: Collection[int] | None = None,
 ) -> ImportPreview:
     """Preview an already parsed statement. Undo replays stored statements through this.
@@ -553,6 +567,61 @@ def preview_statement(
         for idx, ev in enumerate(parsed.events):
             if "_row_index" not in ev.detail:
                 ev.detail["_row_index"] = idx
+    if fd_instrument_pins:
+        pinned_instruments = dict(parsed.instruments)
+        changed = False
+        for inst_key, inst in parsed.instruments.items():
+            if (
+                inst.fd_account_key is not None
+                and inst.fd_instrument_id is None
+                and inst_key in fd_instrument_pins
+            ):
+                pinned_instruments[inst_key] = dataclasses.replace(
+                    inst, fd_instrument_id=int(fd_instrument_pins[inst_key])
+                )
+                changed = True
+        if changed:
+            parsed = dataclasses.replace(parsed, instruments=pinned_instruments)
+    fd_matches: dict[str, int | None] = {}
+    fd_bases: dict[str, str] = {}
+    pending_fd_bases: dict[tuple[object, ...], str] = {}
+    new_fd_instruments: dict[str, ParsedInstrument] = {}
+    for inst in parsed.instruments.values():
+        account_key = inst.fd_account_key
+        if account_key is None:
+            continue
+        account_id = existing_acc_ids.get(account_key)
+        found = _find_existing_instrument(conn, inst, account_id)
+        fd_matches[inst.instrument_key] = int(found["id"]) if found is not None else None
+        if found is not None:
+            basis = deposit_terms(found["metadata"]).get("dedup_basis") or deposit_dedup_key(found["name"], "")
+            if inst.fd_instrument_id is not None:
+                new_fd_instruments[inst.instrument_key] = dataclasses.replace(
+                    inst, metadata=json.loads(found["metadata"]),
+                )
+        else:
+            terms = deposit_terms(inst.metadata)
+            scope = account_id or (account_identities.get(account_key), effective_pan_by_key.get(account_key))
+            key = (scope, *deposit_identity(inst.name, terms.get("reference", "")))
+            if key not in pending_fd_bases:
+                pending_fd_bases[key] = new_deposit_basis()
+            basis = pending_fd_bases[key]
+            new_fd_instruments[inst.instrument_key] = dataclasses.replace(
+                inst, metadata={"fixed_deposit": {**terms, "dedup_basis": basis}},
+            )
+        fd_bases[inst.instrument_key] = basis
+    if fd_bases:
+        parsed = dataclasses.replace(
+            parsed,
+            instruments={**parsed.instruments, **new_fd_instruments},
+            events=[
+                dataclasses.replace(ev, dedup_key=compute_dedup_key(
+                    event_type=ev.event_type, instrument_key=fd_bases[ev.instrument_key],
+                    trade_date=ev.trade_date, quantity=ev.quantity, amount=ev.amount,
+                )) if ev.instrument_key in fd_bases else ev
+                for ev in parsed.events
+            ],
+        )
     if parsed.source_kind in (CHAVANNI_CSV_SOURCE, MAPPED_SOURCE):
         parsed = dataclasses.replace(
             parsed,
@@ -606,7 +675,14 @@ def preview_statement(
 
     inst_row_cache: dict[tuple[object, ...], sqlite3.Row | None] = {}
 
-    def _cached_inst_row(inst: object) -> sqlite3.Row | None:
+    def _cached_inst_row(inst: ParsedInstrument) -> sqlite3.Row | None:
+        if inst.fd_account_key is not None:
+            key = (inst.instrument_key,)
+            if key not in inst_row_cache:
+                inst_row_cache[key] = _find_existing_instrument(
+                    conn, inst, existing_acc_ids.get(inst.fd_account_key),
+                )
+            return inst_row_cache[key]
         key = (
             getattr(inst, "isin", None),
             getattr(inst, "amfi_code", None),
@@ -702,6 +778,35 @@ def preview_statement(
         if ev.occurrence_index < len(active_matches):
             used_conflict_ids.add(int(active_matches[ev.occurrence_index]["id"]))
 
+    ignored_fd_ids = {
+        int(it["instrument_id"])
+        for it in ignored_list
+        if str(it.get("kind") or "").lower() == FIXED_DEPOSIT_KIND
+    }
+
+    def _ignored_match(
+        inst: ParsedInstrument, inst_row: sqlite3.Row | None, acc_id: int | None
+    ) -> dict[str, object] | None:
+        if not ignored_list:
+            return None
+        existing_id = int(inst_row["id"]) if inst_row is not None else None
+        if existing_id is None and inst.kind == FIXED_DEPOSIT_KIND and acc_id is not None and ignored_fd_ids:
+            existing_id = find_ignored_deposit_id(
+                conn,
+                acc_id,
+                inst.name,
+                deposit_terms(inst.metadata).get("reference", ""),
+                ignored_fd_ids,
+            )
+        return match_ignored_instrument(
+            ignored_list,
+            existing_instrument_id=existing_id,
+            isin=inst.isin,
+            amfi_code=inst.amfi_code,
+            ticker=inst.ticker,
+            kind=inst.kind,
+        )
+
     # Old rows that this file already confirms as duplicates are used up before any question
     # is picked. The pass runs over the whole file first because a duplicate may come after
     # the rows that clash with it.
@@ -716,17 +821,7 @@ def preview_statement(
         eff_pan = effective_pan_by_key.get(ev.account_key)
         inst_row = _cached_inst_row(inst)
         inst_group = _group_for(int(inst_row["id"])) if inst_row is not None else None
-        if ignored_list and (
-            match_ignored_instrument(
-                ignored_list,
-                existing_instrument_id=int(inst_row["id"]) if inst_row is not None else None,
-                isin=inst.isin,
-                amfi_code=inst.amfi_code,
-                ticker=inst.ticker,
-                kind=inst.kind,
-            )
-            is not None
-        ):
+        if _ignored_match(inst, inst_row, acc_id) is not None:
             continue
         if acc_id is not None:
             all_key = (acc_id, ev.dedup_key)
@@ -805,6 +900,16 @@ def preview_statement(
                 same_day_conflict_cache[same_key] = own_rows
         else:
             own_rows = []
+        if inst.kind == FIXED_DEPOSIT_KIND:
+            # A prior manual row can have a different dedup key; exact movements still count once.
+            exact = next((
+                row for row in own_rows
+                if int(row["id"]) not in used_conflict_ids and _same_trade_row(ev, row)
+            ), None)
+            if exact is not None:
+                linked_duplicate_rows[row_idx] = int(exact["id"])
+                used_conflict_ids.add(int(exact["id"]))
+                continue
         if eff_pan:
             cross_key = (
                 eff_pan,
@@ -929,14 +1034,7 @@ def preview_statement(
         inst_row = _cached_inst_row(inst)
         inst_group = _group_for(int(inst_row["id"])) if inst_row is not None else None
 
-        ignored_hit = match_ignored_instrument(
-            ignored_list,
-            existing_instrument_id=int(inst_row["id"]) if inst_row is not None else None,
-            isin=inst.isin,
-            amfi_code=inst.amfi_code,
-            ticker=inst.ticker,
-            kind=inst.kind,
-        )
+        ignored_hit = _ignored_match(inst, inst_row, acc_id)
         if ignored_hit is not None:
             ignored_inst_keys.add(ev.instrument_key)
             ignored_ev_counts[inst.name] = ignored_ev_counts.get(inst.name, 0) + 1
@@ -1054,7 +1152,9 @@ def preview_statement(
                     [conflicting_id, *(int(row["id"]) for row in [*own_rows, *other_rows])]
                 )
             )
-            if from_own_account:
+            if from_own_account and inst.kind == FIXED_DEPOSIT_KIND:
+                reason = f"Same-day {ev.event_type} exists for this deposit (#{named['id']}: ₹{named['amount']})."
+            elif from_own_account:
                 reason = (
                     f"Same-day {ev.event_type} exists (#{named['id']}: "
                     f"{named['quantity']} units, ₹{named['amount']})"
@@ -1210,6 +1310,7 @@ def preview_statement(
     ]
     return ImportPreview(
         last_event_id=last_event_id,
+        fd_matches=fd_matches,
         file_sha256=file_sha,
         filename=filename,
         source_kind=parsed.source_kind,
@@ -1277,11 +1378,8 @@ def _dry_run_import(
         return outcome
 
 
-_CASH_KINDS = frozenset({"epf", "ppf"})
-
-
 def _delta_words(change: Decimal, kind: str | None = None) -> str:
-    if kind in _CASH_KINDS:
+    if kind in CASH_LEDGER_KINDS:
         def money(v: Decimal) -> str:
             places = 0 if v == v.to_integral_value() else 2
             return format_inr_text(v, places)
@@ -1433,6 +1531,11 @@ def _preview_depository_groups(
         def _capture_after(kind: str) -> Callable[[_RunOutcome], None]:
             def capture(out: _RunOutcome) -> None:
                 ids = set(existing_ids)
+                if any(inst.fd_account_key for inst in parsed.instruments.values()):
+                    ids.update(int(row[0]) for row in conn.execute(
+                        "SELECT DISTINCT instrument_id FROM ledger_events WHERE import_file_id = ?",
+                        (out.result.import_file_id,),
+                    ))
                 for inst in parsed.instruments.values():
                     row = _find_existing_instrument(conn, inst)
                     if row is not None:
@@ -1919,6 +2022,7 @@ def preview_import_with_auto_unlock(
     account_overrides: Mapping[str, int] | None = None,
     mapping: Mapping[str, object] | None = None,
     account_pins: Mapping[str, int] | None = None,
+    fd_instrument_pins: Mapping[str, int] | None = None,
 ) -> ImportPreview:
     """Run preview_import, automatically trying saved cas_password* secrets on PasswordRequiredError."""
     try:
@@ -1933,6 +2037,7 @@ def preview_import_with_auto_unlock(
             account_overrides=account_overrides,
             mapping=mapping,
             account_pins=account_pins,
+            fd_instrument_pins=fd_instrument_pins,
         )
     except PasswordRequiredError as first_exc:
         if password or not (filename.lower().endswith(".pdf") or raw_bytes.lstrip()[:5] == b"%PDF-"):
@@ -1957,6 +2062,7 @@ def preview_import_with_auto_unlock(
                     account_overrides=account_overrides,
                     mapping=mapping,
                     account_pins=account_pins,
+                    fd_instrument_pins=fd_instrument_pins,
                 )
                 prev_unlocked.warnings.append(f"Unlocked using saved secret '{sname}'.")
                 return prev_unlocked

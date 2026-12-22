@@ -54,6 +54,7 @@ from chavanni.core.ingest.models import (
 )
 from chavanni.core.ingest.parsers.chavanni_csv import ALLOWED_EVENT_TYPES, ALLOWED_KINDS
 from chavanni.core.ledger.account_links import account_role_of_fields
+from chavanni.core.ledger.cash import FIXED_DEPOSIT_KIND, validate_fixed_deposit_event
 from chavanni.core.ledger.corporate_actions import (
     MAX_RATIO_PART,
     MIN_RATIO_PART,
@@ -1215,10 +1216,23 @@ def _validate_archive_custom(tables: dict[str, list[dict[str, Any]]]) -> None:
             raise IngestionError(
                 f"ledger_events.csv: row #{row['id']} ({event_type}): {exc}"
             ) from exc
-        if inst_kind.get(int(row["instrument_id"])) != "custom":
-            if str(event_type).strip().upper() == "VALUATION" and inst_kind.get(
-                int(row["instrument_id"])
-            ) not in ("epf", "ppf"):
+        kind = inst_kind.get(int(row["instrument_id"]))
+        if kind == FIXED_DEPOSIT_KIND:
+            try:
+                validate_fixed_deposit_event(
+                    event_type,
+                    amount=Decimal(str(row["amount"])),
+                    fees=Decimal(str(row["fees"])),
+                    quantity=Decimal(str(row["quantity"])),
+                    price=Decimal(str(row["price"])),
+                )
+            except (ValueError, ArithmeticError) as exc:
+                raise IngestionError(
+                    f"ledger_events.csv: row #{row['id']} ({event_type}): {exc}"
+                ) from exc
+            continue
+        if kind != "custom":
+            if str(event_type).strip().upper() == "VALUATION" and kind not in ("epf", "ppf"):
                 raise IngestionError(
                     f"ledger_events.csv: row #{row['id']} ({event_type}): a valuation is only for "
                     "EPF, PPF and custom assets."
