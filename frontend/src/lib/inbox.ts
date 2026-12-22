@@ -47,6 +47,7 @@ export interface UnknownFileDetail {
   recommended_downloads: SupportedFormatDetail[];
   can_match_columns?: boolean;
   mapping_missing?: string[];
+  mapping_errors?: string[];
   matched_recipe?: AppliedRecipe | null;
   recipe_mapping?: Record<string, unknown> | null;
 }

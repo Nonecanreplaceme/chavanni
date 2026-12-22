@@ -7306,6 +7306,11 @@ export interface components {
              * @description Open questions of a saved column mapping or matched recipe that fits this file.
              */
             mapping_missing?: string[];
+            /**
+             * Mapping Errors
+             * @description Row-level parse errors from a matched recipe or saved column mapping.
+             */
+            mapping_errors?: string[];
             /** @description Matched broker recipe when it still needs extra answers before preview. */
             matched_recipe?: components["schemas"]["AppliedRecipeDto"] | null;
             /**

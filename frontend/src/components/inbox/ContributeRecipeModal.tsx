@@ -2,6 +2,7 @@ import React, { useRef, useState } from "react";
 import { Download, ExternalLink, X } from "lucide-react";
 import { apiJson } from "../../lib/api";
 import type { ContributeRecipeResponse, ContributedFormatContext } from "../../lib/inbox";
+import { maskPanText } from "../../lib/pan";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 
 function downloadBlob(filename: string, data: BlobPart, mimeType: string) {
@@ -69,9 +70,13 @@ export const ContributeRecipeModal: React.FC<{
     }
   };
 
-  const handleDownloadBoth = () => {
+  const handleDownloadRecipe = () => {
     if (!result) return;
     downloadBlob(result.recipe_filename, result.recipe_toml, "text/plain; charset=utf-8");
+  };
+
+  const handleDownloadSample = () => {
+    if (!result) return;
     const sampleBytes = base64ToBytes(result.sample_base64);
     downloadBlob(result.sample_filename, sampleBytes, result.sample_mime_type);
   };
@@ -99,7 +104,9 @@ export const ContributeRecipeModal: React.FC<{
             <p className="text-[12px] text-[var(--cv-ink-muted)] mt-0.5">
               Generates a local <span className="font-mono-code">.toml</span> recipe and a
               100% made-up sample file from your column headings for{" "}
-              <span className="font-semibold text-[var(--cv-ink)]">{context.fileName}</span>.
+              <span className="font-semibold text-[var(--cv-ink)]">
+                {maskPanText(context.fileName)}
+              </span>.
               Nothing is uploaded anywhere; you inspect every line before saving.
             </p>
           </div>
@@ -213,11 +220,19 @@ export const ContributeRecipeModal: React.FC<{
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <button
                 type="button"
-                onClick={handleDownloadBoth}
+                onClick={handleDownloadRecipe}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[2px] bg-[var(--cv-accent)] hover:bg-[var(--cv-accent-hover)] text-[var(--cv-accent-ink)] text-[12px] font-semibold"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Download recipe &amp; sample</span>
+                <span>Download recipe (.toml)</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadSample}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[12px] font-semibold hover:border-[var(--cv-accent)]"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Download sample</span>
               </button>
               <a
                 href={result.issue_url}

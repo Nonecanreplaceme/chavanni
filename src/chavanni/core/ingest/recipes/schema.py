@@ -21,11 +21,12 @@ from chavanni.core.ingest.parsers.mapped_columns import (
 from chavanni.core.ingest.parsers.status_columns import (
     status_word_suggestion as _status_word_suggestion,
 )
+from chavanni.core.log_redaction import _PAN_SHAPED
 
 RECIPE_SCHEMA_VERSION = 1
 MAX_RECIPE_BYTES = 64 * 1024
 RECIPE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
-PAN_SHAPED_RE = re.compile(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b")
+PAN_SHAPED_RE = _PAN_SHAPED
 
 ALLOWED_TOP_LEVEL_KEYS: frozenset[str] = frozenset(
     {
@@ -88,7 +89,7 @@ def _check_no_pan_or_control(value: str, field_name: str, *, allow_newlines: boo
         raise RecipeValidationError(f"Recipe '{field_name}' cannot contain NUL characters.")
     if not allow_newlines and ("\n" in value or "\r" in value):
         raise RecipeValidationError(f"Recipe '{field_name}' must be a single line.")
-    if PAN_SHAPED_RE.search(value.upper()):
+    if PAN_SHAPED_RE.search(value):
         raise RecipeValidationError(
             f"Recipe '{field_name}' looks like it contains a PAN; remove personal identifiers."
         )

@@ -13,7 +13,9 @@ export const UnknownFileGuidance: React.FC<{
     >
       <div className="font-semibold text-[var(--cv-warning)]">
         {info.matched_recipe
-          ? `Matched ${info.matched_recipe.name}, needs a couple more answers.`
+          ? info.mapping_errors && info.mapping_errors.length > 0 && !(info.mapping_missing && info.mapping_missing.length > 0)
+            ? `Matched ${info.matched_recipe.name}, but some rows could not be read.`
+            : `Matched ${info.matched_recipe.name}, needs a couple more answers.`
           : info.brand
           ? `This looks like a ${info.brand} export (${info.file_kind_label}).`
           : info.file_kind === "damaged_pdf"
@@ -54,6 +56,20 @@ export const UnknownFileGuidance: React.FC<{
         ["csv", "excel"].includes(info.file_kind) && (
           <div className="text-[var(--cv-ink-muted)]">No column headings were found.</div>
         )
+      )}
+      {info.mapping_errors && info.mapping_errors.length > 0 && (
+        <div>
+          <div className="font-semibold text-[var(--cv-error)]">
+            {info.matched_recipe
+              ? `${info.matched_recipe.name} could not read some rows`
+              : "Rows that couldn't be read"}
+          </div>
+          <ul className="list-disc pl-5 space-y-0.5 text-[var(--cv-error)]">
+            {info.mapping_errors.map((e, idx) => (
+              <li key={idx}>{e}</li>
+            ))}
+          </ul>
+        </div>
       )}
       {info.mapping_missing && info.mapping_missing.length > 0 && (
         <div>

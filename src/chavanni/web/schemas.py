@@ -2114,6 +2114,10 @@ class UnknownFileDto(BaseModel):
         default_factory=list,
         description="Open questions of a saved column mapping or matched recipe that fits this file.",
     )
+    mapping_errors: list[str] = Field(
+        default_factory=list,
+        description="Row-level parse errors from a matched recipe or saved column mapping.",
+    )
     matched_recipe: AppliedRecipeDto | None = Field(
         default=None,
         description="Matched broker recipe when it still needs extra answers before preview.",

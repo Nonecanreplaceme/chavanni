@@ -570,6 +570,7 @@ def api_import_preview(
             except IngestionError as info_exc:
                 raise _preview_error(info_exc, _known_pans(conn)) from info_exc
             detail["mapping_missing"] = [redact_text_keep_example(m) for m in exc.missing]
+            detail["mapping_errors"] = [redact_text_keep_example(e) for e in exc.errors]
             detail["matched_recipe"] = AppliedRecipeDto(
                 id=exc.from_recipe.id,
                 name=exc.from_recipe.name,
@@ -579,10 +580,16 @@ def api_import_preview(
                 source=exc.from_recipe.source,
             ).model_dump()
             detail["recipe_mapping"] = exc.recipe_mapping
-            detail["message"] = (
-                f"Matched {exc.from_recipe.name}, but this file needs a couple more answers "
-                "before it can be imported."
-            )
+            if exc.errors and not exc.missing:
+                detail["message"] = (
+                    f"Matched {exc.from_recipe.name}, but some rows could not be read. "
+                    'Check the errors below or use "Match the columns yourself".'
+                )
+            else:
+                detail["message"] = (
+                    f"Matched {exc.from_recipe.name}, but this file needs a couple more answers "
+                    "before it can be imported."
+                )
             raise HTTPException(status_code=400, detail=detail) from exc
         if isinstance(exc, MappingQuestionsError) and exc.from_saved:
             try:
@@ -590,6 +597,7 @@ def api_import_preview(
             except IngestionError as info_exc:
                 raise _preview_error(info_exc, _known_pans(conn)) from info_exc
             detail["mapping_missing"] = [redact_text_keep_example(m) for m in exc.missing]
+            detail["mapping_errors"] = [redact_text_keep_example(e) for e in exc.errors]
             detail["message"] = (
                 "This file's saved column mapping needs answers before it can be imported. "
                 'Use "Match the columns yourself" in the Inbox to answer them.'
@@ -672,6 +680,11 @@ def api_contribute_recipe(
 ) -> ContributeRecipeResponse:
     cfg = get_config(request)
     require_full_session(request, conn, cfg)
+    if cfg.sample_mode:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot contribute a broker recipe while in sample data mode.",
+        )
     try:
         generated = build_contribution_for_import(
             conn,
@@ -682,7 +695,7 @@ def api_contribute_recipe(
             download_hint=body.download_hint,
         )
     except (IngestionError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=redact_text(str(exc))) from exc
     return ContributeRecipeResponse(
         recipe_id=generated.recipe_id,
         recipe_filename=generated.recipe_filename,

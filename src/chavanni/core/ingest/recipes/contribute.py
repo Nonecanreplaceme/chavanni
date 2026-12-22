@@ -19,7 +19,7 @@ import openpyxl
 from chavanni.core.config import Config
 from chavanni.core.ingest.file_guidance import decode_csv_text, detect_csv_delimiter
 from chavanni.core.ingest.models import IngestionError
-from chavanni.core.ingest.parsers.mapped import parse_with_recipe
+from chavanni.core.ingest.parsers.mapped import _evaluate, parse_with_recipe
 from chavanni.core.ingest.parsers.mapped_columns import (
     ALLOWED_MEANINGS,
     FIELDS,
@@ -45,7 +45,9 @@ GITHUB_RECIPE_ISSUE_URL = (
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _FOUR_DIGITS_RE = re.compile(r"\d{4,}")
-_MASKED_TAIL_RE = re.compile(r"(?:[•*X]{2,}|x{2,})\s*\d{2,}")
+_MASKED_TAIL_RE = re.compile(
+    r"[•*]{2,}|(?:[•*X]{2,}|x{2,})\s*(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{2,}"
+)
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 _SAFE_WORD_TOKEN_RE = re.compile(r"^[A-Za-z][A-Za-z /_-]{0,39}$")
 _SAFE_SHEET_RE = re.compile(r"^[A-Za-z][A-Za-z0-9 _-]{0,59}$")
@@ -162,12 +164,7 @@ def _validate_safe_heading(heading: str, idx: int) -> str:
             f"Column #{idx + 1} heading is blank or longer than 120 characters; "
             "rename it before contributing."
         )
-    if _has_formula_prefix(heading):
-        raise ContributionUnsafeError(
-            f"Column heading '{heading}' starts with a spreadsheet formula character (=, +, -, @); "
-            "rename it before contributing."
-        )
-    if PAN_SHAPED_RE.search(heading.upper()):
+    if PAN_SHAPED_RE.search(heading):
         raise ContributionUnsafeError(
             f"Column #{idx + 1} heading looks like it contains a PAN; "
             "remove personal identifiers from column headers before contributing."
@@ -176,6 +173,11 @@ def _validate_safe_heading(heading: str, idx: int) -> str:
         raise ContributionUnsafeError(
             f"Column #{idx + 1} heading looks like it contains an email address; "
             "remove personal identifiers before contributing."
+        )
+    if _has_formula_prefix(heading):
+        raise ContributionUnsafeError(
+            f"Column heading '{heading}' starts with a spreadsheet formula character (=, +, -, @); "
+            "rename it before contributing."
         )
     if _FOUR_DIGITS_RE.search(heading) or _MASKED_TAIL_RE.search(heading):
         raise ContributionUnsafeError(
@@ -189,13 +191,13 @@ def _validate_safe_token(token: str, *, label: str) -> str:
     cleaned = token.strip()
     if not cleaned:
         raise ContributionUnsafeError(f"{label} cannot be blank.")
+    if PAN_SHAPED_RE.search(cleaned) or _EMAIL_RE.search(cleaned):
+        raise ContributionUnsafeError(
+            f"{label} looks like personal data and cannot be exported in a shared recipe."
+        )
     if _has_formula_prefix(cleaned):
         raise ContributionUnsafeError(
             f"{label} '{cleaned}' starts with a spreadsheet formula character and cannot be exported."
-        )
-    if PAN_SHAPED_RE.search(cleaned.upper()) or _EMAIL_RE.search(cleaned):
-        raise ContributionUnsafeError(
-            f"{label} looks like personal data and cannot be exported in a shared recipe."
         )
     if not _SAFE_WORD_TOKEN_RE.fullmatch(cleaned):
         raise ContributionUnsafeError(
@@ -213,12 +215,12 @@ def _validate_meta_text(value: str, *, label: str, max_len: int, required: bool 
         return ""
     if len(cleaned) > max_len:
         raise ContributionUnsafeError(f"{label} must be at most {max_len} characters.")
-    if _has_formula_prefix(cleaned):
-        raise ContributionUnsafeError(f"{label} cannot start with a formula character (=, +, -, @).")
-    if PAN_SHAPED_RE.search(cleaned.upper()) or _EMAIL_RE.search(cleaned):
+    if PAN_SHAPED_RE.search(cleaned) or _EMAIL_RE.search(cleaned):
         raise ContributionUnsafeError(
             f"{label} looks like it contains personal data (PAN or email). Remove it before exporting."
         )
+    if _has_formula_prefix(cleaned):
+        raise ContributionUnsafeError(f"{label} cannot start with a formula character (=, +, -, @).")
     return cleaned
 
 
@@ -229,9 +231,10 @@ def _sanitize_sheet_name(sheet: str | None) -> tuple[str | None, bool]:
     cleaned = sheet.strip()
     if (
         not _has_formula_prefix(cleaned)
-        and not PAN_SHAPED_RE.search(cleaned.upper())
+        and not PAN_SHAPED_RE.search(cleaned)
         and not _EMAIL_RE.search(cleaned)
         and not _FOUR_DIGITS_RE.search(cleaned)
+        and not _MASKED_TAIL_RE.search(cleaned)
         and _SAFE_SHEET_RE.fullmatch(cleaned)
     ):
         return cleaned, True
@@ -277,10 +280,17 @@ def _detect_style_from_table(
                     continue
                 for pat, fmt in _DATE_STYLE_PATTERNS:
                     if pat.fullmatch(val):
-                        if fmt == "%d/%m/%Y" and date_order == "mdy":
-                            date_fmt = "%m/%d/%Y"
-                        elif fmt == "%d-%m-%Y" and date_order == "mdy":
-                            date_fmt = "%m-%d-%Y"
+                        if (
+                            date_order == "mdy"
+                            and "%d" in fmt
+                            and "%m" in fmt
+                            and fmt.index("%d") < fmt.index("%m")
+                        ):
+                            date_fmt = (
+                                fmt.replace("%d", "__D__")
+                                .replace("%m", "%d")
+                                .replace("__D__", "%m")
+                            )
                         else:
                             date_fmt = fmt
                         break
@@ -437,7 +447,7 @@ def extract_safe_contribution_spec(
                     )
                 clean_map[clean_w] = clean_m
             if clean_map:
-                status_words[target_col] = clean_map
+                status_words.setdefault(target_col, {}).update(clean_map)
 
     raw_sheet = str(stored_mapping.get("sheet") or "").strip() or None
     safe_sheet, kept_original_sheet = _sanitize_sheet_name(raw_sheet)
@@ -841,7 +851,7 @@ def generate_contribution(
         for cell in row:
             if _is_unsafe_formula_cell(cell):
                 raise ContributionUnsafeError("Generated sample contained an unsafe formula cell.")
-            if PAN_SHAPED_RE.search(cell.upper()) or _EMAIL_RE.search(cell):
+            if PAN_SHAPED_RE.search(cell) or _EMAIL_RE.search(cell):
                 raise ContributionUnsafeError("Generated sample contained personal-looking text.")
 
     if spec.file_kind == "xlsx":
@@ -856,9 +866,47 @@ def generate_contribution(
 
     # Self-verify: recipe TOML parses cleanly and parses the generated sample with zero errors.
     parsed_recipe = parse_recipe_toml(recipe_toml, source="bundled")
-    stmt = parse_with_recipe(None, sample_bytes, sample_filename, parsed_recipe)
-    if not stmt.events:
-        raise IngestionError("Generated recipe self-check produced zero transactions.")
+    if "isin" in spec.fields:
+        stmt = parse_with_recipe(None, sample_bytes, sample_filename, parsed_recipe)
+        if not stmt.events:
+            raise IngestionError("Generated recipe self-check produced zero transactions.")
+    else:
+        # Recipes without an ISIN column legitimately ask the owner to resolve names/tickers;
+        # verify zero row errors, only expected instrument questions, and clean parse once resolved.
+        table = load_table(sample_bytes, sample_filename, sheet=parsed_recipe.sheet)
+        recipe_mapping = parsed_recipe.to_mapping_dict(
+            table.columns, selected_sheet=table.selected_sheet
+        )
+        plan, _ = _evaluate(None, table, recipe_mapping, from_saved=False, saved_fit=False)
+        if plan["errors"]:
+            raise IngestionError(
+                "Generated recipe self-check had row errors: " + "; ".join(plan["errors"])
+            )
+        inst_qs = plan.get("questions", {}).get("instruments") or []
+        if len(plan["missing"]) > len(inst_qs):
+            raise IngestionError(
+                "Generated recipe self-check had unexpected unanswered questions: "
+                + "; ".join(plan["missing"])
+            )
+        syn_isins = (
+            ("INF000A01017", "INF000A01025")
+            if spec.kind == "mutual_fund"
+            else ("INE000A01018", "INE000A01026")
+        )
+        resolved_instruments = {
+            q["key"]: {
+                "isin": syn_isins[idx % len(syn_isins)],
+                "name": q["label"],
+                "kind": "mutual_fund" if spec.kind == "mutual_fund" else "equity",
+            }
+            for idx, q in enumerate(inst_qs)
+        }
+        resolved_mapping = {**recipe_mapping, "instruments": resolved_instruments}
+        plan2, stmt2 = _evaluate(None, table, resolved_mapping, from_saved=False, saved_fit=False)
+        if plan2["errors"] or plan2["missing"] or not plan2["can_preview"] or stmt2 is None:
+            raise IngestionError("Generated no-ISIN recipe self-check failed after instrument resolution.")
+        if not stmt2.events:
+            raise IngestionError("Generated recipe self-check produced zero transactions.")
 
     return GeneratedContribution(
         recipe_id=recipe_id,
@@ -885,12 +933,19 @@ def build_contribution_for_import(
     """Build a zero-leak recipe contribution from a committed column-mapped import."""
     from chavanni.core.ingest.pipeline.undo import _load_commit
 
+    if config.sample_mode:
+        raise IngestionError("Cannot contribute a broker recipe while in sample data mode.")
+
     row = conn.execute(
         "SELECT id, sha256, filename, source_kind, status FROM import_files WHERE id = ?",
         (int(import_file_id),),
     ).fetchone()
     if row is None:
         raise IngestionError(f"Import #{import_file_id} was not found.")
+    if str(row["status"]) != "committed":
+        raise IngestionError(
+            "Only committed imports can be contributed as a broker recipe."
+        )
     if str(row["source_kind"]) != "column_mapping":
         raise IngestionError(
             "Only files imported with column mapping can be contributed as a broker recipe."

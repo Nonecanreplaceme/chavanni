@@ -26,10 +26,19 @@ export const BrokerRecipesCard: React.FC<{ onMessage?: (message: string) => void
 }) => {
   const [items, setItems] = useState<BrokerRecipeDto[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
   const [uploading, setUploading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const markBusy = (id: string, busy: boolean) => {
+    setBusyIds((prev) => {
+      const next = new Set(prev);
+      if (busy) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
 
   const load = useCallback(async () => {
     try {
@@ -48,7 +57,7 @@ export const BrokerRecipesCard: React.FC<{ onMessage?: (message: string) => void
   }, [load]);
 
   const toggleRecipe = async (recipe: BrokerRecipeDto, enabled: boolean) => {
-    setBusyId(recipe.id);
+    markBusy(recipe.id, true);
     setError(null);
     try {
       const updated = await apiJson<BrokerRecipeDto>(
@@ -64,12 +73,12 @@ export const BrokerRecipesCard: React.FC<{ onMessage?: (message: string) => void
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update broker recipe");
     } finally {
-      setBusyId(null);
+      markBusy(recipe.id, false);
     }
   };
 
   const removeRecipe = async (recipe: BrokerRecipeDto) => {
-    setBusyId(recipe.id);
+    markBusy(recipe.id, true);
     setError(null);
     try {
       await apiJson(`/api/settings/recipes/${encodeURIComponent(recipe.id)}`, {
@@ -80,7 +89,7 @@ export const BrokerRecipesCard: React.FC<{ onMessage?: (message: string) => void
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not remove broker recipe");
     } finally {
-      setBusyId(null);
+      markBusy(recipe.id, false);
     }
   };
 
@@ -201,7 +210,7 @@ export const BrokerRecipesCard: React.FC<{ onMessage?: (message: string) => void
                   <td>
                     <ToggleSwitch
                       checked={recipe.enabled}
-                      disabled={busyId === recipe.id}
+                      disabled={busyIds.has(recipe.id)}
                       ariaLabel={`Enable ${recipe.name}`}
                       onChange={(next) => void toggleRecipe(recipe, next)}
                     />
@@ -210,13 +219,13 @@ export const BrokerRecipesCard: React.FC<{ onMessage?: (message: string) => void
                     {recipe.source === "user" ? (
                       <button
                         type="button"
-                        disabled={busyId === recipe.id}
+                        disabled={busyIds.has(recipe.id)}
                         onClick={() => void removeRecipe(recipe)}
                         aria-label={`Remove ${recipe.name}`}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[12px] font-semibold hover:border-[var(--cv-error)] disabled:opacity-50"
                       >
                         <Trash2 className="w-3 h-3" aria-hidden="true" />
-                        <span>{busyId === recipe.id ? "Removing…" : "Remove"}</span>
+                        <span>{busyIds.has(recipe.id) ? "Removing…" : "Remove"}</span>
                       </button>
                     ) : (
                       <span className="text-[11px] text-[var(--cv-ink-muted)]">Bundled</span>

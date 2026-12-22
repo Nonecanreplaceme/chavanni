@@ -28,10 +28,14 @@ describe("ContributeRecipeModal", () => {
     const onClose = vi.fn();
     render(
       <ContributeRecipeModal
-        context={{ importFileId: 42, fileName: "my_trades.csv", kind: "shares_etf" }}
+        context={{ importFileId: 42, fileName: "trades_ABCDE1234F.csv", kind: "shares_etf" }}
         onClose={onClose}
       />
     );
+
+    // PAN in filename is masked in the modal description.
+    expect(screen.queryByText(/ABCDE1234F/)).toBeNull();
+    expect(screen.getByText(/••••••234F/)).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText(/Broker or platform/i), {
       target: { value: "Acme" },
@@ -50,6 +54,8 @@ describe("ContributeRecipeModal", () => {
 
     expect(await screen.findByText("acme_equity_csv.toml")).toBeTruthy();
     expect(screen.getByText(/INE000A01018/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Download recipe \(\.toml\)/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Download sample/i })).toBeTruthy();
     const ghLink = screen.getByRole("link", { name: /Open GitHub contribution form/i });
     expect(ghLink.getAttribute("href")).toBe(
       "https://github.com/shantanugoel/chavanni/issues/new?template=broker-recipe.yml"

@@ -76,7 +76,9 @@ export const InboxPreviewItem: React.FC<{
                                     key={r.id}
                                     type="button"
                                     disabled={previewBusy || !previewWithRecipe}
-                                    onClick={() => void previewWithRecipe?.(item.id, r.id)}
+                                    onClick={() => {
+                                      void previewWithRecipe?.(item.id, r.id)?.catch(() => {});
+                                    }}
                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[12px] font-semibold hover:border-[var(--cv-accent)] disabled:opacity-50"
                                   >
                                     <span>Use {r.name}</span>

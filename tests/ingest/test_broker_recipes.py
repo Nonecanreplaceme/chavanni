@@ -423,6 +423,22 @@ def test_recipe_missing_answers_returns_matched_recipe_and_mapping(tmp_path: Pat
         assert detail["matched_recipe"]["id"] == "groww_stocks_order_history"
         assert detail["recipe_mapping"] is not None
         assert "Matched Groww" in detail["message"]
+
+        # Row-level parse error (empty missing, non-empty errors) must surface in mapping_errors!
+        bad_row_csv = (
+            b"Stock name,Symbol,ISIN,Type,Quantity,Value,Exchange,Exchange Order Id,Execution date and time,Order status\n"
+            b"Sample Alpha Motors Ltd,SAMPLEALPHA,INE000A01018,BUY,NOT_A_NUM,5000.00,NSE,GRW-ERR,15-04-2025 10:15:00,Executed\n"
+        )
+        err_resp = client.post(
+            "/api/imports/preview",
+            files={"file": ("groww_bad_qty.csv", bad_row_csv, "text/csv")},
+        )
+        assert err_resp.status_code == 400
+        err_detail = err_resp.json()["detail"]
+        assert err_detail["matched_recipe"]["id"] == "groww_stocks_order_history"
+        assert err_detail["mapping_missing"] == []
+        assert len(err_detail["mapping_errors"]) >= 1
+        assert "isn't a number" in err_detail["mapping_errors"][0]
     finally:
         conn.close()
 
