@@ -30,7 +30,7 @@ export const UnknownFileGuidance: React.FC<{
       )}
       {info.file_kind === "pdf" && (
         <div className="text-[var(--cv-ink-muted)]">
-          It does not look like a CAMS/KFintech or NSDL/CDSL CAS statement.
+          It does not look like a CAMS/KFintech/MFCentral or NSDL/CDSL CAS statement.
         </div>
       )}
       {info.columns.length > 0 ? (

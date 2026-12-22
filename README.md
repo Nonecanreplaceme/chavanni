@@ -17,7 +17,7 @@
 ## Features
 
 - **Multi-PAN family ledger** — family or per-PAN scope, immutable append-only SQLite WAL history, manual entries and undoable imports.
-- **Statement imports** — password-protected CAMS/KFintech and NSDL/CDSL CAS PDFs, Zerodha tradebooks, CDSL Easi DPC9/UDiFF and Chavanni CSV, with preview, duplicate/conflict handling and reconciliation.
+- **Statement imports** — password-protected CAMS/KFintech/MFCentral (Detailed CAS from 1 Jan 2023+) and NSDL/CDSL CAS PDFs, Zerodha tradebooks, CDSL Easi DPC9/UDiFF and Chavanni CSV, with preview, duplicate/conflict handling and reconciliation.
 - **Portfolio analytics** — TWR vs Nifty 50 (percentage points), XIRR, look-through company exposure, fund overlap, fee drag, Data Health and margin notes.
 - **Tax & income** — Schedule 112A, realized gains, harvesting, dividends/interest and a downloadable tax pack; estimates are clearly marked and are not tax advice.
 - **Private by default** — passkey sign-in, masked PANs and amounts, encrypted secrets, encrypted full backups, and read-only CLI/MCP access.

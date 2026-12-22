@@ -24,6 +24,7 @@ cookie_secure = true            # CHAVANNI_COOKIE_SECURE=0/1
 [staleness_days]
 cas_cams = 35
 cas_kfintech = 35
+cas_mfcentral = 35
 zerodha_tradebook = 35
 cdsl_dpc9 = 35
 chavanni_csv = 90
@@ -35,7 +36,7 @@ mf_portfolios = 40
 | Section | Key | Default | Editable in Settings |
 | --- | --- | --- | --- |
 | `[web]` | `hostname`, `rp_id`, `rp_name`, `allowed_origins`, `cookie_secure` | `localhost`, hostname, `Chavanni`, localhost origins, `true` | No — config/env only; restart required (passkey, cookie and origin settings) |
-| `[staleness_days]` | `cas_cams`, `cas_kfintech` | `35` | Yes — one CAS statements field applies to both sources when saved |
+| `[staleness_days]` | `cas_cams`, `cas_kfintech`, `cas_mfcentral` | `35` | Yes — one CAS statements field applies to all three sources when saved |
 | `[staleness_days]` | `zerodha_tradebook`, `cdsl_dpc9` | `35` | Yes — one broker & depository statements field applies to both sources when saved |
 | `[staleness_days]` | `chavanni_csv` | `90` | Yes — Chavanni CSV |
 | `[staleness_days]` | `amfi_nav` | `3` | Yes — AMFI NAV feed |

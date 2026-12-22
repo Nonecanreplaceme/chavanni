@@ -510,9 +510,16 @@ def compute_overview(
     bhav_thresh = int(staleness.get("nse_bhavcopy", 4))
 
     chips: list[FreshnessChipData] = []
+    cas_chip_labels = {
+        "cas_cams": "CAMS/KFintech CAS",
+        "cas_kfintech": "CAMS/KFintech CAS",
+        "cas_mfcentral": "MFCentral CAS",
+        "cas_nsdl": "NSDL Demat CAS",
+        "cas_cdsl": "CDSL Demat CAS",
+    }
     cas_candidates = [
         (k, ledger.import_latest_dates[k])
-        for k in ("cas_cams", "cas_kfintech", "cas_nsdl", "cas_cdsl")
+        for k in ("cas_cams", "cas_kfintech", "cas_mfcentral", "cas_nsdl", "cas_cdsl")
         if k in ledger.import_latest_dates
     ]
     if cas_candidates:
@@ -521,8 +528,8 @@ def compute_overview(
         cas_thresh = source_staleness_limit(cas_kind, staleness)
         chips.append(
             FreshnessChipData(
-                source_kind="cas_cams",
-                label="CAMS/KFintech CAS",
+                source_kind=cas_kind,
+                label=cas_chip_labels.get(cas_kind, "CAS"),
                 last_date=cas_last.isoformat(),
                 age_days=cas_age,
                 stale=(cas_age > cas_thresh),

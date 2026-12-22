@@ -34,6 +34,7 @@ def _env_dir(name: str, default: Path) -> Path:
 DEFAULT_STALENESS_DAYS: dict[str, int] = {
     "cas_cams": 35,
     "cas_kfintech": 35,
+    "cas_mfcentral": 35,
     "zerodha_tradebook": 35,
     "cdsl_dpc9": 35,
     "chavanni_csv": 90,

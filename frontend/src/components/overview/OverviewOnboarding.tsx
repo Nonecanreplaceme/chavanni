@@ -46,7 +46,7 @@ export const OverviewOnboarding: React.FC<{
               Recommended first step
             </div>
             <h2 className="text-[17px] font-semibold text-[var(--cv-ink)]">
-              1. Import your detailed CAMS / KFintech CAS
+              1. Import your detailed CAMS / KFintech / MFCentral CAS
             </h2>
             <p className="text-[12.5px] text-[var(--cv-ink-muted)] leading-relaxed">
               The detailed CAS lists every purchase, sale, switch and SIP across your folios,
@@ -75,7 +75,16 @@ export const OverviewOnboarding: React.FC<{
             >
               KFintech CAS page
             </a>
-            .
+            , or{" "}
+            <a
+              href="https://www.mfcentral.com/"
+              target="_blank"
+              rel="noreferrer"
+              className="text-[var(--cv-accent)] underline"
+            >
+              MFCentral
+            </a>{" "}
+            (Detailed CAS from 1 Jan 2023 onwards).
           </li>
           <li>
             Choose statement type <strong>Detailed</strong> — not <strong>Summary</strong> — and

@@ -131,7 +131,7 @@ For rootless Docker or Podman, use `CHAVANNI_UID=0` and `CHAVANNI_GID=0`.
 
 An empty installation starts with two choices:
 
-- **Import statements** — recommended for your own portfolio. Use a **detailed** CAMS/KFintech CAS with folio dates and transactions; a summary CAS lacks dates and prices.
+- **Import statements** — recommended for your own portfolio. Use a **detailed** CAMS/KFintech/MFCentral CAS (MFCentral Detailed CAS covers 1 Jan 2023 onwards) with folio dates and transactions; a summary CAS lacks dates and prices.
 - **Explore with sample data** — opens a made-up household portfolio with a permanent **Sample data** banner and a one-click **Leave** button.
 
 Sample data lives under `<data_dir>/sample/` with its own database, imports, backups, locks, and master key. Leaving deletes only that folder. While sample mode is active, writes, jobs, backups, and exports stay in the sample folder and feeds do not run.

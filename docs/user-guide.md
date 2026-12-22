@@ -14,7 +14,7 @@ Chavanni is an end-of-day portfolio tracker and tax worksheet. It keeps an appen
 
 Supported files:
 
-- Password-protected **CAMS / KFintech mutual-fund CAS PDFs** (use a detailed CAS, not a summary CAS)
+- Password-protected **CAMS / KFintech / MFCentral mutual-fund CAS PDFs** (use a detailed CAS, not a summary CAS; MFCentral supports Detailed CAS from 1 Jan 2023 onwards)
 - **NSDL / CDSL demat CAS PDFs**
 - **Zerodha Console Tradebook CSV/XLSX**
 - **CDSL Easi DPC9 and UDiFF CSV**
