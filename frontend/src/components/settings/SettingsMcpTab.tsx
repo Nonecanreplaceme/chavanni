@@ -138,6 +138,7 @@ export const SettingsMcpTab: React.FC<{
 
           <ToggleSwitch
             checked={!!summary?.mcp_http_enabled}
+            disabled={sampleMode}
             label={summary?.mcp_http_enabled ? "Enabled" : "Disabled"}
             ariaLabel="Toggle Network Streamable HTTP MCP"
             onChange={async (nextBool) => {

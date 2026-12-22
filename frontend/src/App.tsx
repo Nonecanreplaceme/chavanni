@@ -193,9 +193,10 @@ function settingsPathParts(hash: string): {
   };
 }
 
-function isLegacyInboxJobsUrl(hash: string, searchText: string): boolean {
-  const base = hash.replace("#", "").split("?")[0];
-  if (base !== "inbox") return false;
+function isLegacyInboxJobsUrl(hash: string, searchText: string, pathname = ""): boolean {
+  const hashBase = hash.replace("#", "").split("?")[0];
+  const pathBase = pathname.replace(/^\/+/, "").split("/")[0];
+  if (hashBase !== "inbox" && (hashBase !== "" || pathBase !== "inbox")) return false;
   const search = new URLSearchParams(searchText);
   const hashQuery = hash.includes("?") ? new URLSearchParams(hash.split("?")[1]) : null;
   const tabParam = search.get("tab") ?? hashQuery?.get("tab");
@@ -206,7 +207,7 @@ function isLegacyInboxJobsUrl(hash: string, searchText: string): boolean {
 function initialTab(): NavTab {
   if (
     typeof window !== "undefined" &&
-    isLegacyInboxJobsUrl(INITIAL_URL_STATE.hash, window.location.search)
+    isLegacyInboxJobsUrl(INITIAL_URL_STATE.hash, window.location.search, window.location.pathname)
   ) {
     return "settings";
   }
@@ -282,7 +283,7 @@ export const App: React.FC = () => {
   const [settingsSubTabRequest, setSettingsSubTabRequest] = useState<SettingsSubTab | null>(() => {
     if (
       typeof window !== "undefined" &&
-      isLegacyInboxJobsUrl(INITIAL_URL_STATE.hash, window.location.search)
+      isLegacyInboxJobsUrl(INITIAL_URL_STATE.hash, window.location.search, window.location.pathname)
     ) {
       return "system";
     }
@@ -463,15 +464,21 @@ export const App: React.FC = () => {
     if (tab === "inbox") {
       params.push(`tab=${inboxSubTab}`);
     }
-    if (tab === "settings" && inboxJob) {
-      params.push("tab=system");
-      params.push(`job=${encodeURIComponent(inboxJob)}`);
+    if (tab === "settings") {
+      if (settingsSubTabRequest) {
+        params.push(`tab=${settingsSubTabRequest}`);
+      } else if (inboxJob) {
+        params.push("tab=system");
+      }
+      if (inboxJob && (!settingsSubTabRequest || settingsSubTabRequest === "system")) {
+        params.push(`job=${encodeURIComponent(inboxJob)}`);
+      }
     }
     const nextHash = params.length > 0 ? `${base}?${params.join("&")}` : base;
-    // Never carry a stale `pan=`/`pan_id=` query forward; migrate Inbox's query state to the hash.
+    // Never carry a stale `pan=`/`pan_id=` query forward; migrate Inbox/Settings query state to the hash.
     const { search } = splitPanFromSearch(window.location.search);
     const cleanSearch = new URLSearchParams(search);
-    if (tab === "inbox") {
+    if (tab === "inbox" || tab === "settings") {
       cleanSearch.delete("tab");
       cleanSearch.delete("job");
     }
@@ -485,7 +492,7 @@ export const App: React.FC = () => {
         // Keep the current URL rather than crashing the app.
       }
     }
-  }, [tab, selectedInstrumentId, inboxSubTab, inboxJob]);
+  }, [tab, selectedInstrumentId, inboxSubTab, inboxJob, settingsSubTabRequest]);
 
   // Clean pasted fragments and apply any opaque scope they carry.
   const [hashPanTick, setHashPanTick] = useState(0);
@@ -795,7 +802,13 @@ export const App: React.FC = () => {
   const navBadges = useMemo<Partial<Record<NavTab, NavBadge>>>(() => {
     const out: Partial<Record<NavTab, NavBadge>> = {};
     const staleCount = overview?.freshness_chips.filter((c) => c.stale).length || 0;
-    if (staleCount > 0) {
+    if (pendingReviewCount > 0) {
+      out.inbox = {
+        count: pendingReviewCount,
+        tone: "info",
+        label: `${pendingReviewCount} item${pendingReviewCount === 1 ? "" : "s"} to review`,
+      };
+    } else if (staleCount > 0) {
       out.inbox = { count: staleCount, tone: "warning" };
     }
     const reconcileMismatches = loadedTabs.reconcile
@@ -811,7 +824,7 @@ export const App: React.FC = () => {
       out.health = { count: healthCount, tone: "warning" };
     }
     return out;
-  }, [overview, reconcileRows, loadedTabs.reconcile, dataHealth]);
+  }, [overview, reconcileRows, loadedTabs.reconcile, dataHealth, pendingReviewCount]);
 
   // Escape closes a panel even while its holding detail is still loading (before the panel's
   // focus trap is mounted). When a trap is mounted it handles Escape itself as the topmost trap.
@@ -1390,6 +1403,10 @@ export const App: React.FC = () => {
               onReviewMutated={async () => {
                 await refreshAfterWrite();
               }}
+              onQueueStatus={(count, version) => {
+                setPolledPendingReviewCount(count);
+                if (version) setPolledReviewQueueVersion(version);
+              }}
               privacy={privacy}
               sampleMode={dataMode === "sample"}
               onNavigateSettings={() => setTab("settings")}
@@ -1498,6 +1515,10 @@ export const App: React.FC = () => {
               launchMode={auth.launch_mode ?? "web"}
               currentRpId={auth.rp_id ?? null}
               initialSubTab={settingsSubTabRequest ?? undefined}
+              onChangeSubTab={(next) => {
+                setSettingsSubTabRequest(next);
+                if (next !== "system") setInboxJob(null);
+              }}
               initialAccountId={settingsAccountRequest}
               initialInstrumentId={settingsInstrumentRequest}
               onUpdatePreferences={async (prefs, confirmBackupSecondDir = false) => {

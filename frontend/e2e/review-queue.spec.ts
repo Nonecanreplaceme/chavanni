@@ -117,10 +117,14 @@ test("agent submits statement & corporate action via MCP, owner reviews, approve
   });
   expect(receipt.state).toBe("queued");
 
-  // 3) Open Inbox -> defaults to To review (1) when pending items exist
+  // 3) Open Inbox -> defaults to To review (1) AND left-rail Inbox badge shows 1 item to review
   await page.goto(`${server.url}/#inbox`);
   await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
   await expect(page.getByRole("button", { name: /To review \(1\)/ })).toBeVisible();
+  const inboxNavBtn = page
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("button", { name: /Inbox/ });
+  await expect(inboxNavBtn).toHaveAttribute("title", /1 item to review/);
   await expect(page.getByText("E2E Agent PPFAS").first()).toBeVisible();
   await expect(page.getByText("Transcribed by an agent")).toBeVisible();
 
@@ -135,6 +139,7 @@ test("agent submits statement & corporate action via MCP, owner reviews, approve
   await expect(approveBtn).toBeEnabled();
   await approveBtn.click();
   await expect(page.getByRole("status").filter({ hasText: /Approved/ })).toBeVisible();
+  await expect(inboxNavBtn).not.toHaveAttribute("title", /to review/);
 
   // Check History shows Transcribed by an agent badge
   await page.getByRole("button", { name: /^History \(/ }).click();
@@ -144,12 +149,23 @@ test("agent submits statement & corporate action via MCP, owner reviews, approve
   await page.goto(`${server.url}/#reconcile`);
   await expect(page.getByText("Transcribed by an agent")).toBeVisible();
 
-  // Legacy #inbox?tab=jobs redirects cleanly to Settings -> Sync & Backups
+  // Legacy #inbox?tab=jobs AND cold-load /inbox?tab=jobs redirect cleanly to Settings -> Sync & Backups and survive reload
   await page.goto(`${server.url}/#inbox?tab=jobs`);
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(page).toHaveURL(/#settings\?tab=system/);
 
-  // Pause and resume the token in Settings -> Connected apps & AI
+  await page.goto(`${server.url}/inbox?tab=jobs&job=sync-mf-portfolios`);
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(page).toHaveURL(/#settings\?tab=system&job=sync-mf-portfolios/);
+  await page.reload();
+  await expect(page).toHaveURL(/#settings\?tab=system&job=sync-mf-portfolios/);
+
+  // Switching to Connected apps & AI clears job= and persists #settings?tab=mcp across reload
   await page.getByRole("button", { name: "Connected apps & AI" }).click();
+  await expect(page).toHaveURL(/#settings\?tab=mcp$/);
+  await page.reload();
+  await expect(page).toHaveURL(/#settings\?tab=mcp$/);
+
   await page.getByRole("button", { name: "Pause" }).first().click();
   await expect(page.getByText("Paused", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Resume" }).first().click();

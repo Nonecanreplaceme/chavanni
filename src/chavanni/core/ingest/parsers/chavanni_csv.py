@@ -18,6 +18,7 @@ from chavanni.core.ingest.parsers.csv_guard import (
 )
 from chavanni.core.ingest.parsers.interface import Detection, Parser
 from chavanni.core.ingest.statement_schema import (
+    ALLOWED_EVENT_KEYS,
     ALLOWED_EVENT_TYPES,
     ALLOWED_KINDS,
     build_parsed_statement,
@@ -50,16 +51,8 @@ def parse_chavanni_csv(data: bytes) -> ParsedStatement:
         raise IngestionError("Chavanni CSV missing required 'trade_date' column.")
     if not (headers & {"name", "ticker", "isin"}):
         raise IngestionError("Chavanni CSV must contain at least one of 'name', 'ticker', or 'isin'.")
-    used_fields = {
-        "account", "amfi_code", "amount", "asset_class", "change_id", "employee_amount",
-        "employer_amount", "event_type", "exchange", "fd_reference", "fees", "institution",
-        "isin", "kind", "name", "nps_change_id", "nps_charge", "nps_scheme_change", "nps_tier",
-        "pan", "pension_fund_manager", "pran", "price", "quantity", "scheme_code",
-        "taxable_corpus", "ticker", "tier", "trade_date", "voluntary_amount",
-        "original_acq_date", "cost_known", "acquired_known",
-    }
     strict_columns = {
-        idx for idx, name in enumerate(fieldnames) if name in used_fields and name != "name"
+        idx for idx, name in enumerate(fieldnames) if name in ALLOWED_EVENT_KEYS and name != "name"
     }
     validate_csv_rows(
         raw_header_original,

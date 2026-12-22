@@ -173,6 +173,7 @@ def enqueue_statement(
     title: str | None = None,
     allowed_pan_ids: Sequence[str] | None = None,
     transcribed_by_agent: bool = True,
+    token_id: int | None = None,
 ) -> SubmissionReceipt:
     """Validate and queue a `statement-v1` payload for owner review in Inbox."""
     clean_retry = _clean_retry_key(retry_key)
@@ -197,6 +198,18 @@ def enqueue_statement(
     now = datetime.now(UTC).isoformat()
 
     with write_tx(conn):
+        if token_id is not None:
+            from chavanni.core.settings import recheck_mcp_token_write_permission
+
+            fresh = recheck_mcp_token_write_permission(conn, token_id, "submit")
+            if fresh is None:
+                raise PermissionError(
+                    "This MCP token is no longer active, has been paused, or lacks the "
+                    "'submit' permission."
+                )
+            allowed_pan_ids = fresh.allowed_pan_ids
+            producer_label = fresh.label
+
         existing = _check_existing_retry(
             conn, producer=producer, retry_key=clean_retry, content_sha256=content_sha256
         )
@@ -284,6 +297,7 @@ def enqueue_change_set(
     choices: Any = None,
     retry_key: str | None = None,
     title: str | None = None,
+    token_id: int | None = None,
 ) -> SubmissionReceipt:
     """Validate and queue a change set (corporate actions) with privacy-preserving dedup/merge."""
     clean_retry = _clean_retry_key(retry_key)
@@ -298,7 +312,6 @@ def enqueue_change_set(
     options: list[dict[str, Any]] = validated["options"]
 
     content_sha256 = _sha256_text(_canonical_json(validated))
-    ops_fp = canonical_ops_fingerprint(norm_ops)
 
     default_title = " + ".join(describe_operation(op) for op in norm_ops)
     clean_title = _clean_title(title, default_title)
@@ -309,11 +322,27 @@ def enqueue_change_set(
     now = datetime.now(UTC).isoformat()
 
     with write_tx(conn):
+        if token_id is not None:
+            from chavanni.core.settings import recheck_mcp_token_write_permission
+
+            fresh = recheck_mcp_token_write_permission(conn, token_id, "propose")
+            if fresh is None:
+                raise PermissionError(
+                    "This MCP token is no longer active, has been paused, or lacks the "
+                    "'propose' permission."
+                )
+            producer_label = fresh.label
+
         existing = _check_existing_retry(
             conn, producer=producer, retry_key=clean_retry, content_sha256=content_sha256
         )
         if existing is not None:
             return existing
+
+        # Canonicalize instrument_id <-> isin inside the tx so both spellings share one fingerprint.
+        ops_fp = canonical_ops_fingerprint(norm_ops, conn=conn)
+        for opt in options:
+            opt["ops_fingerprint"] = canonical_ops_fingerprint(opt["operations"], conn=conn)
 
         # If every operation is already live in the DB (and there aren't multiple options),
         # record a submission receipt with review_item_id=NULL without creating a pending item,
@@ -359,7 +388,11 @@ def enqueue_change_set(
             sources.append(source_entry)
 
             existing_options: list[dict[str, Any]] = list(payload.get("options") or [])
-            existing_fps = {str(opt.get("ops_fingerprint") or "") for opt in existing_options}
+            existing_fps = {
+                canonical_ops_fingerprint(opt["operations"], conn=conn)
+                for opt in existing_options
+                if opt.get("operations")
+            }
             for opt in options:
                 fp = str(opt.get("ops_fingerprint") or "")
                 if fp not in existing_fps:
@@ -367,7 +400,7 @@ def enqueue_change_set(
                     existing_options.append(
                         {
                             "id": new_id,
-                            "label": f"{opt['label']} ({producer_label})"[:200],
+                            "label": str(opt["label"])[:200],
                             "operations": opt["operations"],
                             "evidence": opt.get("evidence") or norm_evidence,
                             "ops_fingerprint": fp,
@@ -421,20 +454,21 @@ def enqueue_change_set(
                 deduplicated=False,
             )
 
-        # Check for matching rejected item with identical canonical ops: suppress re-queueing!
-        rejected_row = conn.execute(
+        # Check ALL matching rejected items with identical canonical ops: suppress re-queueing!
+        rejected_rows = conn.execute(
             """
             SELECT * FROM review_items
             WHERE kind = 'change_set' AND dedup_key = ? AND state = 'rejected'
-            ORDER BY id DESC LIMIT 1
+            ORDER BY id DESC
             """,
             (dedup_key,),
-        ).fetchone()
-        if rejected_row is not None:
+        ).fetchall()
+        for rejected_row in rejected_rows:
             rej_payload = json.loads(rejected_row["payload_json"])
             rej_fps = {
-                str(opt.get("ops_fingerprint") or "")
+                canonical_ops_fingerprint(opt["operations"], conn=conn)
                 for opt in (rej_payload.get("options") or [])
+                if opt.get("operations")
             }
             if len(options) == 1 and ops_fp in rej_fps:
                 sources = json.loads(rejected_row["sources_json"] or "[]")
@@ -678,10 +712,13 @@ def _build_statement_preview(
     payload: Mapping[str, Any],
     owner_choices: Mapping[str, Any],
 ) -> tuple[ImportPreview, bytes]:
-    statement = payload["statement"]
+    transcribed = bool(payload.get("transcribed_by_agent", True))
+    statement = dict(payload["statement"])
+    if transcribed:
+        # Embed provenance into the stored statement bytes so Re-read preserves it natively.
+        statement["transcribed_by_agent"] = True
     raw_bytes = _canonical_json(statement).encode("utf-8")
     filename = str(payload.get("filename") or "agent-statement.statement-v1.json")
-    transcribed = bool(payload.get("transcribed_by_agent", True))
     parsed = parse_standard_statement_dict(statement, transcribed_by_agent=transcribed)
     pan_conf = owner_choices.get("pan_confirmations") or None
     acc_over = owner_choices.get("account_overrides") or None
@@ -705,11 +742,17 @@ def preview_review_item(
     as_of: date | None = None,
     data_mode_generation: str = "real",
 ) -> dict[str, Any]:
-    """Build a fresh preview for a review item and persist its `preview_revision` + choices."""
+    """Build a fresh preview for a pending review item and persist its `preview_revision` + choices."""
     row = _get_item_row(conn, item_id)
+    if str(row["state"]) != "pending":
+        raise ReviewConflictError(
+            f"Review item #{item_id} is '{row['state']}' and cannot be previewed.",
+            code="invalid_state",
+        )
     kind = str(row["kind"])
     payload = json.loads(row["payload_json"])
-    existing_choices = json.loads(row["owner_choices_json"] or "{}")
+    existing_choices_json = str(row["owner_choices_json"] or "{}")
+    existing_choices = json.loads(existing_choices_json)
     stable_choices = _normalize_owner_choices(kind, existing_choices, owner_choices, payload)
     effective_as_of = as_of or today_ist()
 
@@ -742,16 +785,29 @@ def preview_review_item(
         as_of=effective_as_of,
         data_mode_generation=data_mode_generation,
     )
-    now = datetime.now(UTC).isoformat()
-    with write_tx(conn):
-        conn.execute(
-            """
-            UPDATE review_items
-            SET owner_choices_json = ?, preview_revision = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (_canonical_json(stable_choices), rev, now, item_id),
-        )
+    new_choices_json = _canonical_json(stable_choices)
+    choices_changed = new_choices_json != _canonical_json(existing_choices)
+    if choices_changed or row["preview_revision"] != rev:
+        with write_tx(conn):
+            if choices_changed:
+                conn.execute(
+                    """
+                    UPDATE review_items
+                    SET owner_choices_json = ?, preview_revision = ?, updated_at = ?
+                    WHERE id = ? AND state = 'pending'
+                    """,
+                    (new_choices_json, rev, datetime.now(UTC).isoformat(), item_id),
+                )
+            else:
+                # Passive preview: never bump updated_at so review_queue_version does not churn.
+                conn.execute(
+                    """
+                    UPDATE review_items
+                    SET preview_revision = ?
+                    WHERE id = ? AND state = 'pending'
+                    """,
+                    (rev, item_id),
+                )
     result["preview_revision"] = rev
     return result
 

@@ -227,7 +227,7 @@ export const ReconcilePage: React.FC<ReconcilePageProps> = ({
                   <tr>
                     <td colSpan={9} className="text-center py-8 text-[var(--cv-ink-muted)]">
                       {rows.length === 0
-                        ? "No statements checked yet. Import a CAMS/KFintech/MFCentral mutual fund statement or a CDSL depository statement in Imports."
+                        ? "No statements checked yet. Import a CAMS/KFintech/MFCentral mutual fund statement or a CDSL depository statement in Inbox."
                         : "No rows match this filter."}
                     </td>
                   </tr>

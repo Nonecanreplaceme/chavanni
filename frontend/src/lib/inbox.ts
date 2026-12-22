@@ -275,6 +275,7 @@ export interface InboxPageProps {
   reviewQueueVersion?: string;
   onChangeSubTab?: (tab: InboxSubTab) => void;
   onReviewMutated?: () => Promise<void>;
+  onQueueStatus?: (pendingCount: number, version: string) => void;
   privacy: boolean;
   sampleMode?: boolean;
   onNavigateSettings?: () => void;

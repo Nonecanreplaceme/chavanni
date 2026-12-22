@@ -19,6 +19,7 @@ export const InboxPage: React.FC<InboxPageProps> = ({
   reviewQueueVersion = "",
   onChangeSubTab,
   onReviewMutated,
+  onQueueStatus,
   privacy,
   sampleMode = false,
   onPreview,
@@ -91,6 +92,7 @@ export const InboxPage: React.FC<InboxPageProps> = ({
             privacy={privacy}
             reviewQueueVersion={reviewQueueVersion}
             onMutated={onReviewMutated}
+            onQueueStatus={onQueueStatus}
           />
         </Suspense>
       )}

@@ -2254,6 +2254,7 @@ def create_mcp_server(
                 title=title,
                 allowed_pan_ids=scope.allowed_pan_ids,
                 transcribed_by_agent=True,
+                token_id=scope.token_id,
             )
             return {
                 "submission_id": receipt.submission_id,
@@ -2284,6 +2285,7 @@ def create_mcp_server(
                 choices=choices,
                 retry_key=retry_key,
                 title=title,
+                token_id=scope.token_id,
             )
             return {
                 "submission_id": receipt.submission_id,
@@ -2307,10 +2309,15 @@ def create_mcp_server(
             unknown = sorted(set(arguments or {}) - set(props))
             if unknown:
                 raise ToolError(
-                    f"Unknown argument(s) for {name}: {', '.join(unknown)}. "
-                    f"Valid arguments: {', '.join(props)}."
+                    redact_text_keep_example(
+                        f"Unknown argument(s) for {name}: {', '.join(unknown)}. "
+                        f"Valid arguments: {', '.join(props)}."
+                    )
                 )
-        return await original_call_tool(name, arguments, context)
+        try:
+            return await original_call_tool(name, arguments, context)
+        except ToolError as exc:
+            raise ToolError(redact_text_keep_example(str(exc))) from exc
 
     mcp.call_tool = strict_call_tool  # type: ignore[method-assign]
     return mcp

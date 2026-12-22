@@ -34,6 +34,7 @@ export interface SettingsPageProps {
   currentRpId?: string | null;
   /** Open a specific tab when arriving from a Quality fix link. */
   initialSubTab?: "family" | "system" | "security" | "mcp";
+  onChangeSubTab?: (tab: "family" | "system" | "security" | "mcp") => void;
   /** Scroll to and focus one account's link choice when arriving from Quality. */
   initialAccountId?: number | null;
   /** Focus the fund folio selector for this mutual fund when arriving from Quality. */
@@ -103,6 +104,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   launchMode = "web",
   currentRpId = null,
   initialSubTab,
+  onChangeSubTab,
   initialAccountId,
   initialInstrumentId,
   summary,
@@ -344,6 +346,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               type="button"
               onClick={() => {
                 setSubTab(id);
+                onChangeSubTab?.(id);
                 setErrMsg(null);
                 setStatusMsg(null);
                 setConfirmRevokeId(null);

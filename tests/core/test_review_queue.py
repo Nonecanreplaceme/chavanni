@@ -426,3 +426,118 @@ def test_5mib_payload_limit_and_v3_to_v4_migration_classification(tmp_path: Path
         assert row["paused_at"] is None
     finally:
         c4.close()
+
+
+def test_reread_preserves_transcribed_by_agent_and_passive_preview_does_not_churn_version(
+    tmp_path: Path,
+) -> None:
+    from chavanni.core.ingest.pipeline.reread import reread_import_preview
+    from chavanni.core.review_queue import queue_status
+
+    cfg, conn = _setup_db(tmp_path)
+    try:
+        statement = {
+            "format": "statement-v1",
+            "events": [
+                {
+                    "account": "FOLIO-REREAD",
+                    "pan": "ABCDE1234F",
+                    "institution": "Parag Parikh",
+                    "kind": "mutual_fund",
+                    "isin": "INF879O01027",
+                    "name": "PPFAS Flexi Cap",
+                    "event_type": "BUY",
+                    "trade_date": "2024-05-10",
+                    "quantity": "25",
+                    "price": "80.00",
+                    "amount": "2000.00",
+                }
+            ],
+            "snapshots": [
+                {
+                    "account": "FOLIO-REREAD",
+                    "pan": "ABCDE1234F",
+                    "institution": "Parag Parikh",
+                    "kind": "mutual_fund",
+                    "isin": "INF879O01027",
+                    "name": "PPFAS Flexi Cap",
+                    "as_of": "2024-05-31",
+                    "reported_units": "25",
+                    "reported_value": "2050.00",
+                }
+            ],
+        }
+        enqueue_statement(
+            conn, statement=statement, producer="mcp_token:1", producer_label="Claude"
+        )
+        item_id = list_review_items(conn, state="pending")["items"][0]["id"]
+
+        # Passive preview must NOT churn review_queue_version!
+        _cnt1, ver1 = queue_status(conn)
+        prev = preview_review_item(conn, cfg, item_id)
+        _cnt2, ver2 = queue_status(conn)
+        assert ver2 == ver1
+
+        approved = approve_review_item(conn, cfg, item_id, preview_revision=prev["preview_revision"])
+        import_file_id = approved["applied_result"]["import_file_id"]
+
+        # Previewing a non-pending (applied) item must be refused with 409 invalid_state
+        with pytest.raises(ReviewConflictError) as state_exc:
+            preview_review_item(conn, cfg, item_id)
+        assert state_exc.value.code == "invalid_state"
+
+        # Re-read of the approved MCP statement preserves transcribed_by_agent=True
+        reread_preview, _raw_bytes, _reread_detail = reread_import_preview(
+            conn, cfg, import_file_id
+        )
+        assert reread_preview.transcribed_by_agent is True
+    finally:
+        conn.close()
+
+
+def test_multi_rejected_suppression_and_isin_vs_instrument_id_dedup(tmp_path: Path) -> None:
+    cfg, conn = _setup_db(tmp_path)
+    try:
+        inst_id = _seed_equity_holding(conn, isin="INE002A01018", qty="10")
+
+        # Producer 1 submits split 2:1 by ISIN; Producer 2 submits same split 2:1 by instrument_id -> single option!
+        enqueue_change_set(
+            conn,
+            operations=[{"action_kind": "SPLIT", "isin": "INE002A01018", "ex_date": "2024-06-15", "ratio_num": "2", "ratio_den": "1"}],
+            producer="mcp_token:1",
+            producer_label="Agent A",
+        )
+        enqueue_change_set(
+            conn,
+            operations=[{"action_kind": "SPLIT", "instrument_id": inst_id, "ex_date": "2024-06-15", "ratio_num": "2", "ratio_den": "1"}],
+            producer="mcp_token:2",
+            producer_label="Agent B",
+        )
+        pending = list_review_items(conn, state="pending")["items"]
+        assert len(pending) == 1
+        detail = get_review_item(conn, pending[0]["id"])
+        assert detail["source_count"] == 2
+        assert len(detail["options"]) == 1
+
+        # Reject option A (2:1), then submit option B (5:1) and reject option B too.
+        reject_review_item(conn, pending[0]["id"], reason="Wrong ratio A")
+        enqueue_change_set(
+            conn,
+            operations=[{"action_kind": "SPLIT", "isin": "INE002A01018", "ex_date": "2024-06-15", "ratio_num": "5", "ratio_den": "1"}],
+            producer="mcp_token:1",
+            producer_label="Agent A",
+        )
+        pending_b = list_review_items(conn, state="pending")["items"]
+        assert len(pending_b) == 1
+        reject_review_item(conn, pending_b[0]["id"], reason="Wrong ratio B")
+
+        # Re-submitting option A (2:1) — even by instrument_id — must STILL be suppressed!
+        enqueue_change_set(
+            conn,
+            operations=[{"action_kind": "SPLIT", "instrument_id": inst_id, "ex_date": "2024-06-15", "ratio_num": "2", "ratio_den": "1"}],
+            producer="mcp_token:3",
+            producer_label="Agent C",
+        )
+        assert list_review_items(conn, state="pending")["items"] == []
+    finally:
+        conn.close()

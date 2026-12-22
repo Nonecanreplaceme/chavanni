@@ -327,6 +327,7 @@ def _pause_write_mcp_tokens(conn: sqlite3.Connection, now: str) -> None:
         UPDATE mcp_tokens
         SET paused_at = COALESCE(paused_at, ?)
         WHERE revoked_at IS NULL
+          AND json_valid(permissions)
           AND EXISTS (
               SELECT 1 FROM json_each(permissions)
               WHERE value IN ('submit', 'propose')

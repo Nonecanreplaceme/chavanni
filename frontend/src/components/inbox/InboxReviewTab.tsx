@@ -8,7 +8,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
 import { ApiError, apiJson } from "../../lib/api";
 import { formatIst } from "../../lib/istDate";
@@ -47,7 +47,8 @@ export const InboxReviewTab: React.FC<{
   privacy: boolean;
   reviewQueueVersion?: string;
   onMutated?: () => Promise<void> | void;
-}> = ({ pans, privacy, reviewQueueVersion = "", onMutated }) => {
+  onQueueStatus?: (pendingCount: number, version: string) => void;
+}> = ({ pans, privacy, reviewQueueVersion = "", onMutated, onQueueStatus }) => {
   const [items, setItems] = useState<ReviewItemSummaryDto[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -59,12 +60,14 @@ export const InboxReviewTab: React.FC<{
   const [error, setError] = useState<string | null>(null);
   const [staleMessage, setStaleMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const detailReqSeqRef = useRef(0);
 
   const loadList = useCallback(async () => {
     setLoadingList(true);
     try {
       const res = await apiJson<ReviewItemListResponse>("/api/review-items?state=all");
       setItems(res.items);
+      onQueueStatus?.(res.pending_count, res.review_queue_version);
       setSelectedId((prev) => {
         if (prev !== null && res.items.some((it) => it.id === prev)) return prev;
         const firstPending = res.items.find((it) => it.state === "pending");
@@ -75,7 +78,7 @@ export const InboxReviewTab: React.FC<{
     } finally {
       setLoadingList(false);
     }
-  }, []);
+  }, [onQueueStatus]);
 
   useEffect(() => {
     void loadList();
@@ -83,11 +86,13 @@ export const InboxReviewTab: React.FC<{
 
   const loadDetailAndPreview = useCallback(
     async (itemId: number, choicesOverride?: Record<string, unknown>) => {
+      const reqId = ++detailReqSeqRef.current;
       setLoadingDetail(true);
       setError(null);
       setStaleMessage(null);
       try {
         const d = await apiJson<ReviewItemDetailDto>(`/api/review-items/${itemId}`);
+        if (detailReqSeqRef.current !== reqId) return;
         setDetail(d);
         const choices = choicesOverride ?? (d.owner_choices as Record<string, unknown>) ?? {};
         setOwnerChoices(choices);
@@ -97,15 +102,19 @@ export const InboxReviewTab: React.FC<{
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ owner_choices: choices }),
           });
+          if (detailReqSeqRef.current !== reqId) return;
           setPreview(p);
           setOwnerChoices((p.owner_choices as Record<string, unknown>) ?? choices);
         } else {
           setPreview(null);
         }
       } catch (err) {
+        if (detailReqSeqRef.current !== reqId) return;
         setError(err instanceof Error ? err.message : "Failed to load item preview.");
       } finally {
-        setLoadingDetail(false);
+        if (detailReqSeqRef.current === reqId) {
+          setLoadingDetail(false);
+        }
       }
     },
     []
@@ -719,19 +728,30 @@ export const InboxReviewTab: React.FC<{
                       </div>
                     )}
 
-                    {(stmtPrev.unconfirmed_accounts ?? []).some((u) => u.pan_required) && (
+                    {(stmtPrev.unconfirmed_accounts ?? []).some(
+                      (u) => u.pan_required || Boolean(panConfirmations[u.account_key])
+                    ) && (
                       <div className="p-3 rounded-[2px] border border-[var(--cv-rule)] space-y-2">
                         <h3 className="text-[12px] font-semibold">Confirm account owners</h3>
                         {(stmtPrev.unconfirmed_accounts ?? [])
-                          .filter((u) => u.pan_required)
+                          .filter(
+                            (u) => u.pan_required || Boolean(panConfirmations[u.account_key])
+                          )
                           .map((u) => (
                             <div
                               key={u.account_key}
                               className="flex flex-wrap items-center justify-between gap-2 text-[12px]"
                             >
-                              <span>
-                                <strong>{u.institution}</strong> · {u.external_id}
-                              </span>
+                              <div>
+                                <div>
+                                  <strong>{u.institution}</strong> · {u.external_id}
+                                </div>
+                                {u.pan_required_message && (
+                                  <div className="text-[11px] text-[var(--cv-ink-muted)]">
+                                    {u.pan_required_message}
+                                  </div>
+                                )}
+                              </div>
                               <select
                                 aria-label={`PAN for ${u.institution} ${u.external_id}`}
                                 value={panConfirmations[u.account_key] || ""}

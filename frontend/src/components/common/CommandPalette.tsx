@@ -64,7 +64,7 @@ const SHORTCUTS_LIST: Array<{ keys: string[]; label: string }> = [
   { keys: ["g", "h"], label: "Go to Holdings" },
   { keys: ["g", "d"], label: "Go to Quality" },
   { keys: ["g", "t"], label: "Go to Tax" },
-  { keys: ["g", "i"], label: "Go to Imports" },
+  { keys: ["g", "i"], label: "Go to Inbox" },
   { keys: ["g", "r"], label: "Go to Reconcile" },
   { keys: ["g", "l"], label: "Go to Look-through" },
   { keys: ["g", "s"], label: "Go to Settings" },

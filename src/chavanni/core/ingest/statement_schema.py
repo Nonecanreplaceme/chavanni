@@ -657,7 +657,10 @@ def build_parsed_statement(
                         "as a plot, enter 1."
                     )
                 raise ValueError("Fill in the quantity: it is missing or blank.")
-            qty = parse_event_decimal("quantity", qty_raw or "0")
+            try:
+                qty = parse_event_decimal("quantity", qty_raw or "0")
+            except ValueError as exc:
+                raise _ev_err(idx, "quantity", str(exc)) from exc
             if inst_kind == "custom":
                 validate_custom_amount_present(
                     event_type=ev_type,
@@ -677,18 +680,24 @@ def build_parsed_statement(
                 amount_derived = True
             else:
                 price_raw = row.get("price", "").strip() or ("1" if fixed_deposit else "0")
-                if inst_kind == "nps" and ev_type == "BUY":
-                    from chavanni.core.nps import parse_nps_nav
+                try:
+                    if inst_kind == "nps" and ev_type == "BUY":
+                        from chavanni.core.nps import parse_nps_nav
 
-                    price = parse_nps_nav(price_raw)
-                else:
-                    price = parse_event_decimal("price", price_raw)
+                        price = parse_nps_nav(price_raw)
+                    else:
+                        price = parse_event_decimal("price", price_raw)
+                except ValueError as exc:
+                    raise _ev_err(idx, "price", str(exc)) from exc
                 amount_raw = row.get("amount", "").strip()
                 if fixed_deposit and not amount_raw:
-                    raise ValueError("Enter the recorded amount for the fixed deposit.")
+                    raise _ev_err(idx, "amount", "Enter the recorded amount for the fixed deposit.")
                 amount_derived = not amount_raw
                 if amount_raw:
-                    amount = parse_event_decimal("amount", amount_raw)
+                    try:
+                        amount = parse_event_decimal("amount", amount_raw)
+                    except ValueError as exc:
+                        raise _ev_err(idx, "amount", str(exc)) from exc
                 else:
                     try:
                         with localcontext() as ctx:
@@ -699,7 +708,10 @@ def build_parsed_statement(
                             "Could not calculate the amount from quantity × price. Check the numbers."
                         ) from exc
                     amount = check_event_decimal_bounds("amount", amount)
-                fees = parse_event_decimal("fees", row.get("fees", "").strip() or "0")
+                try:
+                    fees = parse_event_decimal("fees", row.get("fees", "").strip() or "0")
+                except ValueError as exc:
+                    raise _ev_err(idx, "fees", str(exc)) from exc
             if inst_kind == "custom":
                 validate_custom_event(
                     event_type=ev_type,

@@ -324,8 +324,8 @@ def test_statement_v1_rejects_nan_unknown_keys_and_redacts_pan() -> None:
                 "format": "statement-v1",
                 "events": [
                     {
-                        "account": "ACC-ZXCVB9876Q",
-                        "pan": "ZXCVB9876Q",
+                        "account": "ACC-FGHIJ5678K",
+                        "pan": "FGHIJ5678K",
                         "kind": "fixed_deposit",
                         "isin": "INE002A01018",
                         "name": "FD",
@@ -336,4 +336,4 @@ def test_statement_v1_rejects_nan_unknown_keys_and_redacts_pan() -> None:
                 ],
             }
         )
-    assert "ZXCVB9876Q" not in str(pan_exc.value)
+    assert "FGHIJ5678K" not in str(pan_exc.value)

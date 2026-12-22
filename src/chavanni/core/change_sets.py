@@ -432,12 +432,59 @@ def describe_operation(op: Mapping[str, Any]) -> str:
     return handler.describe(op)
 
 
-def canonical_ops_fingerprint(ops: Sequence[Mapping[str, Any]]) -> str:
-    """Deterministic SHA-256 fingerprint of a normalized operation sequence."""
-    canonical = [
-        OPERATION_HANDLERS[str(op.get("op") or "corporate_action")].canonicalize(op)
-        for op in ops
-    ]
+def _canonical_target_token(conn: sqlite3.Connection | None, op: Mapping[str, Any]) -> str | None:
+    """Canonical target instrument token for MERGER/DEMERGER/ISIN_CHANGE."""
+    new_id = op.get("new_instrument_id")
+    new_isin = op.get("new_isin")
+    if conn is not None:
+        if isinstance(new_id, int):
+            row = conn.execute("SELECT id, isin FROM instruments WHERE id = ?", (new_id,)).fetchone()
+            if row is not None:
+                canon = canonical_instrument_id(conn, int(row["id"]))
+                crow = conn.execute("SELECT isin FROM instruments WHERE id = ?", (canon,)).fetchone()
+                if crow is not None and crow["isin"]:
+                    return f"ISIN:{str(crow['isin']).upper()}"
+                return f"ID:{canon}"
+        if isinstance(new_isin, str) and new_isin:
+            cleaned = clean_isin(new_isin)
+            row = resolve_isin_row(conn, cleaned)
+            if row is not None:
+                canon = canonical_instrument_id(conn, int(row["id"]))
+                crow = conn.execute("SELECT isin FROM instruments WHERE id = ?", (canon,)).fetchone()
+                if crow is not None and crow["isin"]:
+                    return f"ISIN:{str(crow['isin']).upper()}"
+                return f"ID:{canon}"
+            return f"ISIN:{cleaned}"
+    if isinstance(new_isin, str) and new_isin:
+        return f"ISIN:{clean_isin(new_isin)}"
+    if isinstance(new_id, int):
+        return f"ID:{new_id}"
+    return None
+
+
+def canonical_ops_fingerprint(
+    ops: Sequence[Mapping[str, Any]],
+    *,
+    conn: sqlite3.Connection | None = None,
+) -> str:
+    """Deterministic SHA-256 fingerprint of a normalized operation sequence.
+
+    When `conn` is supplied, `instrument_id` and `isin` (and `new_instrument_id`/`new_isin`) are
+    canonicalized to the same token so proposals naming the same instrument either way match.
+    """
+    canonical: list[dict[str, Any]] = []
+    for op in ops:
+        entry = OPERATION_HANDLERS[str(op.get("op") or "corporate_action")].canonicalize(op)
+        if conn is not None and entry.get("op") == "corporate_action":
+            entry["instrument"] = _canonical_instrument_token(conn, entry)
+            entry.pop("isin", None)
+            entry.pop("instrument_id", None)
+            target_tok = _canonical_target_token(conn, entry)
+            if target_tok is not None:
+                entry["target_instrument"] = target_tok
+                entry.pop("new_isin", None)
+                entry.pop("new_instrument_id", None)
+        canonical.append(entry)
     raw = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -539,23 +586,35 @@ def all_ops_already_recorded(conn: sqlite3.Connection, ops: Sequence[Mapping[str
                 continue
             if Decimal(str(row["ratio_den"])) != Decimal(str(op.get("ratio_den", "1"))):
                 continue
+            row_allot = str(row["allotment_date"] or "") or None
+            op_allot = str(op.get("allotment_date") or "") or None
+            if row_allot != op_allot:
+                continue
+            detail = json.loads(row["detail"] or "{}")
             if kind in ("DEMERGER", "MERGER", "ISIN_CHANGE"):
-                target_isin = str(op.get("new_isin") or "").upper()
+                target_isin = str(op.get("new_isin") or "").upper() or None
                 target_id = op.get("new_instrument_id")
                 row_new_id = row["new_instrument_id"]
                 if target_id is not None and row_new_id != target_id:
                     continue
-                if target_isin and row_new_id is not None:
-                    trow = conn.execute(
-                        "SELECT isin FROM instruments WHERE id = ?", (int(row_new_id),)
-                    ).fetchone()
-                    if trow is None or str(trow["isin"] or "").upper() != target_isin:
+                if target_isin is not None:
+                    row_new_isin: str | None = None
+                    if row_new_id is not None:
+                        trow = conn.execute(
+                            "SELECT isin FROM instruments WHERE id = ?", (int(row_new_id),)
+                        ).fetchone()
+                        if trow is not None and trow["isin"]:
+                            row_new_isin = str(trow["isin"]).upper()
+                    if row_new_isin is None and detail.get("new_isin"):
+                        row_new_isin = str(detail["new_isin"]).upper()
+                    if row_new_isin != target_isin:
                         continue
-            if kind == "DEMERGER" and op.get("retained_cost_pct") is not None:
-                detail = json.loads(row["detail"] or "{}")
-                if detail.get("retained_cost_pct") is None:
+            if kind == "DEMERGER":
+                row_pct = detail.get("retained_cost_pct")
+                op_pct = op.get("retained_cost_pct")
+                if (row_pct is None) != (op_pct is None):
                     continue
-                if Decimal(str(detail["retained_cost_pct"])) != Decimal(str(op["retained_cost_pct"])):
+                if row_pct is not None and Decimal(str(row_pct)) != Decimal(str(op_pct)):
                     continue
             matched = True
             break

@@ -43,7 +43,7 @@ def _setup_world(tmp_path: Path) -> Config:
             )
             conn.execute(
                 "INSERT INTO pans (pan, label, is_primary, created_at, pan_id) VALUES (?, ?, 0, '2026-01-01T00:00:00+00:00', 'pan_b')",
-                ("ZXCVB9876Q", "Person B"),
+                ("FGHIJ5678K", "Person B"),
             )
     finally:
         conn.close()
@@ -103,7 +103,7 @@ def test_mcp_permission_gates_opaque_receipts_and_out_of_scope_pan(tmp_path: Pat
             "events": [
                 {
                     "account": "ZRD-B",
-                    "pan": "ZXCVB9876Q",  # outside pan_a scope!
+                    "pan": "FGHIJ5678K",  # outside pan_a scope!
                     "kind": "equity",
                     "isin": "INE002A01018",
                     "name": "Reliance",
@@ -337,3 +337,100 @@ def test_restore_auto_pauses_write_tokens_only_and_sample_mode_refuses_token_wri
 
     # Zero log leakage of raw chv_ tokens
     assert raw_ai not in caplog.text
+
+
+def test_review_preview_masks_pran_and_pan_in_account_keys_and_mcp_redacts_validation_errors(
+    tmp_path: Path,
+) -> None:
+    cfg = _setup_world(tmp_path)
+    conn = connect_rw(cfg.db_path)
+    try:
+        _, _, ai_tok = create_mcp_token(conn, "AI", preset="ai_agent")
+        sid = create_session(conn, scope="full")
+    finally:
+        conn.close()
+
+    # 1) MCP strict_call_tool must redact raw PANs in unknown argument names AND Pydantic errors!
+    standalone = build_standalone_http_app(cfg, create_mcp_server(cfg))
+    with TestClient(standalone) as client:
+        r_unknown = _mcp_rpc(client, ai_tok, "list_pans", {"ABCDE1234F": "x"})
+        assert "ABCDE1234F" not in r_unknown.text
+
+        r_pydantic = _mcp_rpc(client, ai_tok, "list_events", {"limit": "ABCDE1234F"})
+        assert "ABCDE1234F" not in r_pydantic.text
+
+        # Submit an NPS statement with a raw 12-digit PRAN and no PAN (so owner confirms PAN in Inbox)
+        r_nps = _mcp_rpc(
+            client,
+            ai_tok,
+            "submit_statement",
+            {
+                "title": "NPS Tier I",
+                "statement": {
+                    "format": "statement-v1",
+                    "events": [
+                        {
+                            "pran": "110099887766",
+                            "kind": "nps",
+                            "nps_tier": "I",
+                            "scheme_code": "SM008001",
+                            "pension_fund_manager": "HDFC",
+                            "asset_class": "E",
+                            "name": "HDFC NPS Scheme E Tier I",
+                            "event_type": "BUY",
+                            "trade_date": "2024-06-15",
+                            "quantity": "100",
+                            "price": "40.00",
+                            "amount": "4000.00",
+                        }
+                    ],
+                },
+            },
+        )
+        assert _rpc_tool_payload(r_nps)["state"] == "queued"
+
+    # 2) Web preview must never expose raw PRAN or PAN in account_key, and must round-trip approve!
+    web_app = create_app(cfg)
+    with TestClient(web_app) as client:
+        client.cookies.set(session_cookie_name(cfg), sid.session_id)
+        hdrs = {"Origin": "http://testserver"}
+        items = client.get("/api/review-items?state=pending").json()["items"]
+        item_id = items[0]["id"]
+
+        prev_resp = client.post(
+            f"/api/review-items/{item_id}/preview", json={}, headers=hdrs
+        )
+        assert prev_resp.status_code == 200
+        assert "110099887766" not in prev_resp.text
+        prev_json = prev_resp.json()
+        acc_key = prev_json["statement_preview"]["unconfirmed_accounts"][0]["account_key"]
+        assert acc_key.startswith("acc_")
+        assert prev_json["statement_preview"]["diff_events"][0]["account_key"] == acc_key
+
+        # Re-preview with PAN confirmation using the opaque acc_... key, then approve!
+        prev2 = client.post(
+            f"/api/review-items/{item_id}/preview",
+            json={"owner_choices": {"pan_confirmations": {acc_key: "ABCDE1234F"}}},
+            headers=hdrs,
+        )
+        assert prev2.status_code == 200
+        assert "110099887766" not in prev2.text
+        rev = prev2.json()["preview_revision"]
+
+        appr = client.post(
+            f"/api/review-items/{item_id}/approve",
+            json={
+                "preview_revision": rev,
+                "owner_choices": {"pan_confirmations": {acc_key: "ABCDE1234F"}},
+            },
+            headers=hdrs,
+        )
+        assert appr.status_code == 200
+        assert appr.json()["state"] == "applied"
+        assert "110099887766" not in appr.text
+
+        # Previewing the now-applied item returns 409
+        prev_after = client.post(
+            f"/api/review-items/{item_id}/preview", json={}, headers=hdrs
+        )
+        assert prev_after.status_code == 409
