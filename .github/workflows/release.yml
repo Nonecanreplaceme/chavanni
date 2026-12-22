@@ -374,7 +374,118 @@ jobs:
               refusal_message="pdf smoke failed",
           )
           assert pdf_res.get("kind") == "pdf", pdf_res
-          print("Packaged macOS smoke test passed.")
+          print("Packaged macOS helper & parser smoke test passed.")
+          PY
+
+          # Live smoke test of the native Swift launcher + clean SIGTERM shutdown + pre-upgrade backup
+          LAUNCHER_DIR="$SMOKE_DIR/launcher"
+          mkdir -p "$LAUNCHER_DIR/data" "$LAUNCHER_DIR/config"
+          CHAVANNI_DATA_DIR="$LAUNCHER_DIR/data" \
+          CHAVANNI_CONFIG_DIR="$LAUNCHER_DIR/config" \
+          CHAVANNI_NO_UPDATE_CHECK=1 \
+          "$APP_DIR/Contents/MacOS/Chavanni" --no-browser &
+          LAUNCHER_PID=$!
+
+          "$BUNDLED_PYTHON" -I -B - "$LAUNCHER_DIR/data/locks/web.runtime.json" "$LAUNCHER_PID" <<'PY'
+          import http.client
+          import json
+          import os
+          import signal
+          import sys
+          import time
+          from pathlib import Path
+
+          rt_path = Path(sys.argv[1])
+          launcher_pid = int(sys.argv[2])
+
+          runtime = None
+          deadline = time.monotonic() + 30.0
+          while time.monotonic() < deadline:
+              if rt_path.is_file():
+                  try:
+                      data = json.loads(rt_path.read_text(encoding="utf-8"))
+                      if data.get("status") == "ready":
+                          runtime = data
+                          break
+                  except (OSError, ValueError):
+                      pass
+              time.sleep(0.2)
+          assert runtime is not None, f"Timed out waiting for {rt_path} status==ready"
+          server_pid = int(runtime["pid"])
+          port = int(runtime["port"])
+          host_header = f"{runtime.get('host', 'chavanni.localhost')}:{port}"
+
+          conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+          try:
+              conn.request("GET", "/api/health", headers={"Host": host_header})
+              resp = conn.getresponse()
+              assert resp.status == 200, (resp.status, resp.read())
+          finally:
+              conn.close()
+
+          os.kill(launcher_pid, signal.SIGTERM)
+
+          deadline = time.monotonic() + 15.0
+          while time.monotonic() < deadline:
+              launcher_alive = True
+              server_alive = True
+              try:
+                  os.kill(launcher_pid, 0)
+              except ProcessLookupError:
+                  launcher_alive = False
+              try:
+                  os.kill(server_pid, 0)
+              except ProcessLookupError:
+                  server_alive = False
+              if not launcher_alive and not server_alive and not rt_path.exists():
+                  break
+              time.sleep(0.2)
+
+          for name, pid in (("Chavanni launcher", launcher_pid), ("Python server", server_pid)):
+              try:
+                  os.kill(pid, 0)
+              except ProcessLookupError:
+                  pass
+              else:
+                  raise SystemExit(f"{name} (pid={pid}) did not exit cleanly after SIGTERM")
+          assert not rt_path.exists(), f"{rt_path} was not removed on shutdown"
+          print("Native macOS launcher lifecycle smoke test passed.")
+          PY
+          wait "$LAUNCHER_PID" || true
+
+          # Verify simulated version upgrade creates a checked pre-upgrade backup
+          "$BUNDLED_PYTHON" -I -B - "$LAUNCHER_DIR/data" "$LAUNCHER_DIR/config" <<'PY'
+          import sqlite3
+          import sys
+          from pathlib import Path
+          from chavanni import __version__
+          from chavanni.cli.start import LAST_STARTED_VERSION_KEY, PRE_UPGRADE_DIRNAME, ensure_upgrade_backup
+          from chavanni.core.config import Config
+          from chavanni.core.db.backup import integrity_problems
+          from chavanni.core.db.connect import connect_rw, write_tx
+
+          cfg = Config.load(data_dir=Path(sys.argv[1]), config_dir=Path(sys.argv[2]))
+          conn = connect_rw(cfg.db_path)
+          try:
+              with write_tx(conn):
+                  conn.execute(
+                      "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                      (LAST_STARTED_VERSION_KEY, "0.0.1", "2026-01-01T00:00:00+00:00"),
+                  )
+          finally:
+              conn.close()
+
+          backup_path = ensure_upgrade_backup(
+              cfg, is_new_db=False, migration_backed_up=False, current_version=__version__
+          )
+          assert backup_path is not None and backup_path.is_file(), backup_path
+          assert backup_path.parent == cfg.backups_dir / PRE_UPGRADE_DIRNAME
+          bconn = sqlite3.connect(str(backup_path))
+          try:
+              assert integrity_problems(bconn) == []
+          finally:
+              bconn.close()
+          print(f"Pre-upgrade backup smoke test passed: {backup_path.name}")
           PY
 
           codesign --verify --deep --strict "$APP_DIR"
@@ -459,10 +570,17 @@ jobs:
           DEB_PATH="$(ls ./dist/linux/Chavanni-*-linux-x86_64.deb | head -n 1)"
 
           dpkg-deb --info "$DEB_PATH"
-          dpkg-deb --contents "$DEB_PATH" | head -n 40
+          dpkg-deb --contents "$DEB_PATH" | sed -n '1,40p'
 
           sudo apt-get update
           sudo apt-get install -y "$DEB_PATH"
+
+          # Verify native GTK3 launcher binary has no unresolved shared library dependencies
+          if ldd /opt/chavanni/bin/chavanni-desktop | grep -q "not found"; then
+            echo "::error::Unresolved shared library dependencies in /opt/chavanni/bin/chavanni-desktop" >&2
+            ldd /opt/chavanni/bin/chavanni-desktop >&2
+            exit 1
+          fi
 
           SMOKE_DIR="$(mktemp -d)"
           trap 'rm -rf "$SMOKE_DIR"' EXIT
@@ -517,7 +635,40 @@ jobs:
               refusal_message="pdf smoke failed",
           )
           assert pdf_res.get("kind") == "pdf", pdf_res
-          print("Packaged Linux smoke test passed.")
+
+          # Verify simulated version upgrade creates a checked pre-upgrade backup
+          import sqlite3
+          from pathlib import Path
+          from chavanni import __version__
+          from chavanni.cli.start import LAST_STARTED_VERSION_KEY, PRE_UPGRADE_DIRNAME, ensure_upgrade_backup
+          from chavanni.core.config import Config
+          from chavanni.core.db.backup import integrity_problems
+          from chavanni.core.db.connect import connect_rw, write_tx
+          from chavanni.core.db.migrate import migrate
+
+          cfg = Config.load(data_dir=Path(paths["data_dir"]), config_dir=Path(paths["config_dir"]))
+          cfg.ensure_dirs()
+          migrate(cfg.db_path)
+          conn = connect_rw(cfg.db_path)
+          try:
+              with write_tx(conn):
+                  conn.execute(
+                      "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                      (LAST_STARTED_VERSION_KEY, "0.0.1", "2026-01-01T00:00:00+00:00"),
+                  )
+          finally:
+              conn.close()
+          backup_path = ensure_upgrade_backup(
+              cfg, is_new_db=False, migration_backed_up=False, current_version=__version__
+          )
+          assert backup_path is not None and backup_path.is_file(), backup_path
+          assert backup_path.parent == cfg.backups_dir / PRE_UPGRADE_DIRNAME
+          bconn = sqlite3.connect(str(backup_path))
+          try:
+              assert integrity_problems(bconn) == []
+          finally:
+              bconn.close()
+          print(f"Packaged Linux smoke test passed (upgrade backup: {backup_path.name}).")
           PY
 
           desktop-file-validate /usr/share/applications/chavanni.desktop

@@ -34,7 +34,7 @@ Open **Chavanni** from your applications menu. It opens your browser already sig
 
 ### Upgrading the desktop app
 
-Install the new version over the old one (drag the new `Chavanni.app` to Applications, install the new `.deb`, or re-run `./install.sh`) and open it. Chavanni keeps all your data and writes a checked backup under `~/.local/share/chavanni/backups/pre-upgrade/` (or `pre-migration/` if the database schema upgraded) before starting.
+Quit Chavanni from the menu bar or system tray icon first, then install the new version over the old one (drag the new `Chavanni.app` to Applications, install the new `.deb`, or re-run `./install.sh`) and open it. Quitting first ensures the new version starts cleanly and runs its pre-upgrade backup and any database migrations. Chavanni keeps all your data and writes a checked backup under `~/.local/share/chavanni/backups/pre-upgrade/` (or `pre-migration/` if the database schema upgraded) before starting.
 
 ## Requirements (source & Docker installs)
 
@@ -182,7 +182,7 @@ systemctl --user daemon-reload
 
 Only `chavanni migrate` and long-running services (`start`, `web`, `scheduler`, `mcp`, `mcp --http`) may upgrade the schema. Other commands refuse an out-of-date database and leave it untouched.
 
-- **Desktop app:** install the new DMG, `.deb`, or `.tar.gz` over the existing version and launch it. Chavanni keeps all your data and writes a checked backup under `backups/pre-upgrade/` (or `backups/pre-migration/` when the schema upgrades) before starting.
+- **Desktop app:** quit Chavanni from the menu bar or tray icon first, then install the new DMG, `.deb`, or `.tar.gz` over the existing version and launch it. Chavanni keeps all your data and writes a checked backup under `backups/pre-upgrade/` (or `backups/pre-migration/` when the schema upgrades) before starting.
 - **Direct:** stop services, `git pull --ff-only`, `uv sync --python 3.12`, rebuild the frontend (`pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend build`), then start again. Services back up and migrate on start; or run `uv run chavanni migrate` first.
 - **Docker:** `git pull --ff-only` (or pull a new image), then `docker compose up -d --build` (or `up -d`). Services upgrade on start after backing up. Explicit upgrade: `docker compose run --rm web chavanni migrate --yes`.
 - **systemd:** pull and rebuild as for a direct install, then `systemctl --user restart chavanni-web chavanni-scheduler`.

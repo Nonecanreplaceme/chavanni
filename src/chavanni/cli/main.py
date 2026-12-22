@@ -285,6 +285,15 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     args = parser.parse_args((["--sample"] if want_sample else []) + clean_argv)
+
+    def _emit_start_error_if_needed(message: str) -> None:
+        if args.command == "start" and getattr(args, "status_fd", None) is not None:
+            from chavanni.cli.start import emit_status_error
+
+            fd = args.status_fd
+            args.status_fd = None
+            emit_status_error(fd, message)
+
     try:
         if args.command == "export-openapi":
             cfg = Config.load()
@@ -297,6 +306,7 @@ def main(argv: list[str] | None = None) -> None:
             recover_restore_journal(cfg)
             cfg = Config.load()  # the recovery may have put another config.toml in place
     except (RestoreError, ConfigError) as exc:
+        _emit_start_error_if_needed(str(exc))
         print(f"Error: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
 
@@ -316,11 +326,12 @@ def main(argv: list[str] | None = None) -> None:
             "export-openapi",
             "desktop-helper",
         ):
-            print(
-                f"Error: --sample cannot be used with `chavanni {args.command}`. "
-                "Use it with data commands such as pans, import, run, secret, mcp, restore and backup.",
-                file=sys.stderr,
+            msg = (
+                f"--sample cannot be used with `chavanni {args.command}`. "
+                "Use it with data commands such as pans, import, run, secret, mcp, restore and backup."
             )
+            _emit_start_error_if_needed(msg)
+            print(f"Error: {msg}", file=sys.stderr)
             raise SystemExit(1)
         from chavanni.core.data_mode import (
             SAMPLE_MARKER_FILENAME,
@@ -398,7 +409,6 @@ def main(argv: list[str] | None = None) -> None:
         from chavanni.cli.start import (
             StartError,
             check_frontend_built,
-            emit_status_error,
             has_gui_session,
         )
 
@@ -407,7 +417,7 @@ def main(argv: list[str] | None = None) -> None:
                 "`chavanni start` listens on this computer only and does not accept --host. "
                 "Use `chavanni web --host ...` for network access."
             )
-            emit_status_error(args.status_fd, msg)
+            _emit_start_error_if_needed(msg)
             print(f"Error: {msg}", file=sys.stderr)
             raise SystemExit(1)
 
@@ -420,7 +430,7 @@ def main(argv: list[str] | None = None) -> None:
                     "instead, or pass `--no-browser`."
                 )
         except StartError as exc:
-            emit_status_error(args.status_fd, str(exc))
+            _emit_start_error_if_needed(str(exc))
             print(f"Error: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
 
@@ -441,6 +451,7 @@ def main(argv: list[str] | None = None) -> None:
         try:
             stack.enter_context(database_access_lock(cfg))
         except DatabaseInUseError as exc:
+            _emit_start_error_if_needed(str(exc))
             print(f"Error: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
         try:

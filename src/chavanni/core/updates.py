@@ -16,6 +16,7 @@ import httpx
 from chavanni import __version__
 from chavanni.core.clock import now_utc
 from chavanni.core.config import Config
+from chavanni.core.data_mode import read_active_mode
 from chavanni.core.permissions import PRIVATE_FILE_MODE, ensure_private_dir
 
 GITHUB_REPO = "shantanugoel/chavanni"
@@ -138,7 +139,7 @@ def check_for_update(
     current_version: str = __version__,
 ) -> dict[str, Any]:
     """Check GitHub Releases for a newer Chavanni version, caching results for 24 hours."""
-    if _is_disabled():
+    if _is_disabled() or (not force and read_active_mode(cfg) == "sample"):
         return {
             "current_version": current_version,
             "latest_version": None,

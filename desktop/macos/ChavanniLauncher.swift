@@ -1,4 +1,5 @@
 import Cocoa
+import Darwin
 import ServiceManagement
 
 // MARK: - Data Models
@@ -107,8 +108,13 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var logsDir: String = ""
     private var appVersion: String = ""
 
-    private var ownedProcess: Process?
+    private var serverPid: pid_t = 0
+    private var serverExitSource: DispatchSourceProcess?
+    private var serverExitGroup: DispatchGroup?
+    private var externalServerPid: pid_t = 0
     private var ownsServer: Bool = false
+    private var isStartingServer: Bool = false
+    private var startupErrorShown: Bool = false
     private var serverURL: String?
     private var serverState: ServerState = .starting
     private var isQuitting: Bool = false
@@ -117,6 +123,8 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var isCheckingUpdate: Bool = false
     private var pendingReleaseURL: URL?
 
+    private var sigtermSource: DispatchSourceSignal?
+    private var sigintSource: DispatchSourceSignal?
     private var updateTimer: Timer?
     private let bgQueue = DispatchQueue(label: "in.chavanni.desktop.bg", qos: .userInitiated, attributes: .concurrent)
 
@@ -207,6 +215,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         let noBrowser = launchedAtLogin || CommandLine.arguments.contains("--no-browser")
 
         resolvePaths()
+        setupSignalHandlers()
         setupStatusItem()
         startServer(noBrowser: noBrowser)
 
@@ -227,13 +236,35 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if shutdownComplete || !ownsServer || ownedProcess == nil {
+        if shutdownComplete || (!ownsServer && !isStartingServer) || serverPid <= 0 {
             return .terminateNow
         }
         beginGracefulShutdown {
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+
+    private func setupSignalHandlers() {
+        signal(SIGTERM, SIG_IGN)
+        let termSrc = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        termSrc.setEventHandler { [weak self] in
+            self?.beginGracefulShutdown {
+                NSApp.terminate(nil)
+            }
+        }
+        termSrc.resume()
+        sigtermSource = termSrc
+
+        signal(SIGINT, SIG_IGN)
+        let intSrc = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        intSrc.setEventHandler { [weak self] in
+            self?.beginGracefulShutdown {
+                NSApp.terminate(nil)
+            }
+        }
+        intSrc.resume()
+        sigintSource = intSrc
     }
 
     // MARK: - Path Resolution
@@ -289,7 +320,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         openItem.target = self
         menu.addItem(openItem)
 
-        restartItem = NSMenuItem(title: "Restart Chavanni", action: #selector(restartChavanniAction(_:)), keyEquivalent: "r")
+        restartItem = NSMenuItem(title: "Start Chavanni", action: #selector(restartChavanniAction(_:)), keyEquivalent: "r")
         restartItem.target = self
         restartItem.isHidden = true
         menu.addItem(restartItem)
@@ -365,11 +396,30 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
     }
 
-    // MARK: - Server Lifecycle & --status-fd
+    // MARK: - Server Lifecycle & --status-fd (posix_spawn)
+
+    private func ensureFdAbove(_ fd: Int32, minFd: Int32) -> Int32 {
+        if fd >= minFd {
+            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+            return fd
+        }
+        let duped = fcntl(fd, F_DUPFD_CLOEXEC, minFd)
+        if duped >= 0 {
+            close(fd)
+            return duped
+        }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        return fd
+    }
 
     private func startServer(noBrowser: Bool) {
+        guard serverPid <= 0 else { return }
+
         serverState = .starting
         ownsServer = false
+        isStartingServer = true
+        startupErrorShown = false
+        externalServerPid = 0
         updateMenuForState()
 
         // Ensure logs directory exists before passing --log-file.
@@ -380,56 +430,167 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         )
         let logFilePath = (logsDir as NSString).appendingPathComponent("desktop.log")
 
-        var fds: [Int32] = [0, 0]
-        guard pipe(&fds) == 0 else {
+        var statusFds: [Int32] = [-1, -1]
+        guard pipe(&statusFds) == 0 else {
+            isStartingServer = false
             handleStartupError("Could not create status pipe (errno \(errno)).")
             return
         }
-        let readFD = fds[0]
-        let writeFD = fds[1]
-
-        // Parent's read end must not be inherited; child's write end MUST be inherited.
-        _ = fcntl(readFD, F_SETFD, FD_CLOEXEC)
-        _ = fcntl(writeFD, F_SETFD, 0)
-
-        var args = ["start", "--status-fd", "\(writeFD)", "--log-file", logFilePath]
-        if noBrowser {
-            args.append("--no-browser")
+        var stderrFds: [Int32] = [-1, -1]
+        guard pipe(&stderrFds) == 0 else {
+            close(statusFds[0])
+            close(statusFds[1])
+            isStartingServer = false
+            handleStartupError("Could not create stderr pipe (errno \(errno)).")
+            return
         }
 
-        let proc = makePythonProcess(arguments: args)
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
+        // Move write ends to fds >= 4 so dup2(..., 2) and dup2(..., 3) always clear FD_CLOEXEC
+        // on the child target fds while POSIX_SPAWN_CLOEXEC_DEFAULT closes all other fds.
+        let statusReadFD = ensureFdAbove(statusFds[0], minFd: 4)
+        let statusWriteFD = ensureFdAbove(statusFds[1], minFd: 4)
+        let stderrReadFD = ensureFdAbove(stderrFds[0], minFd: 4)
+        let stderrWriteFD = ensureFdAbove(stderrFds[1], minFd: 4)
 
-        proc.terminationHandler = { [weak self] _ in
+        var fileActions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&fileActions)
+        defer { posix_spawn_file_actions_destroy(&fileActions) }
+        posix_spawn_file_actions_addopen(&fileActions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(&fileActions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0)
+        posix_spawn_file_actions_adddup2(&fileActions, stderrWriteFD, STDERR_FILENO)
+        posix_spawn_file_actions_adddup2(&fileActions, statusWriteFD, 3)
+
+        var attr: posix_spawnattr_t?
+        posix_spawnattr_init(&attr)
+        defer { posix_spawnattr_destroy(&attr) }
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
+
+        var argvStrings = [
+            pythonPath,
+            "-I",
+            "-B",
+            "-m",
+            "chavanni",
+            "start",
+            "--log-file",
+            logFilePath,
+            "--status-fd",
+            "3",
+        ]
+        if noBrowser {
+            argvStrings.append("--no-browser")
+        }
+        let cArgv: [UnsafeMutablePointer<CChar>?] = argvStrings.map { strdup($0) } + [nil]
+        defer { cArgv.forEach { if let p = $0 { free(p) } } }
+
+        let envStrings = pythonEnvironment().map { "\($0.key)=\($0.value)" }
+        let cEnvp: [UnsafeMutablePointer<CChar>?] = envStrings.map { strdup($0) } + [nil]
+        defer { cEnvp.forEach { if let p = $0 { free(p) } } }
+
+        var childPid: pid_t = 0
+        let spawnRc = posix_spawn(&childPid, pythonPath, &fileActions, &attr, cArgv, cEnvp)
+
+        // Always close child write ends in parent immediately.
+        close(statusWriteFD)
+        close(stderrWriteFD)
+
+        guard spawnRc == 0, childPid > 0 else {
+            close(statusReadFD)
+            close(stderrReadFD)
+            isStartingServer = false
+            let errStr = String(cString: strerror(spawnRc))
+            handleStartupError("Could not launch Chavanni Python runtime: \(errStr)")
+            return
+        }
+
+        // Track the spawned server immediately so Quit during startup never orphans it.
+        serverPid = childPid
+        let exitGroup = DispatchGroup()
+        exitGroup.enter()
+        serverExitGroup = exitGroup
+
+        let ioGroup = DispatchGroup()
+        let stderrLock = NSLock()
+        var capturedStderr = Data()
+
+        ioGroup.enter()
+        bgQueue.async { [weak self] in
+            self?.readStatusPipe(fd: statusReadFD)
+            ioGroup.leave()
+        }
+
+        ioGroup.enter()
+        bgQueue.async {
+            defer {
+                close(stderrReadFD)
+                ioGroup.leave()
+            }
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            let maxBytes = 65536
+            while true {
+                let n = read(stderrReadFD, &chunk, chunk.count)
+                if n > 0 {
+                    stderrLock.lock()
+                    let remaining = maxBytes - capturedStderr.count
+                    if remaining > 0 {
+                        capturedStderr.append(chunk, count: min(n, remaining))
+                    }
+                    stderrLock.unlock()
+                } else if n == 0 {
+                    break
+                } else if errno != EINTR {
+                    break
+                }
+            }
+        }
+
+        let procSource = DispatchSource.makeProcessSource(
+            identifier: childPid,
+            eventMask: .exit,
+            queue: bgQueue
+        )
+        procSource.setEventHandler { [weak self] in
+            procSource.cancel()
+            var waitStatus: Int32 = 0
+            while waitpid(childPid, &waitStatus, 0) < 0 && errno == EINTR {}
+            // Allow status/stderr readers to drain final bytes before handling exit.
+            _ = ioGroup.wait(timeout: .now() + 0.5)
+            exitGroup.leave()
+
+            stderrLock.lock()
+            let errText = String(data: capturedStderr, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            stderrLock.unlock()
+
             DispatchQueue.main.async {
                 guard let self else { return }
+                if self.serverPid == childPid {
+                    self.serverPid = 0
+                    self.serverExitSource = nil
+                    self.serverExitGroup = nil
+                }
                 let wasOwned = self.ownsServer
-                self.ownedProcess = nil
+                let wasStarting = self.isStartingServer
+                let hadShownError = self.startupErrorShown
                 self.ownsServer = false
-                if !self.isQuitting && wasOwned {
+                self.isStartingServer = false
+
+                if self.isQuitting {
+                    return
+                }
+                if wasStarting && !hadShownError {
+                    let msg = errText.isEmpty
+                        ? "Chavanni exited unexpectedly during startup. Check the logs folder for details."
+                        : errText
+                    self.handleStartupError(msg)
+                } else if wasOwned {
                     self.serverState = .stopped
                     self.updateMenuForState()
                 }
             }
         }
-
-        do {
-            try proc.run()
-        } catch {
-            close(readFD)
-            close(writeFD)
-            handleStartupError("Could not launch Chavanni Python runtime: \(error.localizedDescription)")
-            return
-        }
-
-        // Close write end in parent so EOF is observed when child closes it or exits.
-        close(writeFD)
-        ownedProcess = proc
-
-        bgQueue.async { [weak self] in
-            self?.readStatusPipe(fd: readFD)
-        }
+        serverExitSource = procSource
+        procSource.resume()
     }
 
     private func readStatusPipe(fd: Int32) {
@@ -477,16 +638,21 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 self.updateMenuForState()
             case "ready":
                 self.ownsServer = true
+                self.isStartingServer = false
+                self.externalServerPid = 0
                 self.serverURL = evt.url
                 self.serverState = .runningOwned
                 self.updateMenuForState()
             case "reopened":
                 self.ownsServer = false
+                self.isStartingServer = false
+                self.externalServerPid = pid_t(evt.pid ?? 0)
                 self.serverURL = evt.url
                 self.serverState = .runningExternal
                 self.updateMenuForState()
             case "error":
                 self.ownsServer = false
+                self.isStartingServer = false
                 let msg = evt.message ?? "Chavanni could not start."
                 self.handleStartupError(msg)
             default:
@@ -496,6 +662,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     private func handleStartupError(_ message: String) {
+        startupErrorShown = true
         serverState = .failed
         updateMenuForState()
 
@@ -504,18 +671,37 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         alert.alertStyle = .warning
         alert.messageText = "Chavanni could not start"
         alert.informativeText = message
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Retry")
         alert.addButton(withTitle: "Open Logs")
+        alert.addButton(withTitle: "OK")
         let response = alert.runModal()
-        if response == .alertSecondButtonReturn {
+        if response == .alertFirstButtonReturn {
+            startServer(noBrowser: false)
+        } else if response == .alertSecondButtonReturn {
             openFolder(logsDir)
         }
+    }
+
+    private func isProcessAlive(_ pid: pid_t) -> Bool {
+        guard pid > 0 else { return false }
+        if kill(pid, 0) == 0 {
+            return true
+        }
+        return errno == EPERM
     }
 
     // MARK: - Menu Actions
 
     @objc private func openChavanniAction(_ sender: Any?) {
         if serverState == .stopped || serverState == .failed {
+            startServer(noBrowser: false)
+            return
+        }
+        if serverState == .starting {
+            return
+        }
+        if serverState == .runningExternal && !isProcessAlive(externalServerPid) {
+            externalServerPid = 0
             startServer(noBrowser: false)
             return
         }
@@ -562,7 +748,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 }
 
                 let second = parsed?.summary?.secondBackup
-                if let secondStatus = second?.status, secondStatus != "ok" && secondStatus != "skipped" && secondStatus != "disabled" {
+                if let secondStatus = second?.status, secondStatus == "failed" || secondStatus == "error" {
                     let secondErr = second?.error ?? "The second backup folder could not be written."
                     self.showCalmAlert(
                         title: "Backup saved locally (second folder warning)",
@@ -757,23 +943,30 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         backupItem.isEnabled = false
         quitItem.isEnabled = false
 
-        guard ownsServer, let proc = ownedProcess, proc.isRunning else {
+        guard (ownsServer || isStartingServer), serverPid > 0 else {
             shutdownComplete = true
             completion()
             return
         }
 
-        let pid = proc.processIdentifier
+        let pid = serverPid
+        let exitGroup = serverExitGroup
         bgQueue.async { [weak self] in
             // Graceful SIGTERM so uvicorn flushes WAL, removes runtime.json, and releases lock.
             kill(pid, SIGTERM)
-            let deadline = Date().addingTimeInterval(20.0)
-            while proc.isRunning && Date() < deadline {
-                Thread.sleep(forTimeInterval: 0.1)
-            }
-            if proc.isRunning {
-                kill(pid, SIGKILL)
-                proc.waitUntilExit()
+            if let group = exitGroup {
+                if group.wait(timeout: .now() + 20.0) == .timedOut {
+                    kill(pid, SIGKILL)
+                    _ = group.wait(timeout: .now() + 2.0)
+                }
+            } else {
+                let deadline = Date().addingTimeInterval(20.0)
+                while kill(pid, 0) == 0 && Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+                if kill(pid, 0) == 0 {
+                    kill(pid, SIGKILL)
+                }
             }
             DispatchQueue.main.async {
                 self?.shutdownComplete = true

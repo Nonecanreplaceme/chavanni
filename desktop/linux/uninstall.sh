@@ -45,6 +45,63 @@ AUTOSTART_FILE="$XDG_CONFIG_HOME/autostart/chavanni.desktop"
 
 DATA_DIR="${CHAVANNI_DATA_DIR:-$XDG_DATA_HOME/chavanni}"
 CONFIG_DIR="${CHAVANNI_CONFIG_DIR:-$XDG_CONFIG_HOME/chavanni}"
+MARKER_FILE=".chavanni-desktop-install"
+
+canonical_path() {
+  local target="$1"
+  if command -v realpath >/dev/null 2>&1 && realpath -m "$target" >/dev/null 2>&1; then
+    realpath -m "$target"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import os, sys; print(os.path.realpath(os.path.abspath(sys.argv[1])))' "$target"
+  else
+    echo "Error: Neither realpath -m nor python3 is available to validate prefix path." >&2
+    exit 1
+  fi
+}
+
+paths_overlap() {
+  local a="${1%/}"
+  local b="${2%/}"
+  [[ -z "$a" ]] && a="/"
+  [[ -z "$b" ]] && b="/"
+  if [[ "$a" == "$b" || "$a" == "/" || "$b" == "/" ]]; then
+    return 0
+  fi
+  [[ "$a" == "$b"/* || "$b" == "$a"/* ]]
+}
+
+RESOLVED_PREFIX="$(canonical_path "$PREFIX")"
+RESOLVED_HOME="$(canonical_path "$HOME")"
+
+if [[ "$RESOLVED_PREFIX" == "/" || "$RESOLVED_PREFIX" == "$RESOLVED_HOME" || "$RESOLVED_HOME" == "$RESOLVED_PREFIX"/* ]]; then
+  echo "Error: Refusing to remove unsafe prefix: $RESOLVED_PREFIX" >&2
+  exit 1
+fi
+
+PROTECTED_DIRS=(
+  "$XDG_DATA_HOME/chavanni"
+  "$XDG_CONFIG_HOME/chavanni"
+  "$HOME/.local/share/chavanni"
+  "$HOME/.config/chavanni"
+  "$DATA_DIR"
+  "$CONFIG_DIR"
+)
+
+for protected in "${PROTECTED_DIRS[@]}"; do
+  RESOLVED_PROTECTED="$(canonical_path "$protected")"
+  if paths_overlap "$RESOLVED_PREFIX" "$RESOLVED_PROTECTED"; then
+    echo "Error: Refusing to remove prefix ($RESOLVED_PREFIX) that overlaps Chavanni data/config directory ($RESOLVED_PROTECTED)." >&2
+    exit 1
+  fi
+done
+
+if [[ -e "$RESOLVED_PREFIX" ]]; then
+  if [[ ! -d "$RESOLVED_PREFIX" || ! -f "$RESOLVED_PREFIX/$MARKER_FILE" ]]; then
+    echo "Error: Refusing to delete $RESOLVED_PREFIX because it does not contain $MARKER_FILE." >&2
+    echo "Only directories created by Chavanni's install.sh can be removed automatically." >&2
+    exit 1
+  fi
+fi
 
 echo "==> Removing Chavanni desktop entry and autostart entry..."
 rm -f "$APPS_DIR/chavanni.desktop"
@@ -56,17 +113,11 @@ for sz in 16 32 48 128 256 512; do
 done
 rm -f "$ICONS_DIR/scalable/apps/chavanni.svg"
 
-if [[ -d "$PREFIX" ]]; then
-  # Guard against accidentally deleting $HOME or /
-  RESOLVED_PREFIX="$(cd "$PREFIX" && pwd)"
-  if [[ "$RESOLVED_PREFIX" == "/" || "$RESOLVED_PREFIX" == "$HOME" ]]; then
-    echo "Error: Refusing to remove unsafe prefix: $RESOLVED_PREFIX" >&2
-    exit 1
-  fi
+if [[ -d "$RESOLVED_PREFIX" ]]; then
   echo "==> Removing application directory: $RESOLVED_PREFIX"
   rm -rf "$RESOLVED_PREFIX"
 else
-  echo "==> Application directory not found ($PREFIX); skipping."
+  echo "==> Application directory not found ($RESOLVED_PREFIX); skipping."
 fi
 
 if command -v update-desktop-database >/dev/null 2>&1; then

@@ -18,9 +18,10 @@ import pytest
 from chavanni import __version__
 from chavanni.cli import main as cli_main
 from chavanni.cli import start as start_cli
+from chavanni.core import backup_folders, updates
 from chavanni.core import clock as core_clock
-from chavanni.core import updates
 from chavanni.core.config import Config
+from chavanni.core.data_mode import write_active_mode
 from chavanni.core.db.backup import integrity_problems
 from chavanni.core.db.connect import connect_rw, write_tx
 from chavanni.core.db.migrate import migrate
@@ -264,6 +265,29 @@ def test_check_for_update_opt_out_and_offline_safety(
     assert "offline" in str(offline["error"])
 
 
+def test_check_for_update_sample_mode_zero_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _cfg(tmp_path, init_db=False)
+    monkeypatch.delenv("CHAVANNI_NO_UPDATE_CHECK", raising=False)
+    write_active_mode(cfg, "sample")
+
+    def _fail_get(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("network must not be called automatically in sample mode")
+
+    monkeypatch.setattr(updates.httpx, "get", _fail_get)
+    result = updates.check_for_update(cfg, force=False, current_version="0.3.4")
+    assert result == {
+        "current_version": "0.3.4",
+        "latest_version": None,
+        "update_available": False,
+        "release_url": None,
+        "checked_at": None,
+        "disabled": True,
+        "error": None,
+    }
+
+
 # --- 4. Pre-upgrade backup on version change ----------------------------------------------------
 
 
@@ -312,6 +336,14 @@ def test_ensure_upgrade_backup_lifecycle_and_ledger_export(
     finally:
         bconn.close()
     assert _stored_started_version(cfg) == "0.3.4"
+
+    # Settings backup list includes pre-upgrade backups alongside daily/monthly/pre-migration.
+    listed = backup_folders.list_backup_files(cfg)
+    pre_upgrade_entries = [entry for entry in listed if entry["kind"] == "pre-upgrade"]
+    assert len(pre_upgrade_entries) == 1
+    assert pre_upgrade_entries[0]["name"] == res_upgrade.name
+    assert pre_upgrade_entries[0]["verified"] is True
+    assert pre_upgrade_entries[0]["restore_command"] is not None
 
     # When migration_backed_up=True, skip duplicate backup but still update marker.
     before_files = set((cfg.backups_dir / start_cli.PRE_UPGRADE_DIRNAME).iterdir())
@@ -470,6 +502,22 @@ def test_status_fd_emits_error_on_start_error(
         start_cli.run_start_command(cfg, no_browser=True, status_fd=write_fd)
     events = _read_ndjson_fd(read_fd)
     assert events == [{"event": "error", "message": "frontend missing"}]
+
+
+def test_status_fd_emits_error_on_early_cli_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CHAVANNI_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("CHAVANNI_CONFIG_DIR", str(tmp_path / "cfg"))
+
+    read_fd, write_fd = os.pipe()
+    with pytest.raises(SystemExit) as exc_info:
+        cli_main.main(["--sample", "start", "--no-browser", "--status-fd", str(write_fd)])
+    assert exc_info.value.code == 1
+    events = _read_ndjson_fd(read_fd)
+    assert len(events) == 1
+    assert events[0]["event"] == "error"
+    assert "--sample" in events[0]["message"]
 
 
 # --- 6. desktop-helper JSON CLI commands --------------------------------------------------------

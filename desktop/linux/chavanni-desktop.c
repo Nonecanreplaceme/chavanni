@@ -231,6 +231,31 @@ static gboolean json_get_bool(const char *obj_start,
     return FALSE;
 }
 
+static gboolean json_get_int64(const char *obj_start,
+                               const char *obj_end,
+                               const char *key,
+                               gint64 *out_val) {
+    const char *vs = NULL;
+    const char *ve = NULL;
+    if (!json_find_value(obj_start, obj_end, key, &vs, &ve)) {
+        return FALSE;
+    }
+    if (vs >= ve) {
+        return FALSE;
+    }
+    gchar *num = g_strndup(vs, (gsize)(ve - vs));
+    char *ep = NULL;
+    errno = 0;
+    long long v = strtoll(num, &ep, 10);
+    gboolean ok = (errno == 0 && ep != num && *ep == '\0');
+    g_free(num);
+    if (!ok) {
+        return FALSE;
+    }
+    *out_val = (gint64)v;
+    return TRUE;
+}
+
 static gboolean json_get_object(const char *obj_start,
                                 const char *obj_end,
                                 const char *key,
@@ -292,7 +317,13 @@ typedef struct {
     GIOChannel *status_chan;
     guint status_watch_id;
     GString *status_buf;
+    GIOChannel *stderr_chan;
+    guint stderr_watch_id;
+    GString *stderr_buf;
+    pid_t external_server_pid;
     gboolean owns_server;
+    gboolean is_starting_server;
+    gboolean startup_error_shown;
     gboolean is_quitting;
     guint shutdown_poll_id;
     int shutdown_ticks;
@@ -432,6 +463,8 @@ static void on_message_dialog_response(GtkDialog *dialog, gint response_id, gpoi
         open_folder(data->app, data->app->logs_dir);
     } else if (response_id == 1002 && data && data->app && data->download_url) {
         open_url(data->app, data->download_url);
+    } else if (response_id == 1003 && data && data->app) {
+        start_server(data->app, FALSE);
     }
     gtk_widget_destroy(GTK_WIDGET(dialog));
     if (data) {
@@ -471,6 +504,34 @@ static void show_nonblocking_dialog(ChavanniApp *app,
     DialogActionData *data = g_new0(DialogActionData, 1);
     data->app = app;
     data->download_url = g_strdup(download_url);
+
+    g_signal_connect(dialog, "response", G_CALLBACK(on_message_dialog_response), data);
+    gtk_window_set_title(GTK_WINDOW(dialog), "Chavanni");
+    gtk_widget_show_all(dialog);
+}
+
+static void show_startup_error_dialog(ChavanniApp *app, const gchar *body) {
+    GtkWindow *parent = (app->window && gtk_widget_get_visible(app->window))
+                            ? GTK_WINDOW(app->window)
+                            : NULL;
+    GtkWidget *dialog = gtk_message_dialog_new(
+        parent,
+        GTK_DIALOG_DESTROY_WITH_PARENT,
+        GTK_MESSAGE_ERROR,
+        GTK_BUTTONS_NONE,
+        "%s",
+        "Chavanni could not start"
+    );
+    if (body && body[0] != '\0') {
+        gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), "%s", body);
+    }
+    gtk_dialog_add_button(GTK_DIALOG(dialog), "Retry", 1003);
+    gtk_dialog_add_button(GTK_DIALOG(dialog), "Open Logs", 1001);
+    gtk_dialog_add_button(GTK_DIALOG(dialog), "OK", GTK_RESPONSE_OK);
+
+    DialogActionData *data = g_new0(DialogActionData, 1);
+    data->app = app;
+    data->download_url = NULL;
 
     g_signal_connect(dialog, "response", G_CALLBACK(on_message_dialog_response), data);
     gtk_window_set_title(GTK_WINDOW(dialog), "Chavanni");
@@ -766,6 +827,40 @@ static gboolean is_autostart_enabled(void) {
     return exists;
 }
 
+static gchar *xdg_escape_string_value(const gchar *raw) {
+    GString *out = g_string_new(NULL);
+    for (const char *p = raw ? raw : ""; *p != '\0'; p++) {
+        switch (*p) {
+            case '\\': g_string_append(out, "\\\\"); break;
+            case '\n': g_string_append(out, "\\n");  break;
+            case '\r': g_string_append(out, "\\r");  break;
+            case '\t': g_string_append(out, "\\t");  break;
+            default:   g_string_append_c(out, *p);   break;
+        }
+    }
+    return g_string_free(out, FALSE);
+}
+
+static gchar *xdg_quote_exec_arg(const gchar *raw) {
+    /* XDG Desktop Entry spec: quote Exec argument and escape \, ", `, $, and % */
+    GString *out = g_string_new("\"");
+    for (const char *p = raw ? raw : ""; *p != '\0'; p++) {
+        switch (*p) {
+            case '\\': g_string_append(out, "\\\\\\\\"); break;
+            case '"':  g_string_append(out, "\\\\\"");   break;
+            case '`':  g_string_append(out, "\\\\`");    break;
+            case '$':  g_string_append(out, "\\\\$");    break;
+            case '%':  g_string_append(out, "%%");       break;
+            case '\n': g_string_append(out, "\\n");      break;
+            case '\r': g_string_append(out, "\\r");      break;
+            case '\t': g_string_append(out, "\\t");      break;
+            default:   g_string_append_c(out, *p);       break;
+        }
+    }
+    g_string_append_c(out, '"');
+    return g_string_free(out, FALSE);
+}
+
 static gboolean set_autostart_enabled(ChavanniApp *app, gboolean enable, GError **err_out) {
     gchar *path = get_autostart_desktop_path();
     gboolean ok = TRUE;
@@ -774,6 +869,8 @@ static gboolean set_autostart_enabled(ChavanniApp *app, gboolean enable, GError 
         g_mkdir_with_parents(dir, 0755);
         g_free(dir);
 
+        gchar *try_exec = xdg_escape_string_value(app->self_exe);
+        gchar *exec_arg = xdg_quote_exec_arg(app->self_exe);
         gchar *content = g_strdup_printf(
             "[Desktop Entry]\n"
             "Type=Application\n"
@@ -785,9 +882,11 @@ static gboolean set_autostart_enabled(ChavanniApp *app, gboolean enable, GError 
             "Icon=chavanni\n"
             "Terminal=false\n"
             "X-GNOME-Autostart-enabled=true\n",
-            app->self_exe,
-            app->self_exe
+            try_exec,
+            exec_arg
         );
+        g_free(try_exec);
+        g_free(exec_arg);
         ok = g_file_set_contents(path, content, -1, err_out);
         g_free(content);
     } else {
@@ -855,24 +954,27 @@ static void handle_status_line(ChavanniApp *app, const char *line, size_t len) {
         sync_ui_state(app);
     } else if (strcmp(event, "ready") == 0) {
         app->owns_server = TRUE;
+        app->is_starting_server = FALSE;
+        app->external_server_pid = 0;
         app->server_state = STATE_RUNNING_OWNED;
         sync_ui_state(app);
     } else if (strcmp(event, "reopened") == 0) {
         app->owns_server = FALSE;
+        app->is_starting_server = FALSE;
+        gint64 ext_pid = 0;
+        app->external_server_pid = json_get_int64(line, end, "pid", &ext_pid) ? (pid_t)ext_pid : 0;
         app->server_state = STATE_RUNNING_EXTERNAL;
         sync_ui_state(app);
     } else if (strcmp(event, "error") == 0) {
         app->owns_server = FALSE;
+        app->is_starting_server = FALSE;
+        app->startup_error_shown = TRUE;
         app->server_state = STATE_FAILED;
         gchar *msg = json_get_string(line, end, "message");
         sync_ui_state(app);
-        show_nonblocking_dialog(
+        show_startup_error_dialog(
             app,
-            GTK_MESSAGE_ERROR,
-            "Chavanni could not start",
-            (msg && msg[0] != '\0') ? msg : "Chavanni could not start. Check the logs folder for details.",
-            TRUE,
-            NULL
+            (msg && msg[0] != '\0') ? msg : "Chavanni could not start. Check the logs folder for details."
         );
         g_free(msg);
     }
@@ -937,6 +1039,79 @@ static gboolean on_status_pipe_io(GIOChannel *chan, GIOCondition cond, gpointer 
     return G_SOURCE_CONTINUE;
 }
 
+static void drain_server_stderr_fd(ChavanniApp *app) {
+    if (!app->stderr_chan) {
+        return;
+    }
+    int fd = g_io_channel_unix_get_fd(app->stderr_chan);
+    char buf[4096];
+    const gsize max_bytes = 65536;
+    for (;;) {
+        ssize_t n = read(fd, buf, sizeof(buf));
+        if (n > 0) {
+            if (app->stderr_buf->len < max_bytes) {
+                gsize rem = max_bytes - app->stderr_buf->len;
+                g_string_append_len(app->stderr_buf, buf, (gssize)((gsize)n < rem ? (gsize)n : rem));
+            }
+        } else if (n == 0) {
+            break;
+        } else {
+            if (errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+    }
+}
+
+static gboolean on_server_stderr_io(GIOChannel *chan, GIOCondition cond, gpointer user_data) {
+    ChavanniApp *app = (ChavanniApp *)user_data;
+    int fd = g_io_channel_unix_get_fd(chan);
+    char buf[4096];
+    const gsize max_bytes = 65536;
+    gboolean eof = FALSE;
+
+    if (cond & G_IO_IN) {
+        for (;;) {
+            ssize_t n = read(fd, buf, sizeof(buf));
+            if (n > 0) {
+                if (app->stderr_buf->len < max_bytes) {
+                    gsize rem = max_bytes - app->stderr_buf->len;
+                    g_string_append_len(
+                        app->stderr_buf, buf, (gssize)((gsize)n < rem ? (gsize)n : rem));
+                }
+            } else if (n == 0) {
+                eof = TRUE;
+                break;
+            } else {
+                if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    break;
+                }
+                if (errno == EINTR) {
+                    continue;
+                }
+                eof = TRUE;
+                break;
+            }
+        }
+    }
+
+    if (cond & (G_IO_HUP | G_IO_ERR | G_IO_NVAL)) {
+        drain_server_stderr_fd(app);
+        eof = TRUE;
+    }
+
+    if (eof) {
+        app->stderr_watch_id = 0;
+        if (app->stderr_chan) {
+            g_io_channel_unref(app->stderr_chan);
+            app->stderr_chan = NULL;
+        }
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
 static void on_server_child_exit(GPid pid, gint wait_status, gpointer user_data) {
     (void)wait_status;
     ChavanniApp *app = (ChavanniApp *)user_data;
@@ -948,7 +1123,10 @@ static void on_server_child_exit(GPid pid, gint wait_status, gpointer user_data)
     app->server_watch_id = 0;
 
     gboolean was_owned = app->owns_server;
+    gboolean was_starting = app->is_starting_server;
+    gboolean had_error = app->startup_error_shown;
     app->owns_server = FALSE;
+    app->is_starting_server = FALSE;
 
     if (app->is_quitting) {
         if (app->shutdown_poll_id) {
@@ -956,6 +1134,20 @@ static void on_server_child_exit(GPid pid, gint wait_status, gpointer user_data)
             app->shutdown_poll_id = 0;
         }
         g_application_quit(G_APPLICATION(app->gtk_app));
+        return;
+    }
+
+    if (was_starting && !had_error) {
+        drain_server_stderr_fd(app);
+        app->server_state = STATE_FAILED;
+        app->startup_error_shown = TRUE;
+        sync_ui_state(app);
+        gchar *trimmed = g_strstrip(g_strdup(app->stderr_buf ? app->stderr_buf->str : ""));
+        show_startup_error_dialog(
+            app,
+            trimmed[0] ? trimmed : "Chavanni exited unexpectedly during startup. Check the logs folder for details."
+        );
+        g_free(trimmed);
         return;
     }
 
@@ -987,6 +1179,9 @@ static void start_server(ChavanniApp *app, gboolean no_browser) {
 
     app->server_state = STATE_STARTING;
     app->owns_server = FALSE;
+    app->is_starting_server = TRUE;
+    app->startup_error_shown = FALSE;
+    app->external_server_pid = 0;
     sync_ui_state(app);
 
     g_mkdir_with_parents(app->logs_dir, 0700);
@@ -995,15 +1190,12 @@ static void start_server(ChavanniApp *app, gboolean no_browser) {
     int fds[2] = { -1, -1 };
     if (pipe(fds) != 0) {
         g_free(log_file);
+        app->is_starting_server = FALSE;
         app->server_state = STATE_FAILED;
         sync_ui_state(app);
-        show_nonblocking_dialog(
+        show_startup_error_dialog(
             app,
-            GTK_MESSAGE_ERROR,
-            "Chavanni could not start",
-            "Could not create status pipe for the Chavanni server.",
-            TRUE,
-            NULL
+            "Could not create status pipe for the Chavanni server."
         );
         return;
     }
@@ -1036,18 +1228,21 @@ static void start_server(ChavanniApp *app, gboolean no_browser) {
     ChildSetupData setup_data = { .write_fd = write_fd };
     GError *err = NULL;
     GPid pid = 0;
+    gint stderr_fd = -1;
 
-    gboolean ok = g_spawn_async(
+    gboolean ok = g_spawn_async_with_pipes(
         NULL,
         (gchar **)argv->pdata,
         envp,
         G_SPAWN_DO_NOT_REAP_CHILD |
             G_SPAWN_LEAVE_DESCRIPTORS_OPEN |
-            G_SPAWN_STDOUT_TO_DEV_NULL |
-            G_SPAWN_STDERR_TO_DEV_NULL,
+            G_SPAWN_STDOUT_TO_DEV_NULL,
         server_child_setup,
         &setup_data,
         &pid,
+        NULL,
+        NULL,
+        &stderr_fd,
         &err
     );
 
@@ -1061,15 +1256,15 @@ static void start_server(ChavanniApp *app, gboolean no_browser) {
 
     if (!ok) {
         close(read_fd);
+        if (stderr_fd >= 0) {
+            close(stderr_fd);
+        }
+        app->is_starting_server = FALSE;
         app->server_state = STATE_FAILED;
         sync_ui_state(app);
-        show_nonblocking_dialog(
+        show_startup_error_dialog(
             app,
-            GTK_MESSAGE_ERROR,
-            "Chavanni could not start",
-            err ? err->message : "Could not launch Chavanni Python runtime.",
-            TRUE,
-            NULL
+            err ? err->message : "Could not launch Chavanni Python runtime."
         );
         g_clear_error(&err);
         return;
@@ -1094,6 +1289,27 @@ static void start_server(ChavanniApp *app, gboolean no_browser) {
     g_io_channel_set_close_on_unref(app->status_chan, TRUE);
     app->status_watch_id = g_io_add_watch(
         app->status_chan, G_IO_IN | G_IO_HUP | G_IO_ERR | G_IO_NVAL, on_status_pipe_io, app);
+
+    if (app->stderr_watch_id) {
+        g_source_remove(app->stderr_watch_id);
+        app->stderr_watch_id = 0;
+    }
+    if (app->stderr_chan) {
+        g_io_channel_unref(app->stderr_chan);
+        app->stderr_chan = NULL;
+    }
+    g_string_truncate(app->stderr_buf, 0);
+
+    if (stderr_fd >= 0) {
+        fcntl(stderr_fd, F_SETFD, FD_CLOEXEC);
+        fcntl(stderr_fd, F_SETFL, fcntl(stderr_fd, F_GETFL, 0) | O_NONBLOCK);
+        app->stderr_chan = g_io_channel_unix_new(stderr_fd);
+        g_io_channel_set_encoding(app->stderr_chan, NULL, NULL);
+        g_io_channel_set_buffered(app->stderr_chan, FALSE);
+        g_io_channel_set_close_on_unref(app->stderr_chan, TRUE);
+        app->stderr_watch_id = g_io_add_watch(
+            app->stderr_chan, G_IO_IN | G_IO_HUP | G_IO_ERR | G_IO_NVAL, on_server_stderr_io, app);
+    }
 }
 
 /* -------------------------------------------------------------------------
@@ -1121,8 +1337,26 @@ static void on_open_chavanni_done(ChavanniApp *app,
     }
 }
 
+static gboolean is_process_alive(pid_t pid) {
+    if (pid <= 0) {
+        return FALSE;
+    }
+    if (kill(pid, 0) == 0) {
+        return TRUE;
+    }
+    return errno == EPERM;
+}
+
 static void open_chavanni(ChavanniApp *app) {
     if (app->server_state == STATE_STOPPED || app->server_state == STATE_FAILED) {
+        start_server(app, FALSE);
+        return;
+    }
+    if (app->server_state == STATE_STARTING) {
+        return;
+    }
+    if (app->server_state == STATE_RUNNING_EXTERNAL && !is_process_alive(app->external_server_pid)) {
+        app->external_server_pid = 0;
         start_server(app, FALSE);
         return;
     }
@@ -1187,9 +1421,7 @@ static void on_backup_done(ChavanniApp *app,
     }
 
     if (second_status &&
-        strcmp(second_status, "ok") != 0 &&
-        strcmp(second_status, "skipped") != 0 &&
-        strcmp(second_status, "disabled") != 0) {
+        (strcmp(second_status, "failed") == 0 || strcmp(second_status, "error") == 0)) {
         gchar *msg = g_strdup_printf(
             "Your local backup succeeded in %s, but copying to your second backup folder reported: %s",
             app->backups_dir,
@@ -1383,7 +1615,7 @@ static void begin_graceful_shutdown(ChavanniApp *app) {
 
     sync_ui_state(app);
 
-    if (!app->owns_server || app->server_pid <= 0) {
+    if ((!app->owns_server && !app->is_starting_server) || app->server_pid <= 0) {
         g_application_quit(G_APPLICATION(app->gtk_app));
         return;
     }
@@ -1971,6 +2203,15 @@ static void on_app_shutdown(GApplication *gapp, gpointer user_data) {
     if (app->status_buf) {
         g_string_free(app->status_buf, TRUE);
     }
+    if (app->stderr_watch_id) {
+        g_source_remove(app->stderr_watch_id);
+    }
+    if (app->stderr_chan) {
+        g_io_channel_unref(app->stderr_chan);
+    }
+    if (app->stderr_buf) {
+        g_string_free(app->stderr_buf, TRUE);
+    }
     if (app->ai_dl_handle) {
         dlclose(app->ai_dl_handle);
         app->ai_dl_handle = NULL;
@@ -1992,6 +2233,7 @@ int main(int argc, char **argv) {
     ChavanniApp app;
     memset(&app, 0, sizeof(app));
     app.status_buf = g_string_new(NULL);
+    app.stderr_buf = g_string_new(NULL);
 
     app.gtk_app = gtk_application_new(
         "in.chavanni.Desktop",

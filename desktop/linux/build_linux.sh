@@ -207,6 +207,7 @@ fi
 cp "$SCRIPT_DIR/install.sh" "$BUNDLE_DIR/install.sh"
 cp "$SCRIPT_DIR/uninstall.sh" "$BUNDLE_DIR/uninstall.sh"
 chmod 0755 "$BUNDLE_DIR/install.sh" "$BUNDLE_DIR/uninstall.sh"
+printf 'chavanni-desktop-install\n' > "$BUNDLE_DIR/.chavanni-desktop-install"
 
 cat > "$BUNDLE_DIR/README.txt" <<EOF
 Chavanni v${VERSION} for Linux (x86_64)
