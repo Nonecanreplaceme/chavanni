@@ -459,11 +459,18 @@ def _detect_column_header(lines: list[_TextLine], idx: int) -> tuple[_ColumnLayo
         "description",
         "amount",
         "units",
+        "unit",
         "price",
         "nav",
         "balance",
     )
-    if sum(1 for kw in header_keywords if re.search(rf"\b{kw}\b", line_norm)) < 2:
+    header_keyword_set = frozenset(header_keywords)
+    norm_tokens = [
+        tok for tok in (_normalize_header_token(w.text) for w in line.words) if tok
+    ]
+    kw_hits = sum(1 for kw in header_keywords if re.search(rf"\b{kw}\b", line_norm))
+    all_pure_header = bool(norm_tokens) and all(tok in header_keyword_set for tok in norm_tokens)
+    if kw_hits < 2 and not all_pure_header:
         return None, 0
 
     def _layout_from_words(words: list[_Word]) -> _ColumnLayout | None:
@@ -638,8 +645,10 @@ def _classify_transaction(
             return TransactionType.STAMP_DUTY_TAX
         if re.search(r"\bstt\b", low) or "securities transaction tax" in low:
             return TransactionType.STT_TAX
-        if ("dividend" in low or "idcw" in low) and (
-            "payout" in low or "paid" in low or "net of tds" in low or "less tds" in low
+        if (
+            ("dividend" in low or "idcw" in low)
+            and ("payout" in low or "paid" in low or "net of tds" in low or "less tds" in low)
+            and not re.search(r"\btds\s+on\b|\btax\s+deducted\b", low)
         ):
             return TransactionType.DIVIDEND_PAYOUT
         if re.search(r"\btds\b", low) or "tax deducted" in low or "withholding tax" in low:
@@ -771,6 +780,8 @@ def _parse_transaction_line(
     split_idx = len(rest)
     while split_idx > 0 and len(trailing_slots) < 4:
         w = rest[split_idx - 1]
+        if layout is not None and w.center < layout.txn_end:
+            break
         tok = w.text
         if _CURRENCY_ONLY_RE.match(tok):
             split_idx -= 1

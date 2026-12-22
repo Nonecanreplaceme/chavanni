@@ -1188,3 +1188,185 @@ def test_polish_wrapped_amc_pankyc_dash_placeholder_empty_pdf_and_folio_pan() ->
     )
     with pytest.raises(IngestionError, match="Could not read any folios or schemes"):
         parse_cas_pdf(empty_pdf)
+
+
+def test_3line_vertically_centered_stimulsoft_headers_across_3_pages(tmp_path: Path) -> None:
+    """Multi-page landscape Stimulsoft PDF with 3-line vertically-centered headers
+    (`Price` above `Date ... Unit Balance` above `(INR)`) spanning 3 pages for a single folio,
+    plus repeating period/tabs and a page-break duplicate row."""
+    cfg, conn = _setup(tmp_path)
+    try:
+        def _header_block(y_mid: float) -> list[tuple[float, float, str, float]]:
+            return [
+                (28.0, 565.0, "MFCentralDetailCAS_v1.0", 7.5),
+                (310.0, 548.0, "Consolidated Account Statement", 11.0),
+                (295.0, 534.0, "(From Date : 01-Jan-2024 To Date : 31-Dec-2024)", 8.5),
+                (28.0, 518.0, "SoA Holdings   Demat Holdings", 8.5),
+                # 3-line vertically centered header: Price at y+6.3, main row at y, (INR) at y-6.4
+                (663.0, y_mid + 6.3, "Price", 8.0),
+                (36.0, y_mid, "Date", 8.0),
+                (130.0, y_mid, "Transaction", 8.0),
+                (455.0, y_mid, "Amount (INR)", 8.0),
+                (568.0, y_mid, "Units", 8.0),
+                (738.0, y_mid, "Unit Balance", 8.0),
+                (666.0, y_mid - 6.4, "(INR)", 7.5),
+            ]
+
+        page1 = [
+            *_header_block(484.0),
+            (28.0, 504.0, "AARAV SHARMA   ABCDE1234F   aarav@example.test", 8.5),
+            (28.0, 460.0, "PPFAS Mutual Fund", 9.0),
+            (28.0, 447.0, "FOLIO NO: 10293847/01", 8.5),
+            (28.0, 435.0, "KYC : OK", 8.0),
+            (
+                28.0,
+                423.0,
+                "Parag Parikh Flexi Cap Fund - Direct Plan - Growth ISIN: INF879O01027",
+                8.0,
+            ),
+            (28.0, 411.0, "Opening Unit Balance: 0.000", 8.0),
+            (28.0, 396.0, "10-Jan-2024", 8.0),
+            (110.0, 396.0, "Purchase - SIP", 8.0),
+            (480.0, 396.0, "10,000.00", 8.0),
+            (592.0, 396.0, "100.000", 8.0),
+            (694.0, 396.0, "100.0000", 8.0),
+            (766.0, 396.0, "100.000", 8.0),
+            (380.0, 20.0, "Page 1 of 3", 7.5),
+        ]
+        page2 = [
+            *_header_block(492.0),
+            # Stimulsoft page-break repeated row from page 1
+            (28.0, 470.0, "10-Jan-2024", 8.0),
+            (110.0, 470.0, "Purchase - SIP", 8.0),
+            (480.0, 470.0, "10,000.00", 8.0),
+            (592.0, 470.0, "100.000", 8.0),
+            (694.0, 470.0, "100.0000", 8.0),
+            (766.0, 470.0, "100.000", 8.0),
+            # New transaction on page 2
+            (28.0, 456.0, "10-May-2024", 8.0),
+            (110.0, 456.0, "Purchase - SIP", 8.0),
+            (480.0, 456.0, "11,000.00", 8.0),
+            (592.0, 456.0, "100.000", 8.0),
+            (694.0, 456.0, "110.0000", 8.0),
+            (766.0, 456.0, "200.000", 8.0),
+            (380.0, 20.0, "Page 2 of 3", 7.5),
+        ]
+        page3 = [
+            *_header_block(492.0),
+            (28.0, 470.0, "10-Sep-2024", 8.0),
+            (110.0, 470.0, "Redemption", 8.0),
+            (480.0, 470.0, "(6,000.00)", 8.0),
+            (592.0, 470.0, "(50.000)", 8.0),
+            (694.0, 470.0, "120.0000", 8.0),
+            (766.0, 470.0, "150.000", 8.0),
+            (
+                28.0,
+                450.0,
+                "Closing Unit Balance: 150.000   NAV as on 31-Dec-2024: INR 125.0000   "
+                "Valuation on 31-Dec-2024 : INR 18,750.00",
+                8.0,
+            ),
+            (380.0, 20.0, "Page 3 of 3", 7.5),
+        ]
+
+        pdf_bytes = build_positioned_pdf([page1, page2, page3], page_size=(842.0, 595.0))
+        stmt = parse_cas_pdf(pdf_bytes)
+
+        assert stmt.warnings == []
+        assert len(stmt.accounts) == 1
+        assert len(stmt.instruments) == 1
+        assert "INF879O01027" in stmt.instruments
+        assert not any("Price Date" in inst.name for inst in stmt.instruments.values())
+        assert len(stmt.events) == 3  # 2 SIPs + 1 Redemption (page-break duplicate dropped)
+        assert len(stmt.snapshots) == 1
+        assert stmt.snapshots[0].reported_units == Decimal("150.000")
+
+        prev = preview_import(conn, pdf_bytes, "three_page_3line_header.pdf")
+        commit_import(conn, cfg, prev, pdf_bytes)
+        ledger = load_ledger(conn, as_of=date(2024, 12, 31))
+        rec = compute_reconcile(ledger)
+        assert len(rec) == 1
+        assert rec[0].status == "match"
+    finally:
+        conn.close()
+
+
+def test_dividend_description_trailing_number_and_tds_on_idcw_payout() -> None:
+    """3-column zero-unit dividend rows whose descriptions end with numbers must not pull
+    description numbers into amount/units, and 'TDS on IDCW Payout' must classify as TDS_TAX."""
+    from casparser.enums import TransactionType
+
+    assert (
+        mfcentral_cas._classify_transaction("TDS on IDCW Payout", None, Decimal("45.00"))
+        == TransactionType.TDS_TAX
+    )
+    assert (
+        mfcentral_cas._classify_transaction(
+            "Tax Deducted on Dividend Payout", None, Decimal("45.00")
+        )
+        == TransactionType.TDS_TAX
+    )
+
+    page1 = [
+        (28.0, 565.0, "MFCentralDetailCAS_v1.0", 7.5),
+        (310.0, 548.0, "Consolidated Account Statement", 11.0),
+        (295.0, 534.0, "(From Date : 01-Jan-2024 To Date : 31-Dec-2024)", 8.5),
+        (28.0, 514.0, "AARAV SHARMA   ABCDE1234F   aarav@example.test", 8.5),
+        (36.0, 494.0, "Date", 8.0),
+        (130.0, 494.0, "Transaction", 8.0),
+        (460.0, 494.0, "Amount", 8.0),
+        (568.0, 494.0, "Units", 8.0),
+        (663.0, 494.0, "Price", 8.0),
+        (738.0, 494.0, "Unit Balance", 8.0),
+        (28.0, 474.0, "PPFAS Mutual Fund", 9.0),
+        (28.0, 461.0, "FOLIO NO: 10293847/01", 8.5),
+        (28.0, 449.0, "Parag Parikh Flexi Cap Fund - Direct Plan - IDCW ISIN: INF879O01027", 8.0),
+        (28.0, 437.0, "Opening Unit Balance: 100.000", 8.0),
+        # 3-column zero-unit IDCW Payout @ 1.50 (Amount + Price + Unit Balance; Units blank!)
+        (28.0, 422.0, "15-Mar-2024", 8.0),
+        (110.0, 422.0, "IDCW Payout @ 1.50", 8.0),
+        (480.0, 422.0, "150.00", 8.0),
+        (694.0, 422.0, "100.0000", 8.0),
+        (766.0, 422.0, "100.000", 8.0),
+        # Standalone TDS on IDCW Payout (zero-unit, must be classified as TDS_TAX and not emitted as DIVIDEND)
+        (28.0, 408.0, "15-Mar-2024", 8.0),
+        (110.0, 408.0, "TDS on IDCW Payout", 8.0),
+        (480.0, 408.0, "15.00", 8.0),
+        # 3-column zero-unit Dividend Payout FY 2024 (Amount + Price + Unit Balance; Units blank!)
+        (28.0, 394.0, "20-Sep-2024", 8.0),
+        (110.0, 394.0, "Dividend Payout FY 2024", 8.0),
+        (480.0, 394.0, "200.00", 8.0),
+        (694.0, 394.0, "105.0000", 8.0),
+        (766.0, 394.0, "100.000", 8.0),
+        (
+            28.0,
+            374.0,
+            "Closing Unit Balance: 100.000   NAV as on 31-Dec-2024: INR 110.0000   "
+            "Valuation on 31-Dec-2024 : INR 11,000.00",
+            8.0,
+        ),
+        (380.0, 20.0, "Page 1 of 1", 7.5),
+    ]
+    pdf_bytes = build_positioned_pdf([page1], page_size=(842.0, 595.0))
+    doc = pdfium.PdfDocument(io.BytesIO(pdf_bytes), password="")
+    try:
+        cas_data = parse_mfcentral_detailed_cas(doc)
+    finally:
+        doc.close()
+
+    txns = cas_data["folios"][0]["schemes"][0]["transactions"]
+    assert len(txns) == 3
+
+    assert txns[0]["type"] == TransactionType.DIVIDEND_PAYOUT
+    assert txns[0]["description"] == "IDCW Payout @ 1.50"
+    assert txns[0]["amount"] == "150.00"
+    assert txns[0]["units"] is None
+
+    assert txns[1]["type"] == TransactionType.TDS_TAX
+    assert txns[1]["amount"] == "15.00"
+    assert txns[1]["units"] is None
+
+    assert txns[2]["type"] == TransactionType.DIVIDEND_PAYOUT
+    assert txns[2]["description"] == "Dividend Payout FY 2024"
+    assert txns[2]["amount"] == "200.00"
+    assert txns[2]["units"] is None
