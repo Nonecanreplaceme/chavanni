@@ -73,6 +73,7 @@ _DATE_TOKEN_RE = re.compile(r"^(\d{1,2}-[A-Za-z]{3}-\d{4})$")
 _DATE_PREFIX_RE = re.compile(r"^(\d{1,2}-[A-Za-z]{3}-\d{4})\b")
 _ISIN_RE = re.compile(r"\b(INF[0-9A-Z]{8}\d)\b", re.IGNORECASE)
 _FOLIO_LINE_RE = re.compile(r"^FOLIO\s+NO\.?\s*[:\-]\s*(.+)$", re.IGNORECASE)
+_PANKYC_RE = re.compile(r"\bPAN\s*KYC\s*[:\-]\s*(?:OK|NOT\s+OK|[A-Z]+)\b", re.IGNORECASE)
 _KYC_LINE_RE = re.compile(r"\bKYC\s*[:\-]\s*(OK|NOT\s+OK)\b", re.IGNORECASE)
 _OPENING_RE = re.compile(
     r"Opening\s+Unit\s+Balance\s*[:\-]\s*([+-]?\(?[\d,]+(?:\.\d+)?\)?)",
@@ -95,6 +96,19 @@ _NO_TXN_RE = re.compile(
     re.IGNORECASE,
 )
 _PAGE_OF_RE = re.compile(r"^Page\s*\d+\s*of\s*\d+$", re.IGNORECASE)
+_SECTION_TAB_RE = re.compile(
+    r"^(?:SoA\s+Holdings(?:\s+Demat\s+Holdings)?|Demat\s+Holdings(?:\s+SoA\s+Holdings)?)$",
+    re.IGNORECASE,
+)
+_EMPTY_SECTION_RE = re.compile(
+    r"^-*\s*No\b.*\bFolios?\s+Found\s*-*$",
+    re.IGNORECASE,
+)
+_CURRENCY_SUBHEADER_RE = re.compile(
+    r"^(?:\(\s*(?:INR|Rs\.?|₹)\s*\)\s*|(?:INR|Rs\.?|₹)\s*)+$",
+    re.IGNORECASE,
+)
+_HEADER_UNIT_SUFFIX_RE = re.compile(r"\(\s*(?:INR|Rs\.?|₹)\s*\)", re.IGNORECASE)
 _AMC_RE = re.compile(
     r"^.+\b(?:Mutual\s+Fund|Fund\s+House|MF|Asset\s+Management(?:\s+Company)?(?:\s+Ltd\.?)?)\s*$",
     re.IGNORECASE,
@@ -109,6 +123,7 @@ _NUMERIC_TOKEN_RE = re.compile(
     re.IGNORECASE,
 )
 _CURRENCY_ONLY_RE = re.compile(r"^(?:INR|Rs\.?|₹)$", re.IGNORECASE)
+_DASH_PLACEHOLDER_RE = re.compile(r"^[-–—]{1,3}$")
 
 _FOOTER_PREFIXES = (
     "this is a system generated",
@@ -130,6 +145,8 @@ class _Glyph:
     x1: float
     baseline: float
     height: float
+    stream_idx: int
+    space_before: bool
 
 
 @dataclass(slots=True)
@@ -182,6 +199,7 @@ class _RawTxn:
     description: str
     amount: Decimal | None
     units: Decimal | None
+    raw_units: Decimal | None
     nav: Decimal | None
     balance: Decimal | None
     txn_type: TransactionType
@@ -314,7 +332,11 @@ def _parse_number(raw: str, *, strict: bool = True) -> Decimal | None:
     return val
 
 
-def _extract_page_lines(page: Any, page_idx: int, total_chars_so_far: int) -> tuple[list[_TextLine], int]:
+def _extract_page_lines(
+    page: Any,
+    page_idx: int,
+    total_chars_so_far: int,
+) -> tuple[list[_TextLine], int]:
     """Extract baseline-clustered positioned words from one page using exact PDFium char indices."""
     tp = page.get_textpage()
     try:
@@ -334,14 +356,22 @@ def _extract_page_lines(page: Any, page_idx: int, total_chars_so_far: int) -> tu
         ox = ctypes.c_double(0.0)
         oy = ctypes.c_double(0.0)
         raw_tp = tp.raw
+        pending_space = False
         for ci in range(n_chars):
             codepoint = int(pdfium_raw.FPDFText_GetUnicode(raw_tp, ci))
-            if codepoint <= 0:
+            if codepoint <= 0 or codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
                 continue
             ch = chr(codepoint)
-            if ch in ("\r", "\n", "\ufffd") or ch.isspace():
+            if ch in (" ", "\t", "\r", "\n") or ch.isspace():
+                pending_space = True
                 continue
-            x0, y0, x1, y1 = tp.get_charbox(ci)
+            if ch == "\ufffd":
+                pending_space = True
+                continue
+            try:
+                x0, y0, x1, y1 = tp.get_charbox(ci)
+            except pdfium.PdfiumError:
+                continue
             if not (
                 math.isfinite(x0)
                 and math.isfinite(y0)
@@ -353,7 +383,18 @@ def _extract_page_lines(page: Any, page_idx: int, total_chars_so_far: int) -> tu
                 continue
             ok = int(pdfium_raw.FPDFText_GetCharOrigin(raw_tp, ci, ctypes.byref(ox), ctypes.byref(oy)))
             baseline = float(oy.value) if (ok != 0 and math.isfinite(oy.value)) else float(y0)
-            glyphs.append(_Glyph(ch=ch, x0=float(x0), x1=float(x1), baseline=baseline, height=float(y1 - y0)))
+            glyphs.append(
+                _Glyph(
+                    ch=ch,
+                    x0=float(x0),
+                    x1=float(x1),
+                    baseline=baseline,
+                    height=float(y1 - y0),
+                    stream_idx=ci,
+                    space_before=pending_space,
+                )
+            )
+            pending_space = False
     finally:
         tp.close()
 
@@ -373,14 +414,16 @@ def _extract_page_lines(page: Any, page_idx: int, total_chars_so_far: int) -> tu
     for anchor_baseline, cluster in clusters:
         cluster.sort(key=lambda g: g.x0)
         median_h = statistics.median(g.height for g in cluster) if cluster else 8.0
-        gap_thresh = max(1.5, 0.45 * median_h)
+        gap_thresh = max(1.8, 0.45 * median_h)
 
         words: list[_Word] = []
-        cur_chars: list[str] = [cluster[0].ch]
-        cur_x0 = cluster[0].x0
-        cur_x1 = cluster[0].x1
+        prev_g = cluster[0]
+        cur_chars: list[str] = [prev_g.ch]
+        cur_x0 = prev_g.x0
+        cur_x1 = prev_g.x1
         for g in cluster[1:]:
-            if g.x0 - cur_x1 > gap_thresh:
+            explicit_space = g.space_before and g.stream_idx > prev_g.stream_idx
+            if explicit_space or (g.x0 - cur_x1 > gap_thresh):
                 words.append(_Word(text="".join(cur_chars), x0=cur_x0, x1=cur_x1))
                 cur_chars = [g.ch]
                 cur_x0 = g.x0
@@ -389,6 +432,7 @@ def _extract_page_lines(page: Any, page_idx: int, total_chars_so_far: int) -> tu
                 cur_chars.append(g.ch)
                 if g.x1 > cur_x1:
                     cur_x1 = g.x1
+            prev_g = g
         words.append(_Word(text="".join(cur_chars), x0=cur_x0, x1=cur_x1))
         text = " ".join(w.text for w in words).strip()
         if text:
@@ -397,19 +441,34 @@ def _extract_page_lines(page: Any, page_idx: int, total_chars_so_far: int) -> tu
     return lines, new_total
 
 
+def _normalize_header_token(raw: str) -> str:
+    stripped = _HEADER_UNIT_SUFFIX_RE.sub("", raw)
+    return stripped.casefold().strip("():.")
+
+
 def _detect_column_header(lines: list[_TextLine], idx: int) -> tuple[_ColumnLayout | None, int]:
-    """Detect the 6-column table header on line `idx` or across lines `idx..idx+1` within 16 pt."""
+    """Detect the 6-column table header on line `idx` or across wrapped lines within 16 pt."""
     line = lines[idx]
-    line_low = line.text.casefold()
+    line_norm = _HEADER_UNIT_SUFFIX_RE.sub(" ", line.text).casefold()
     # Line `idx` itself must look like a table header (at least two header keywords),
-    # so we never swallow a preceding investor/scheme line into a 2-line header match.
-    header_keywords = ("date", "transaction", "transactions", "description", "amount", "units", "price", "nav", "balance")
-    if sum(1 for kw in header_keywords if re.search(rf"\b{kw}\b", line_low)) < 2:
+    # so we never swallow a preceding investor/scheme line into a multi-line header match.
+    header_keywords = (
+        "date",
+        "transaction",
+        "transactions",
+        "description",
+        "amount",
+        "units",
+        "price",
+        "nav",
+        "balance",
+    )
+    if sum(1 for kw in header_keywords if re.search(rf"\b{kw}\b", line_norm)) < 2:
         return None, 0
 
     def _layout_from_words(words: list[_Word]) -> _ColumnLayout | None:
         def find_word(pred) -> _Word | None:
-            matches = [w for w in words if pred(w.text.casefold().strip("():."))]
+            matches = [w for w in words if pred(_normalize_header_token(w.text))]
             if not matches:
                 return None
             return min(matches, key=lambda w: w.x0)
@@ -430,8 +489,10 @@ def _detect_column_header(lines: list[_TextLine], idx: int) -> tuple[_ColumnLayo
         if not (w_date.x0 < w_txn.x0 < w_amt.x0 < w_units.x0 < w_nav.x0 < w_bal.x0):
             return None
 
+        # Use midpoint-based intervals between column centers so centered Stimulsoft headers
+        # over wider right-aligned numeric columns never spill into adjacent columns.
         date_end = (w_date.x1 + w_txn.x0) / 2.0
-        txn_end = w_amt.x0 - 15.0 if (w_amt.x0 - w_txn.x1) > 30.0 else (w_txn.x1 + w_amt.x0) / 2.0
+        txn_end = (w_txn.x1 + w_amt.center) / 2.0
         amount_end = (w_amt.center + w_units.center) / 2.0
         units_end = (w_units.center + w_nav.center) / 2.0
         nav_end = (w_nav.center + w_bal.center) / 2.0
@@ -443,9 +504,26 @@ def _detect_column_header(lines: list[_TextLine], idx: int) -> tuple[_ColumnLayo
             nav_end=nav_end,
         )
 
+    def _consume_currency_subheaders(start_idx: int, prev_line: _TextLine) -> int:
+        extra = 0
+        cur_prev = prev_line
+        while start_idx + extra < len(lines):
+            cand = lines[start_idx + extra]
+            if (
+                cand.page_idx == cur_prev.page_idx
+                and 0.0 <= cur_prev.baseline - cand.baseline <= 16.0
+                and _CURRENCY_SUBHEADER_RE.match(cand.text.strip())
+            ):
+                extra += 1
+                cur_prev = cand
+            else:
+                break
+        return extra
+
     single = _layout_from_words(line.words)
     if single is not None:
-        return single, 1
+        extra = _consume_currency_subheaders(idx + 1, line)
+        return single, 1 + extra
 
     # Check if next line is within 16 pt on the same page and completes a wrapped header row.
     if idx + 1 < len(lines):
@@ -455,11 +533,15 @@ def _detect_column_header(lines: list[_TextLine], idx: int) -> tuple[_ColumnLayo
             and 0.0 <= line.baseline - nxt.baseline <= 16.0
             and not _DATE_PREFIX_RE.match(nxt.text)
         ):
-            nxt_low = nxt.text.casefold()
-            if any(k in nxt_low for k in ("balance", "inr", "nav", "price", "units", "amount")):
+            nxt_low = _HEADER_UNIT_SUFFIX_RE.sub(" ", nxt.text).casefold()
+            if any(
+                k in nxt_low
+                for k in ("balance", "inr", "nav", "price", "units", "amount")
+            ) or _CURRENCY_SUBHEADER_RE.match(nxt.text.strip()):
                 combined = _layout_from_words(list(line.words) + list(nxt.words))
                 if combined is not None:
-                    return combined, 2
+                    extra = _consume_currency_subheaders(idx + 2, nxt)
+                    return combined, 2 + extra
 
     return None, 0
 
@@ -474,6 +556,12 @@ def _is_skippable_line(text: str) -> bool:
     if _PAGE_OF_RE.match(s):
         return True
     if low == "consolidated account statement":
+        return True
+    if _SECTION_TAB_RE.match(s):
+        return True
+    if _EMPTY_SECTION_RE.match(s):
+        return True
+    if _CURRENCY_SUBHEADER_RE.match(s):
         return True
     if any(low.startswith(p) for p in _FOOTER_PREFIXES):
         return True
@@ -510,7 +598,8 @@ def _is_amc_line(text: str) -> bool:
     return bool(_AMC_RE.match(s))
 
 
-def _is_structural_line(text: str) -> bool:
+def _is_hard_structural_line(text: str) -> bool:
+    """Structural markers that can NEVER be a wrapped transaction description continuation."""
     s = text.strip()
     if not s:
         return True
@@ -526,9 +615,9 @@ def _is_structural_line(text: str) -> bool:
         return True
     if _NO_TXN_RE.search(s):
         return True
-    if _KYC_LINE_RE.match(s) or _PAN_LABEL_RE.match(s):
+    if _KYC_LINE_RE.match(s) or _PANKYC_RE.match(s) or _PAN_LABEL_RE.match(s):
         return True
-    if _is_amc_line(s):
+    if _ISIN_RE.search(s):
         return True
     return False
 
@@ -540,15 +629,23 @@ def _classify_transaction(
 ) -> TransactionType:
     low = " ".join(description.split()).casefold()
     zero_units = units is None or units == Decimal("0")
+    has_out_word = bool(re.search(r"\bout\b", low))
 
-    if "stamp duty" in low:
-        return TransactionType.STAMP_DUTY_TAX
-    if re.search(r"\bstt\b", low) or "securities transaction tax" in low:
-        return TransactionType.STT_TAX
-    if re.search(r"\btds\b", low) or "tax deducted" in low or "withholding tax" in low:
-        return TransactionType.TDS_TAX
+    # 1. Zero-unit tax rows (never misclassify trades like "Redemption (Less STT)" or
+    #    "Purchase (Incl. Stamp Duty)" or "IDCW Reinvestment (Net of TDS)").
+    if zero_units:
+        if "stamp duty" in low:
+            return TransactionType.STAMP_DUTY_TAX
+        if re.search(r"\bstt\b", low) or "securities transaction tax" in low:
+            return TransactionType.STT_TAX
+        if ("dividend" in low or "idcw" in low) and (
+            "payout" in low or "paid" in low or "net of tds" in low or "less tds" in low
+        ):
+            return TransactionType.DIVIDEND_PAYOUT
+        if re.search(r"\btds\b", low) or "tax deducted" in low or "withholding tax" in low:
+            return TransactionType.TDS_TAX
 
-    # Zero-unit administrative/non-financial rows (check before SIP/Reversal so SIPCancelled -> MISC).
+    # 2. Zero-unit administrative/non-financial rows (check before SIP/Reversal so SIPCancelled -> MISC).
     if zero_units and (
         "sipcancelled" in low
         or "sip cancelled" in low
@@ -570,44 +667,37 @@ def _classify_transaction(
         if "dividend" not in low and "idcw" not in low:
             return TransactionType.MISC
 
+    # 3. Explicit dividend/IDCW reinvestment (before generic trade verbs).
+    if ("dividend" in low or "idcw" in low) and ("reinvest" in low or "re-invest" in low):
+        return TransactionType.DIVIDEND_REINVEST
+
+    # 4. Explicit trade / transfer / corporate-action verbs BEFORE generic dividend/IDCW
+    #    (so "Redemption - IDCW Option", "Purchase - SIP - IDCW", "Merger Switch In - IDCW Payout"
+    #    classify by their actual transaction verb).
     if any(k in low for k in ("reversal", "reversed", "rejection", "rejected", "dishonour", "bounced")):
         return TransactionType.REVERSAL
 
-    if "dividend" in low or "idcw" in low:
-        if "reinvest" in low or "re-invest" in low or (not zero_units and units is not None and units > Decimal("0")):
-            return TransactionType.DIVIDEND_REINVEST
-        return TransactionType.DIVIDEND_PAYOUT
-
-    if "gift" in low:
-        if (units is not None and units < Decimal("0")) or "gift out" in low or "gift-out" in low:
+    if re.search(r"\bgift\b", low):
+        if (units is not None and units < Decimal("0")) or has_out_word:
             return TransactionType.GIFT_OUT
         return TransactionType.GIFT_IN
 
-    if "transmission" in low:
-        if (
-            (units is not None and units < Decimal("0"))
-            or "transmission out" in low
-            or "transmission-out" in low
-        ):
+    if re.search(r"\btransmission\b", low):
+        if (units is not None and units < Decimal("0")) or has_out_word:
             return TransactionType.TRANSMISSION_OUT
         return TransactionType.TRANSMISSION_IN
 
     if "merger" in low or "amalgamation" in low:
-        if (
-            (units is not None and units < Decimal("0"))
-            or "out" in low
-        ):
+        if (units is not None and units < Decimal("0")) or has_out_word:
             return TransactionType.SWITCH_OUT_MERGER
         return TransactionType.SWITCH_IN_MERGER
 
     if "switch" in low or re.search(r"\bstp\b", low) or "systematic transfer" in low:
         if (
             (units is not None and units < Decimal("0"))
-            or "switch out" in low
+            or has_out_word
             or "switch-out" in low
-            or "stp out" in low
             or "stp-out" in low
-            or "transfer out" in low
         ):
             return TransactionType.SWITCH_OUT
         return TransactionType.SWITCH_IN
@@ -615,7 +705,7 @@ def _classify_transaction(
     if "segregat" in low or "side pocket" in low:
         return TransactionType.SEGREGATION
 
-    if "bonus" in low:
+    if re.search(r"\bbonus\b", low):
         return TransactionType.BONUS
 
     if re.search(r"\bsip\b", low) or "systematic investment" in low:
@@ -623,30 +713,30 @@ def _classify_transaction(
             return TransactionType.MISC
         return TransactionType.PURCHASE_SIP
 
-    if any(
-        k in low
-        for k in (
-            "redemption",
-            "swp",
-            "systematic withdrawal",
-            "withdrawal",
-            "repurchase",
-            "lateral shift out",
-        )
+    if (
+        "redemption" in low
+        or re.search(r"\bswp\b", low)
+        or "systematic withdrawal" in low
+        or "withdrawal" in low
+        or "repurchase" in low
+        or "lateral shift out" in low
     ):
         return TransactionType.REDEMPTION
 
-    if any(
-        k in low
-        for k in (
-            "purchase",
-            "allotment",
-            "subscription",
-            "nfo",
-            "lateral shift in",
-        )
+    if (
+        "purchase" in low
+        or "allotment" in low
+        or "subscription" in low
+        or re.search(r"\bnfo\b", low)
+        or "lateral shift in" in low
     ):
         return TransactionType.PURCHASE
+
+    # 5. Generic dividend / IDCW fallback.
+    if "dividend" in low or "idcw" in low:
+        if not zero_units and units is not None and units > Decimal("0"):
+            return TransactionType.DIVIDEND_REINVEST
+        return TransactionType.DIVIDEND_PAYOUT
 
     if zero_units:
         return TransactionType.MISC
@@ -675,13 +765,38 @@ def _parse_transaction_line(
     balance: Decimal | None = None
     desc_words: list[str] = []
 
-    if layout is not None:
+    # First check for 4 trailing numeric/dash columns on the right (handles wide centered-header
+    # Stimulsoft landscape tables where right-aligned numeric cells extend past header x1).
+    trailing_slots: list[tuple[str, Decimal | None]] = []
+    split_idx = len(rest)
+    while split_idx > 0 and len(trailing_slots) < 4:
+        w = rest[split_idx - 1]
+        tok = w.text
+        if _CURRENCY_ONLY_RE.match(tok):
+            split_idx -= 1
+            continue
+        if _NUMERIC_TOKEN_RE.match(tok):
+            trailing_slots.append(("num", _parse_number(tok, strict=True)))
+            split_idx -= 1
+            continue
+        if _DASH_PLACEHOLDER_RE.match(tok) and (layout is None or w.center >= layout.txn_end):
+            trailing_slots.append(("dash", None))
+            split_idx -= 1
+            continue
+        break
+
+    if len(trailing_slots) == 4 and any(kind == "num" for kind, _ in trailing_slots):
+        trailing_slots.reverse()
+        amount, units, nav, balance = (v for _, v in trailing_slots)
+        desc_words = [w.text for w in rest[:split_idx]]
+    elif layout is not None:
         col_tokens: dict[str, list[str]] = {
             "amount": [],
             "units": [],
             "nav": [],
             "balance": [],
         }
+        any_num_seen = False
         for w in rest:
             col = layout.classify_x(w.center)
             if col in ("date", "transaction"):
@@ -689,9 +804,13 @@ def _parse_transaction_line(
             else:
                 if _CURRENCY_ONLY_RE.match(w.text):
                     continue
+                if _DASH_PLACEHOLDER_RE.match(w.text):
+                    any_num_seen = True
+                    continue
                 if _NUMERIC_TOKEN_RE.match(w.text):
                     col_tokens[col].append(w.text)
-                elif not col_tokens["amount"] and not col_tokens["units"] and not col_tokens["nav"] and not col_tokens["balance"]:
+                    any_num_seen = True
+                elif not any_num_seen:
                     # Long description word spilling past txn_end before numeric columns begin.
                     desc_words.append(w.text)
                 else:
@@ -714,29 +833,15 @@ def _parse_transaction_line(
         nav = _take_col("nav")
         balance = _take_col("balance")
     else:
-        # Right-to-left numeric token fallback when no table header was seen.
-        trailing_nums: list[Decimal] = []
-        split_idx = len(rest)
-        while split_idx > 0 and len(trailing_nums) < 4:
-            tok = rest[split_idx - 1].text
-            if _CURRENCY_ONLY_RE.match(tok):
-                split_idx -= 1
-                continue
-            val = _parse_number(tok, strict=False)
-            if val is None:
-                break
-            trailing_nums.append(val)
-            split_idx -= 1
-        trailing_nums.reverse()
+        trailing_slots.reverse()
+        vals = [v for _, v in trailing_slots]
         desc_words = [w.text for w in rest[:split_idx]]
-        if len(trailing_nums) == 4:
-            amount, units, nav, balance = trailing_nums
-        elif len(trailing_nums) == 3:
-            amount, units, nav = trailing_nums
-        elif len(trailing_nums) == 2:
-            amount, units = trailing_nums
-        elif len(trailing_nums) == 1:
-            amount = trailing_nums[0]
+        if len(vals) == 3:
+            amount, units, nav = vals
+        elif len(vals) == 2:
+            amount, units = vals
+        elif len(vals) == 1:
+            amount = vals[0]
 
     description = " ".join(desc_words).strip()
     if len(description) > MAX_FIELD_LEN:
@@ -751,6 +856,7 @@ def _parse_transaction_line(
         description=description,
         amount=amount,
         units=units,
+        raw_units=units,
         nav=nav,
         balance=balance,
         txn_type=TransactionType.UNKNOWN,
@@ -774,10 +880,16 @@ def _clean_scheme_header(raw_lines: list[str]) -> tuple[str, str | None, str | N
         advisor = adv_val or None
 
     cleaned = _OPENING_RE.sub("", joined)
+    cleaned = _PANKYC_RE.sub("", cleaned)
     cleaned = _KYC_LINE_RE.sub("", cleaned)
     cleaned = _PAN_LABEL_RE.sub("", cleaned)
     cleaned = re.sub(r"\bISIN\s*[:\-]?\s*INF[0-9A-Z]{8}\d\b", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\b(?:Registrar|RTA)\s*[:\-]\s*[A-Za-z0-9 &.\-]+$", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\b(?:Registrar|RTA)\s*[:\-]\s*[A-Za-z0-9 &.\-]+$",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
     cleaned = _ADVISOR_RE.sub("", cleaned)
     cleaned = _FORMERLY_RE.sub("", cleaned)
     cleaned = " ".join(cleaned.split()).strip(" -:,()")
@@ -789,7 +901,11 @@ def _norm_desc(desc: str) -> str:
 
 
 def _reclassify_after_sign_flip(txn: _RawTxn) -> TransactionType:
-    """Re-derive type if sign-fix flipped units (e.g. SWITCH_IN <-> SWITCH_OUT)."""
+    """Re-derive directional transfer/switch type if sign-fix flipped units.
+
+    Note: PURCHASE / PURCHASE_SIP flipped to negative units intentionally keep their type
+    so cas_pdf.py treats them as purchase reversals rather than taxable redemptions.
+    """
     t = txn.txn_type
     u = txn.units
     if u is None:
@@ -803,8 +919,6 @@ def _reclassify_after_sign_flip(txn: _RawTxn) -> TransactionType:
             return TransactionType.GIFT_OUT
         if t == TransactionType.TRANSMISSION_IN:
             return TransactionType.TRANSMISSION_OUT
-        if t in (TransactionType.PURCHASE, TransactionType.PURCHASE_SIP):
-            return TransactionType.REDEMPTION
     else:
         if t == TransactionType.SWITCH_OUT:
             return TransactionType.SWITCH_IN
@@ -823,6 +937,16 @@ def _finalize_scheme(
     cov_end: date | None,
 ) -> dict[str, Any] | None:
     scheme_name, isin, advisor = _clean_scheme_header(sb.header_lines)
+    # Never emit phantom schemes from stray boilerplate when there is no ISIN, no transactions,
+    # no opening/closing units, and no valuation.
+    if (
+        isin is None
+        and not sb.txns
+        and sb.opening is None
+        and sb.close is None
+        and sb.val_value is None
+    ):
+        return None
     if not scheme_name and not isin and not sb.txns and sb.close is None and sb.opening is None:
         return None
 
@@ -837,14 +961,15 @@ def _finalize_scheme(
     for cand in sb.txns:
         cand.txn_type = _classify_transaction(cand.description, cand.units, cand.amount)
 
-        # Stimulsoft page-break duplicate deduplication (scoped per folio & scheme).
+        # Stimulsoft page-break duplicate deduplication (scoped per folio & scheme),
+        # including when sign-fix flipped the prior page's last row.
         if deduped_txns and cand.is_first_on_page and cand.page_idx > deduped_txns[-1].page_idx:
             prev = deduped_txns[-1]
             exact_same = (
                 cand.trade_date == prev.trade_date
                 and _norm_desc(cand.description) == _norm_desc(prev.description)
                 and cand.amount == prev.amount
-                and cand.units == prev.units
+                and cand.units in (prev.units, prev.raw_units)
                 and cand.nav == prev.nav
                 and cand.balance == prev.balance
             )
@@ -854,6 +979,7 @@ def _finalize_scheme(
                         cand.balance is not None
                         and abs(running - cand.balance) <= _BALANCE_TOLERANCE
                         and abs((running + cand.units) - cand.balance) > _BALANCE_TOLERANCE
+                        and abs((running - cand.units) - cand.balance) > _BALANCE_TOLERANCE
                     ):
                         continue
                 else:
@@ -1015,11 +1141,17 @@ def parse_mfcentral_detailed_cas(doc: Any) -> dict[str, Any]:
         return matched
 
     for page_idx in range(n_pages):
-        page = doc[page_idx]
         try:
-            lines, total_chars = _extract_page_lines(page, page_idx, total_chars)
-        finally:
-            page.close()
+            page = doc[page_idx]
+            try:
+                lines, total_chars = _extract_page_lines(page, page_idx, total_chars)
+            finally:
+                page.close()
+        except pdfium.PdfiumError as exc:
+            raise IngestionError(
+                f"Could not read page {page_idx + 1} of this MFCentral CAS PDF. "
+                "Download the statement again and import the new file."
+            ) from exc
 
         seen_txn_on_page = False
         i = 0
@@ -1027,31 +1159,31 @@ def parse_mfcentral_detailed_cas(doc: Any) -> dict[str, Any]:
             line = lines[i]
             text = line.text
 
-            # 1. Statement period
-            if period_from is None:
-                m_per = _PERIOD_RE.search(text)
-                if m_per:
+            # 1. Statement period (unconditionally skipped on every page; captured on first match).
+            m_per = _PERIOD_RE.search(text)
+            if m_per:
+                if period_from is None:
                     d_from = _parse_date_str(m_per.group(1))
                     d_to = _parse_date_str(m_per.group(2))
                     period_from = d_from.isoformat()
                     period_to = d_to.isoformat()
                     cov_end = d_to
-                    i += 1
-                    continue
+                i += 1
+                continue
 
-            # 2. Skip page markers / footers
+            # 2. Skip page markers / section tabs / empty-section lines / footers.
             if _is_skippable_line(text):
                 i += 1
                 continue
 
-            # 3. Table column header
+            # 3. Table column header (single or multi-line with currency sub-headers).
             detected_layout, consumed = _detect_column_header(lines, i)
             if detected_layout is not None:
                 active_layout = detected_layout
                 i += consumed
                 continue
 
-            # 4. Investor header (before first folio)
+            # 4. Investor header (before first folio).
             if not seen_first_folio and not _FOLIO_LINE_RE.match(text) and not _is_amc_line(text):
                 m_pan_lbl = _PAN_LABEL_RE.search(text)
                 if m_pan_lbl and not investor_pan:
@@ -1069,7 +1201,6 @@ def parse_mfcentral_detailed_cas(doc: Any) -> dict[str, Any]:
                     i += 1
                     continue
 
-                # One-line "Name  PAN  email" or lines containing PAN / email
                 m_pan = _PAN_RE.search(text)
                 m_em = _EMAIL_RE.search(text)
                 if m_pan or m_em:
@@ -1078,16 +1209,54 @@ def parse_mfcentral_detailed_cas(doc: Any) -> dict[str, Any]:
                     if m_em and not investor_email:
                         investor_email = m_em.group(1)
                     if not investor_name:
-                        # Text before PAN or email is likely the investor name
                         cut = m_pan.start() if m_pan else (m_em.start() if m_em else len(text))
                         cand_name = text[:cut].strip(" -:,|")
-                        cand_name = re.sub(r"\bPAN\s*[:\-]?\s*$", "", cand_name, flags=re.IGNORECASE).strip(" -:,|")
+                        cand_name = re.sub(
+                            r"\bPAN\s*[:\-]?\s*$",
+                            "",
+                            cand_name,
+                            flags=re.IGNORECASE,
+                        ).strip(" -:,|")
                         if cand_name and not _PAN_LABEL_RE.match(cand_name):
                             investor_name = cand_name
                     i += 1
                     continue
 
-            # 5. AMC heading
+            # 5. Wrapped multi-line transaction description continuation (checked BEFORE _is_amc_line
+            #    so wrapped narrations like "Switch to Axis MF" never split a folio).
+            if (
+                current_scheme is not None
+                and current_scheme.txns
+                and current_scheme.close is None
+                and current_scheme.val_value is None
+                and not _is_hard_structural_line(text)
+            ):
+                prev_txn = current_scheme.txns[-1]
+                has_numeric_col = False
+                if active_layout is not None:
+                    for w in line.words:
+                        if (
+                            active_layout.classify_x(w.center) not in ("date", "transaction")
+                            and _NUMERIC_TOKEN_RE.match(w.text)
+                        ):
+                            has_numeric_col = True
+                            break
+                if (
+                    not has_numeric_col
+                    and prev_txn.page_idx == line.page_idx
+                    and 0.0 < prev_txn.baseline - line.baseline <= 14.0
+                ):
+                    combined_desc = f"{prev_txn.description} {text}".strip()
+                    if len(combined_desc) > MAX_FIELD_LEN:
+                        raise IngestionError(
+                            f"MFCentral transaction description exceeds {MAX_FIELD_LEN} characters."
+                        )
+                    prev_txn.description = combined_desc
+                    prev_txn.baseline = line.baseline
+                    i += 1
+                    continue
+
+            # 6. AMC heading
             if _is_amc_line(text):
                 _flush_scheme()
                 current_amc = " ".join(text.split()).strip()
@@ -1097,7 +1266,7 @@ def parse_mfcentral_detailed_cas(doc: Any) -> dict[str, Any]:
                 i += 1
                 continue
 
-            # 6. FOLIO NO line
+            # 7. FOLIO NO line (stripping inline PAN, PANKYC, and KYC tokens).
             m_folio = _FOLIO_LINE_RE.match(text)
             if m_folio:
                 _flush_scheme()
@@ -1109,11 +1278,26 @@ def parse_mfcentral_detailed_cas(doc: Any) -> dict[str, Any]:
                 m_fpan = _PAN_LABEL_RE.search(rest_folio)
                 if m_fpan:
                     folio_pan = m_fpan.group(1).upper()
-                    rest_folio = rest_folio[: m_fpan.start()].strip() + " " + rest_folio[m_fpan.end() :].strip()
+                    rest_folio = (
+                        rest_folio[: m_fpan.start()].strip()
+                        + " "
+                        + rest_folio[m_fpan.end() :].strip()
+                    )
+                m_fpankyc = _PANKYC_RE.search(rest_folio)
+                if m_fpankyc:
+                    rest_folio = (
+                        rest_folio[: m_fpankyc.start()].strip()
+                        + " "
+                        + rest_folio[m_fpankyc.end() :].strip()
+                    )
                 m_fkyc = _KYC_LINE_RE.search(rest_folio)
                 if m_fkyc:
                     folio_kyc = " ".join(m_fkyc.group(1).upper().split())
-                    rest_folio = rest_folio[: m_fkyc.start()].strip() + " " + rest_folio[m_fkyc.end() :].strip()
+                    rest_folio = (
+                        rest_folio[: m_fkyc.start()].strip()
+                        + " "
+                        + rest_folio[m_fkyc.end() :].strip()
+                    )
 
                 current_folio = " ".join(rest_folio.split()).strip(" -:,")
                 current_folio_pan = folio_pan or investor_pan
@@ -1126,8 +1310,12 @@ def parse_mfcentral_detailed_cas(doc: Any) -> dict[str, Any]:
                 i += 1
                 continue
 
-            # 7. Standalone KYC / PAN lines after FOLIO NO
-            if _KYC_LINE_RE.match(text) and not _OPENING_RE.search(text) and not _ISIN_RE.search(text):
+            # 8. Standalone KYC / PANKYC / PAN lines after FOLIO NO
+            if (
+                (_KYC_LINE_RE.match(text) or _PANKYC_RE.match(text))
+                and not _OPENING_RE.search(text)
+                and not _ISIN_RE.search(text)
+            ):
                 m_k = _KYC_LINE_RE.search(text)
                 if m_k:
                     current_folio_kyc = " ".join(m_k.group(1).upper().split())
@@ -1144,24 +1332,22 @@ def parse_mfcentral_detailed_cas(doc: Any) -> dict[str, Any]:
                 i += 1
                 continue
 
-            # 8. Closing / NAV / Valuation lines (combined or split)
+            # 9. Closing / NAV / Valuation lines (combined or split)
             if _CLOSING_RE.search(text) or _NAV_AS_ON_RE.search(text) or _VALUATION_ON_RE.search(text):
                 sb = _ensure_scheme()
                 _parse_closing_nav_valuation(text, sb)
                 i += 1
                 continue
 
-            # 9. "No Transaction during this statement period"
+            # 10. "No Transaction during this statement period"
             if _NO_TXN_RE.search(text):
                 sb = _ensure_scheme()
                 sb.no_transactions = True
                 i += 1
                 continue
 
-            # 10. Dated transaction row
+            # 11. Dated transaction row
             if _DATE_TOKEN_RE.match(line.words[0].text):
-                # If previous scheme already had closing/valuation, a new transaction shouldn't
-                # attach unless it belongs to current scheme; normally a new scheme header comes first.
                 sb = _ensure_scheme()
                 txn = _parse_transaction_line(
                     line,
@@ -1179,10 +1365,9 @@ def parse_mfcentral_detailed_cas(doc: Any) -> dict[str, Any]:
                 i += 1
                 continue
 
-            # 11. Opening Unit Balance (standalone or inline with scheme header)
+            # 12. Opening Unit Balance (standalone or inline with scheme header)
             m_open = _OPENING_RE.search(text)
             if m_open:
-                # If current_scheme already finished (has close/val/txns), start a new scheme!
                 if current_scheme is not None and (
                     current_scheme.close is not None
                     or current_scheme.val_value is not None
@@ -1197,36 +1382,6 @@ def parse_mfcentral_detailed_cas(doc: Any) -> dict[str, Any]:
                     sb.header_lines.append(prefix)
                 i += 1
                 continue
-
-            # 12. Wrapped multi-line transaction description continuation
-            if (
-                current_scheme is not None
-                and current_scheme.txns
-                and current_scheme.close is None
-                and current_scheme.val_value is None
-                and not _is_structural_line(text)
-            ):
-                prev_txn = current_scheme.txns[-1]
-                has_numeric_col = False
-                if active_layout is not None:
-                    for w in line.words:
-                        if active_layout.classify_x(w.center) not in ("date", "transaction") and _NUMERIC_TOKEN_RE.match(w.text):
-                            has_numeric_col = True
-                            break
-                if (
-                    not has_numeric_col
-                    and prev_txn.page_idx == line.page_idx
-                    and 0.0 < prev_txn.baseline - line.baseline <= 14.0
-                ):
-                    combined_desc = f"{prev_txn.description} {text}".strip()
-                    if len(combined_desc) > MAX_FIELD_LEN:
-                        raise IngestionError(
-                            f"MFCentral transaction description exceeds {MAX_FIELD_LEN} characters."
-                        )
-                    prev_txn.description = combined_desc
-                    prev_txn.baseline = line.baseline
-                    i += 1
-                    continue
 
             # 13. Otherwise, buffer as scheme header line
             if current_scheme is not None and (

@@ -852,3 +852,339 @@ def test_downstream_data_health_overview_risk_notes_tax_pack_staleness(tmp_path:
         assert any("MFCentral mutual fund statement" in n.title for n in notes)
     finally:
         conn.close()
+
+
+def test_landscape_stimulsoft_centered_headers_and_continuation_boilerplate(tmp_path: Path) -> None:
+    """Reproduce landscape Stimulsoft layout: centered headers over right-aligned data cells,
+    narrow spaces, repeating period + section tabs + (INR) sub-headers, and trailing empty-section
+    boilerplate."""
+    cfg, conn = _setup(tmp_path)
+    try:
+        # Landscape A4: 842 x 595 pt.
+        # Centered headers at narrow x-spans while right-aligned numeric data sits 15-25 pt right!
+        page1 = [
+            (28.0, 565.0, "MFCentralDetailCAS_v1.0", 7.5),
+            (310.0, 548.0, "Consolidated Account Statement", 11.0),
+            (295.0, 534.0, "(From Date : 01-Jan-2024 To Date : 31-Dec-2024)", 8.5),
+            (28.0, 518.0, "SoA Holdings   Demat Holdings", 8.5),
+            (28.0, 502.0, "AARAV SHARMA   ABCDE1234F   aarav@example.test", 8.5),
+            # 3-line / 2-line centered table header with (INR) sub-header
+            (36.0, 484.0, "Date", 8.0),
+            (130.0, 484.0, "Transaction", 8.0),
+            (460.0, 484.0, "Amount", 8.0),
+            (568.0, 484.0, "Units", 8.0),
+            (663.0, 484.0, "Price", 8.0),
+            (738.0, 484.0, "Unit Balance", 8.0),
+            (464.0, 474.0, "(INR)", 7.5),
+            (666.0, 474.0, "(INR)", 7.5),
+            # Scheme block
+            (28.0, 456.0, "PPFAS Mutual Fund", 9.0),
+            (28.0, 443.0, "FOLIO NO: 10293847/01", 8.5),
+            (28.0, 431.0, "KYC : OK", 8.0),
+            (
+                28.0,
+                419.0,
+                "Parag Parikh Flexi Cap Fund - Direct Plan - Growth ISIN: INF879O01027",
+                8.0,
+            ),
+            (28.0, 407.0, "Opening Unit Balance: 0.000", 8.0),
+            # Data row 1: right-aligned numeric values intentionally 15-25 pt right of headers!
+            (28.0, 392.0, "10-Jan-2024", 8.0),
+            (110.0, 392.0, "Purchase - via Online", 8.0),
+            (480.0, 392.0, "1,23,456.78", 8.0),
+            (592.0, 392.0, "1,000.000", 8.0),
+            (694.0, 392.0, "123.4568", 8.0),
+            (766.0, 392.0, "1,000.000", 8.0),
+            # Row 2: Stamp Duty (only Amount populated, right-aligned at x=495)
+            (28.0, 378.0, "10-Jan-2024", 8.0),
+            (110.0, 378.0, "Stamp Duty", 8.0),
+            (495.0, 378.0, "6.17", 8.0),
+            (380.0, 20.0, "Page 1 of 2", 7.5),
+        ]
+        page2 = [
+            (28.0, 565.0, "MFCentralDetailCAS_v1.0", 7.5),
+            (310.0, 548.0, "Consolidated Account Statement", 11.0),
+            # Repeating period + section tabs + header + (INR) on continuation page!
+            (295.0, 534.0, "(From Date : 01-Jan-2024 To Date : 31-Dec-2024)", 8.5),
+            (28.0, 518.0, "SoA Holdings   Demat Holdings", 8.5),
+            (36.0, 502.0, "Date", 8.0),
+            (130.0, 502.0, "Transaction", 8.0),
+            (460.0, 502.0, "Amount(INR)", 8.0),
+            (568.0, 502.0, "Units", 8.0),
+            (663.0, 502.0, "Price(INR)", 8.0),
+            (738.0, 502.0, "Unit Balance", 8.0),
+            (464.0, 492.0, "(INR)", 7.5),
+            # Row 3: SWITCH OUT TO LIQUID with right-aligned data past header x1
+            (28.0, 474.0, "15-Jun-2024", 8.0),
+            (110.0, 474.0, "SWITCH OUT TO LIQUID", 8.0),
+            (480.0, 474.0, "(26,000.00)", 8.0),
+            (592.0, 474.0, "(200.000)", 8.0),
+            (694.0, 474.0, "130.0000", 8.0),
+            (766.0, 474.0, "800.000", 8.0),
+            # Closing + uppercase NAV as on + Valuation
+            (
+                28.0,
+                454.0,
+                "Closing Unit Balance: 800.000   NAV as on 31-Dec-2024: INR 140.0000   "
+                "Valuation on 31-Dec-2024 : INR 1,12,000.00",
+                8.0,
+            ),
+            # Trailing empty-section boilerplate that must NEVER leak into scheme_buf
+            (28.0, 430.0, "--- No Demat Folios Found ---", 8.5),
+            (28.0, 414.0, "No Zero Balance Folios Found", 8.5),
+            (380.0, 20.0, "Page 2 of 2", 7.5),
+        ]
+        pdf_bytes = build_positioned_pdf([page1, page2], page_size=(842.0, 595.0))
+        stmt = parse_cas_pdf(pdf_bytes)
+
+        assert stmt.source_kind == "cas_mfcentral"
+        assert stmt.warnings == []
+        assert len(stmt.accounts) == 1
+        assert len(stmt.instruments) == 1
+        assert "INF879O01027" in stmt.instruments
+        assert len(stmt.events) == 2
+        assert stmt.events[0].event_type == "BUY"
+        assert stmt.events[0].quantity == Decimal("1000.000")
+        assert stmt.events[0].amount == Decimal("123456.78")
+        assert stmt.events[0].fees == Decimal("6.17")
+        assert stmt.events[1].event_type == "SWITCH_OUT"
+        assert stmt.events[1].quantity == Decimal("200.000")
+        assert len(stmt.snapshots) == 1
+        assert stmt.snapshots[0].reported_units == Decimal("800.000")
+
+        prev = preview_import(conn, pdf_bytes, "landscape_stimulsoft.pdf")
+        commit_import(conn, cfg, prev, pdf_bytes)
+        ledger = load_ledger(conn, as_of=date(2024, 12, 31))
+        rec = compute_reconcile(ledger)
+        assert len(rec) == 1
+        assert rec[0].status == "match"
+    finally:
+        conn.close()
+
+
+def test_classifier_precedence_and_word_boundaries() -> None:
+    from casparser.enums import TransactionType
+
+    classify = mfcentral_cas._classify_transaction
+
+    # Trades mentioning tax keywords with non-zero units must NOT become tax rows.
+    assert (
+        classify("Redemption (Less STT)", Decimal("-10.000"), Decimal("-1500.00"))
+        == TransactionType.REDEMPTION
+    )
+    assert (
+        classify("Purchase (Incl. Stamp Duty)", Decimal("10.000"), Decimal("1000.00"))
+        == TransactionType.PURCHASE
+    )
+    assert (
+        classify("IDCW Reinvestment (Net of TDS)", Decimal("2.500"), Decimal("250.00"))
+        == TransactionType.DIVIDEND_REINVEST
+    )
+    # Zero-unit IDCW Payout (Net of TDS) -> DIVIDEND_PAYOUT, NOT TDS_TAX!
+    assert (
+        classify("IDCW Payout (Net of TDS)", None, Decimal("450.00"))
+        == TransactionType.DIVIDEND_PAYOUT
+    )
+    # Explicit trade verbs before generic IDCW/dividend
+    assert (
+        classify("Redemption - IDCW Option", Decimal("-5.000"), Decimal("-500.00"))
+        == TransactionType.REDEMPTION
+    )
+    assert (
+        classify("Purchase - SIP - IDCW", Decimal("5.000"), Decimal("500.00"))
+        == TransactionType.PURCHASE_SIP
+    )
+    # \bout\b word boundary: "Payout" must NOT trigger SWITCH_OUT_MERGER!
+    assert (
+        classify("Merger Switch In - IDCW Payout", Decimal("12.000"), Decimal("1200.00"))
+        == TransactionType.SWITCH_IN_MERGER
+    )
+    # "Purchase confirmation info" -> PURCHASE, while "Account info update" with non-zero units
+    # must NOT falsely match "nfo"!
+    assert (
+        classify("Purchase confirmation info", Decimal("5.000"), Decimal("500.00"))
+        == TransactionType.PURCHASE
+    )
+    with pytest.raises(IngestionError, match="Could not classify"):
+        classify("Account info update", Decimal("5.000"), Decimal("500.00"))
+
+
+def test_sign_fix_page_break_dedupe_zero_unit_dedupe_and_purchase_reversal() -> None:
+    # 1. Unsigned redemption (20.000 with balance dropping 100 -> 80) repeated at top of page 2,
+    #    followed by a zero-unit stamp duty row repeated across a page break,
+    #    plus an unsigned purchase reversal (Purchase - SIP 10.000 with balance dropping 90 -> 80).
+    scheme = SyntheticScheme(
+        amc="PPFAS Mutual Fund",
+        folio="10293847/01",
+        header_lines=["Parag Parikh Flexi Cap Fund - Direct Plan - Growth ISIN: INF879O01027"],
+        opening="0.000",
+        txns=[
+            SyntheticTxn(
+                date="10-Jan-2024",
+                description="Purchase - SIP",
+                amount="10,000.00",
+                units="100.000",
+                nav="100.0000",
+                balance="100.000",
+            ),
+            # Unsigned Redemption (balance drops 100 -> 80) — will be sign-fixed to -20.000!
+            SyntheticTxn(
+                date="15-Feb-2024",
+                description="Redemption",
+                amount="2,200.00",
+                units="20.000",
+                nav="110.0000",
+                balance="80.000",
+            ),
+            # Purchase followed by unsigned Purchase Reversal (balance rises 80 -> 90, then drops 90 -> 80)
+            SyntheticTxn(
+                date="10-Mar-2024",
+                description="Purchase - SIP",
+                amount="1,100.00",
+                units="10.000",
+                nav="110.0000",
+                balance="90.000",
+            ),
+            SyntheticTxn(
+                date="10-Mar-2024",
+                description="Purchase - SIP",
+                amount="1,100.00",
+                units="10.000",
+                nav="110.0000",
+                balance="80.000",
+            ),
+        ],
+        closing="80.000",
+        nav_date="31-Dec-2024",
+        nav_value="120.0000",
+        val_date="31-Dec-2024",
+        val_value="9,600.00",
+    )
+    # Break right after txn index 1 (the unsigned Redemption) and duplicate it on page 2!
+    pdf_bytes = build_mfcentral_detailed_pdf(
+        [scheme],
+        page_break_before_txn_index=2,
+        duplicate_last_txn_on_break=True,
+    )
+    stmt = parse_cas_pdf(pdf_bytes)
+
+    # Should have: 1 BUY (100 units) + 1 SELL (20 units); the 10-Mar Purchase + sign-flipped
+    # Purchase Reversal cancel each other instead of creating a taxable SELL!
+    buys = [e for e in stmt.events if e.event_type == "BUY"]
+    sells = [e for e in stmt.events if e.event_type == "SELL"]
+    assert len(buys) == 1
+    assert buys[0].quantity == Decimal("100.000")
+    assert len(sells) == 1
+    assert sells[0].quantity == Decimal("20.000")
+    assert any("Matched and cancelled" in w for w in stmt.warnings)
+
+    # 2. Zero-unit stamp duty row repeated across a page break must NOT double-allocate stamp duty!
+    zero_dup_scheme = SyntheticScheme(
+        amc="PPFAS Mutual Fund",
+        folio="10293847/01",
+        header_lines=["Parag Parikh Flexi Cap Fund - Direct Plan - Growth ISIN: INF879O01027"],
+        opening="0.000",
+        txns=[
+            SyntheticTxn(
+                date="10-Jan-2024",
+                description="Purchase - SIP",
+                amount="10,000.00",
+                units="100.000",
+                nav="100.0000",
+                balance="100.000",
+            ),
+            SyntheticTxn(
+                date="10-Jan-2024",
+                description="Stamp Duty",
+                amount="0.50",
+            ),
+            SyntheticTxn(
+                date="15-Feb-2024",
+                description="Purchase - SIP",
+                amount="10,000.00",
+                units="100.000",
+                nav="100.0000",
+                balance="200.000",
+            ),
+        ],
+        closing="200.000",
+        nav_date="31-Dec-2024",
+        nav_value="100.0000",
+        val_date="31-Dec-2024",
+        val_value="20,000.00",
+    )
+    pdf_zero_dup = build_mfcentral_detailed_pdf(
+        [zero_dup_scheme],
+        page_break_before_txn_index=2,
+        duplicate_last_txn_on_break=True,
+    )
+    stmt_zero = parse_cas_pdf(pdf_zero_dup)
+    assert stmt_zero.events[0].fees == Decimal("0.50")
+
+
+def test_polish_wrapped_amc_pankyc_dash_placeholder_empty_pdf_and_folio_pan() -> None:
+    # 1. Wrapped description ending in "Axis MF", FOLIO NO with PANKYC: OK, bare "-" placeholder,
+    #    and folio-level PAN override (ZZZZZ9999Z overrides investor ABCDE1234F).
+    scheme = SyntheticScheme(
+        amc="HDFC Mutual Fund",
+        folio="55443322/09 PANKYC: OK KYC: OK",
+        folio_pan="ZZZZZ9999Z",
+        kyc_line=None,
+        header_lines=["HDFC Liquid Fund - Direct Plan - Growth ISIN: INF179KB1HK0"],
+        opening="0.000",
+        txns=[
+            SyntheticTxn(
+                date="10-Jan-2024",
+                description="Purchase",
+                amount="10,000.00",
+                units="100.000",
+                nav="100.0000",
+                balance="100.000",
+            ),
+            SyntheticTxn(
+                date="11-Jan-2024",
+                description="Switch Out to",
+                continuation_lines=["Axis MF"],
+                amount="(2,000.00)",
+                units="(20.000)",
+                nav="100.0000",
+                balance="80.000",
+            ),
+            SyntheticTxn(
+                date="12-Jan-2024",
+                description="Address Updated",
+                amount="-",
+                units="-",
+                nav="-",
+                balance="80.000",
+            ),
+        ],
+        closing="80.000",
+        nav_date="31-Dec-2024",
+        nav_value="100.0000",
+        val_date="31-Dec-2024",
+        val_value="8,000.00",
+    )
+    pdf_bytes = build_mfcentral_detailed_pdf([scheme], investor_pan="ABCDE1234F")
+    stmt = parse_cas_pdf(pdf_bytes)
+
+    assert len(stmt.accounts) == 1
+    assert stmt.accounts[0].external_id == "55443322/09"
+    assert stmt.accounts[0].detected_pan == "ZZZZZ9999Z"
+    assert len(stmt.events) == 2
+    assert stmt.events[1].event_type == "SWITCH_OUT"
+    assert "Axis MF" in stmt.events[1].description
+
+    # 2. Empty detailed PDF (marker + empty-section boilerplate only) -> clear IngestionError
+    empty_pdf = build_positioned_pdf(
+        [
+            [
+                (36.0, 760.0, "MFCentralDetailCAS_v1.0", 7.5),
+                (200.0, 742.0, "Consolidated Account Statement", 11.0),
+                (36.0, 710.0, "AARAV SHARMA   ABCDE1234F   aarav@example.test", 9.0),
+                (36.0, 680.0, "--- No Demat Folios Found ---", 9.0),
+            ]
+        ]
+    )
+    with pytest.raises(IngestionError, match="Could not read any folios or schemes"):
+        parse_cas_pdf(empty_pdf)

@@ -108,6 +108,7 @@ def build_positioned_pdf(
     user_password: str | None = None,
     owner_password: str | None = None,
     producer: str | None = None,
+    page_size: tuple[float, float] = (612.0, 792.0),
 ) -> bytes:
     """Build a valid PDF 1.4 with positioned Helvetica text and optional RC4-128 encryption.
 
@@ -167,8 +168,9 @@ def build_positioned_pdf(
             + stream_bytes
             + b"\nendstream"
         )
+        pw, ph = page_size
         objects[page_id] = (
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.0f} {ph:.0f}] "
             f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"
         ).encode("ascii")
 
