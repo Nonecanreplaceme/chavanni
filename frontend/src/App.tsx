@@ -818,6 +818,8 @@ export const App: React.FC = () => {
             webauthnError={auth.webauthn_error ?? null}
             scope={auth.scope}
             dataMode={dataMode}
+            launchMode={auth.launch_mode ?? "web"}
+            hasLegacyPasskeys={Boolean(auth.has_legacy_passkeys)}
             themeMode={themeMode}
             onCycleTheme={cycleTheme}
             onAuthenticated={loadAuth}
@@ -1354,6 +1356,8 @@ export const App: React.FC = () => {
               accounts={meta?.accounts || []}
               privacy={privacy}
               dataMode={dataMode}
+              launchMode={auth.launch_mode ?? "web"}
+              currentRpId={auth.rp_id ?? null}
               initialSubTab={settingsSubTabRequest ?? undefined}
               initialAccountId={settingsAccountRequest}
               initialInstrumentId={settingsInstrumentRequest}

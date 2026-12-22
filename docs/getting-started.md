@@ -1,6 +1,6 @@
 # Getting started
 
-Chavanni runs on Linux. Pick a direct install (`uv` + `pnpm`) or Docker Compose (`web` + `scheduler`). No paid APIs or external accounts are needed.
+Chavanni runs on macOS and Linux. Pick a direct install (`uv` + `pnpm`) for local desktop use or Docker Compose (`web` + `scheduler`) for servers. No paid APIs or external accounts are needed.
 
 ## Requirements
 
@@ -16,16 +16,25 @@ cd chavanni
 uv sync --python 3.12
 pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend build
+uv run chavanni start
+```
+
+`chavanni start` creates or upgrades the database, runs the web app and scheduler together, and opens `http://chavanni.localhost:8765` in your browser already signed in — no separate `migrate`, `auth bootstrap`, `CHAVANNI_COOKIE_SECURE=0`, or `chavanni scheduler` command is needed.
+
+- If port 8765 is busy, `chavanni start` automatically picks a free port.
+- Running `chavanni start` again while an instance is already running opens that existing instance in your browser.
+- Passkeys are optional in local mode and can be added any time under **Settings → Security & Secrets**.
+- Stop with Ctrl+C.
+
+For headless servers or always-on deployments, use `chavanni web` (with `chavanni auth bootstrap` and `chavanni scheduler`), Docker Compose, or native systemd below:
+
+```bash
 uv run chavanni migrate
 uv run chavanni auth bootstrap   # 15-minute, single-use registration token
 CHAVANNI_COOKIE_SECURE=0 uv run chavanni web --host 127.0.0.1 --port 8765
 ```
 
-Open `http://localhost:8765` — use `localhost`, not an IP address; WebAuthn rejects IP addresses as relying parties. Paste the bootstrap token, create a passkey, and save the recovery key shown once.
-
-Stop with Ctrl+C. Start later with the same `chavanni web` command. You only need a new bootstrap token if the previous one expired. Change `--port` if 8765 is busy.
-
-`CHAVANNI_COOKIE_SECURE=0` is only for local plain HTTP. Leave the default Secure cookie for HTTPS deployments.
+When using `chavanni web`, open `http://localhost:8765` (use `localhost`, not an IP address; WebAuthn rejects IP addresses as relying parties), paste the bootstrap token, create a passkey, and save the recovery key shown once. `CHAVANNI_COOKIE_SECURE=0` is only for local plain HTTP; leave the default Secure cookie for HTTPS deployments.
 
 Data defaults to `~/.local/share/chavanni` (`CHAVANNI_DATA_DIR`) and config to `~/.config/chavanni` (`CHAVANNI_CONFIG_DIR`). Set both before every command if you move them.
 
@@ -137,7 +146,7 @@ systemctl --user daemon-reload
 
 ## Upgrading
 
-Only `chavanni migrate` and long-running services (`web`, `scheduler`, `mcp`, `mcp --http`) may upgrade the schema. Other commands refuse an out-of-date database and leave it untouched.
+Only `chavanni migrate` and long-running services (`start`, `web`, `scheduler`, `mcp`, `mcp --http`) may upgrade the schema. Other commands refuse an out-of-date database and leave it untouched.
 
 - **Direct:** stop services, `git pull --ff-only`, `uv sync --python 3.12`, rebuild the frontend (`pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend build`), then start again. Services back up and migrate on start; or run `uv run chavanni migrate` first.
 - **Docker:** `git pull --ff-only` (or pull a new image), then `docker compose up -d --build` (or `up -d`). Services upgrade on start after backing up. Explicit upgrade: `docker compose run --rm web chavanni migrate --yes`.
