@@ -1228,7 +1228,7 @@ def resolve_account(
     person_pan = chosen or detected
     user_chosen = bool(chosen and chosen != (detected or ""))
     if (
-        source_kind == "chavanni_csv"
+        source_kind in ("chavanni_csv", "statement_v1")
         and (inst_kind or "").strip().lower() == "mutual_fund"
         and person_pan
         and str(acc.external_id or "").strip()

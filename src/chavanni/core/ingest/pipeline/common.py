@@ -64,6 +64,7 @@ ZERO_DEC = Decimal("0")
 
 
 CHAVANNI_CSV_SOURCE = "chavanni_csv"
+STATEMENT_V1_SOURCE = "statement_v1"
 MAPPED_SOURCE = "column_mapping"
 
 

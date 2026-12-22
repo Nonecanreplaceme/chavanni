@@ -169,7 +169,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: "nav-inbox",
         section: "Navigate",
-        label: "Imports",
+        label: "Inbox",
         sub: "Upload CAS PDFs, Zerodha, CDSL & sync jobs",
         shortcut: "g i",
         icon: Inbox,

@@ -93,6 +93,7 @@ def get_reconcile(
                 for pt in r.breakdown
             ],
             note=r.note,
+            transcribed_by_agent=r.transcribed_by_agent,
         )
         for r in rows
     ]

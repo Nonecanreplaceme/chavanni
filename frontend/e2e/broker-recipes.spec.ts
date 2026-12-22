@@ -67,7 +67,7 @@ test("bundled recipe drop-in import, manual override + contribute modal, Setting
   const axeFailures: string[] = [];
 
   await openSignedIn(page, "/inbox");
-  await expect(page.getByRole("heading", { name: "Imports" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
 
   // Seed a current price for INE000A01018 so post-commit refresh makes no external network calls.
   server.runPython([

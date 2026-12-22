@@ -70,6 +70,7 @@ from chavanni.core.ingest.pipeline.common import (
     CHAVANNI_CSV_SOURCE,
     MAPPED_SOURCE,
     MAX_UPLOAD_BYTES,
+    STATEMENT_V1_SOURCE,
     ZERO_DEC,
     _active_events_for_dedup_all_sources,
     _best_conflict_assignment,
@@ -635,7 +636,7 @@ def preview_statement(
                 for ev in parsed.events
             ],
         )
-    if parsed.source_kind in (CHAVANNI_CSV_SOURCE, MAPPED_SOURCE):
+    if parsed.source_kind in (CHAVANNI_CSV_SOURCE, STATEMENT_V1_SOURCE, MAPPED_SOURCE):
         parsed = dataclasses.replace(
             parsed,
             events=number_repeated_rows(parsed.events, {**account_identities, **existing_acc_ids}),
@@ -1346,6 +1347,7 @@ def preview_statement(
         ),
         recipe=parsed.recipe,
         account_pins=dict(pins),
+        transcribed_by_agent=parsed.transcribed_by_agent,
     )
 
 def _dry_run_import(

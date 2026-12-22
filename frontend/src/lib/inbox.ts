@@ -27,7 +27,7 @@ export interface ContributedFormatContext {
   kind: string | null;
 }
 
-export type InboxSubTab = "upload" | "history" | "jobs";
+export type InboxSubTab = "review" | "upload" | "history";
 
 export interface SupportedFormatDetail {
   name: string;
@@ -271,8 +271,10 @@ export interface InboxPageProps {
   scheduledJobs?: ScheduledJobDto[];
   staleChips?: FreshnessChipDto[];
   activeSubTab?: InboxSubTab;
-  focusJob?: string | null;
+  pendingReviewCount?: number;
+  reviewQueueVersion?: string;
   onChangeSubTab?: (tab: InboxSubTab) => void;
+  onReviewMutated?: () => Promise<void>;
   privacy: boolean;
   sampleMode?: boolean;
   onNavigateSettings?: () => void;

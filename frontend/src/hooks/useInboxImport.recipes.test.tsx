@@ -13,6 +13,7 @@ function makePreview(overrides: Partial<ImportPreviewResponse> = {}): ImportPrev
     parser_version: "column-mapping-v1",
     already_imported: false,
     existing_import_id: null,
+    transcribed_by_agent: false,
     new_count: 1,
     duplicate_count: 0,
     conflict_count: 0,

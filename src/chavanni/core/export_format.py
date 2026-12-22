@@ -304,6 +304,14 @@ LEFT_OUT_TABLES: dict[str, str] = {
         "Price-file hints for Data Health suggestions; rebuilt from the next price sync and not "
         "part of the user's ledger."
     ),
+    "review_items": (
+        "Operational Inbox review queue state; SQLite and encrypted full backups include it, not "
+        "the plain ledger export."
+    ),
+    "review_submissions": (
+        "Operational producer submission receipts and retry keys; SQLite and encrypted full "
+        "backups include them, not the plain ledger export."
+    ),
 }
 
 # Cell values in CSV exports that a spreadsheet could run as a formula are prefixed with one

@@ -355,7 +355,7 @@ test("adds a fixed deposit, updates its details, records interest, and imports a
   await page.keyboard.press("Escape");
   await expect(fd).toHaveCount(0);
 
-  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Imports" }).click();
+  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Inbox" }).click();
   const csv = [
     "account,pan,kind,name,event_type,trade_date,amount,fd_reference",
     `Example Rolling Bank,${owner},fixed_deposit,${name},CONTRIBUTION,2026-04-10,20000,FD-0042`,
