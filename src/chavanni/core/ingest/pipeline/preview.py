@@ -82,6 +82,7 @@ from chavanni.core.ingest.pipeline.common import (
     number_repeated_rows,
 )
 from chavanni.core.ledger.action_notes import share_action_statement_notes
+from chavanni.core.ledger.cash import CASH_LEDGER_KINDS, FIXED_DEPOSIT_KIND
 from chavanni.core.ledger.fmv_2018 import listed_fmv_for_isin
 from chavanni.core.ledger.isin_history import link_resolution
 from chavanni.core.ledger.models import is_etf_instrument
@@ -354,6 +355,7 @@ _KIND_LABELS = {
     "sgb": "an SGB",
     "epf": "EPF",
     "ppf": "PPF",
+    FIXED_DEPOSIT_KIND: "Fixed Deposit",
     "nps": "NPS",
     "benchmark": "a benchmark",
 }
@@ -1277,11 +1279,8 @@ def _dry_run_import(
         return outcome
 
 
-_CASH_KINDS = frozenset({"epf", "ppf"})
-
-
 def _delta_words(change: Decimal, kind: str | None = None) -> str:
-    if kind in _CASH_KINDS:
+    if kind in CASH_LEDGER_KINDS:
         def money(v: Decimal) -> str:
             places = 0 if v == v.to_integral_value() else 2
             return format_inr_text(v, places)

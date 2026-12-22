@@ -51,6 +51,24 @@ test("manual entry says which account the entry went to", async ({ page }) => {
   await expect(status).toContainText("Saved in Zerodha · ZRD-AARAV-01");
 });
 
+test("adds a fixed deposit from Holdings using a recorded principal amount", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await openApp(page, "/holdings");
+  await page.getByRole("button", { name: "Add transaction / asset" }).click();
+  const panel = page.getByRole("complementary", { name: "Add manual transaction or asset" });
+  await panel.getByLabel("Asset kind").selectOption("fixed_deposit");
+  await expect(panel.getByLabel("Event type")).toHaveValue("CONTRIBUTION");
+  await expect(panel.getByLabel("Price / NAV")).toHaveCount(0);
+  await panel.getByLabel("Instrument name").fill("Example Bank FD Browser Test");
+  await panel.getByLabel("Account name (optional)").fill("Example Bank");
+  await panel.getByLabel("Trade date").fill("2026-04-10");
+  await panel.getByLabel("Principal deposited (₹)").fill("75000");
+  await panel.getByRole("button", { name: "Save transaction" }).click();
+  await expect(panel).toHaveCount(0);
+  const holding = page.getByRole("row", { name: /Example Bank FD Browser Test/ });
+  await expect(holding).toContainText("₹75,000");
+});
+
 test("NPS charge form asks which account when two hold the scheme", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await openApp(page, "/holdings");

@@ -42,6 +42,16 @@ Removing a holding from Holdings does not make a later file re-add it. Tick **Ig
 
 **Add manual transaction or asset** records buys, sells, opening balances, dividends, interest, splits, bonuses, EPF/PPF deposits and withdrawals, SGB issues, transfers, and stated balances. Forms show only event types valid for the chosen asset kind. Numbers use plain ASCII decimals; dates are `YYYY-MM-DD` and not in the future (IST).
 
+**Fixed deposits:** Select **Fixed Deposit** and give each deposit a distinct name, such as `Example Bank FD 1`. Use the same name and account for its later entries. Record the original principal as `CONTRIBUTION`, interest retained in the deposit as `INTEREST`, and money taken out on the withdrawal date as `WITHDRAWAL`. At maturity, record any final interest credit separately, then withdraw the full recorded balance. Holdings uses the recorded balance. This workflow covers cumulative deposits with known principal, credited interest and withdrawals.
+
+To import these movements, use **Chavanni CSV** with `kind=fixed_deposit`, an explicit INR `amount` and blank ISIN and ticker fields. Quantity and price can be left blank or set to `1`.
+
+```csv
+account,pan,kind,name,event_type,trade_date,amount
+Example Bank,ABCDE1234F,fixed_deposit,Example Bank FD 1,CONTRIBUTION,2026-04-10,100000.00
+Example Bank,ABCDE1234F,fixed_deposit,Example Bank FD 1,INTEREST,2026-07-10,1750.00
+```
+
 If an entry, edit, or delete would leave a sale larger than the recorded holdings on that date, the app shows the shortfall and asks for confirmation. You can store it anyway and import the missing purchase later. Each open form uses an idempotency key, so retrying a save after a lost connection is safe.
 
 **Corporate actions** are recorded on a holding: bonus, split/consolidation, demerger, merger (shares only), and ISIN change. **NPS** has a dedicated panel on Holdings; see [NPS](nps.md).

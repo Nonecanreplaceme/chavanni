@@ -31,6 +31,8 @@ from fastapi.testclient import TestClient
 from chavanni.core.config import Config
 from chavanni.core.db.connect import connect_rw, write_tx
 from chavanni.core.db.migrate import migrate
+from chavanni.core.ingest.models import IngestionError
+from chavanni.core.ingest.parsers.chavanni_csv import parse_chavanni_csv
 from chavanni.core.ingest.pipeline import (
     commit_import,
     preview_import,
@@ -1089,6 +1091,112 @@ def test_manual_folio_at_another_unnamed_fund_house_gets_own_folio(tmp_path: Pat
 # --------------------------------------------------------------------------------------
 # Archive round trip
 # --------------------------------------------------------------------------------------
+
+
+def test_fixed_deposit_manual_and_csv_movements_share_one_balance(tmp_path: Path) -> None:
+    cfg, conn = setup(tmp_path)
+    fd = {
+        "kind": "fixed_deposit",
+        "account_external_id": "Example Bank",
+        "ticker": None,
+        "isin": None,
+        "name": "Example Bank FD 1",
+        "quantity": "1",
+        "price": "1",
+    }
+    raw = chavanni(
+        (
+            "Example Bank", PAN, "fixed_deposit", "", "", "Example Bank FD 1",
+            "INTEREST", "2026-07-10", "", "", "1750", "",
+        )
+    )
+    with conn, client_for(cfg, conn) as client:
+        principal = manual(client, **fd, event_type="CONTRIBUTION", amount="100000")
+        assert principal.status_code == 200, principal.text
+        assert principal.json()["account_kind"] == "fixed_income"
+        instrument_id = principal.json()["instrument_id"]
+        _, interest_import = import_file(conn, cfg, raw, "interest.csv", pan=PAN)
+        assert interest_import.inserted_events == 1
+
+        holding, = client.get("/api/holdings?bucket=fixed_gold").json()
+        assert holding["instrument_id"] == instrument_id
+        assert holding["kind"] == "fixed_deposit"
+        assert Decimal(holding["market_value"]) == Decimal("101750")
+        assert Decimal(holding["cost_basis"]) == Decimal("100000")
+        assert holding["price_source"] == "ledger"
+
+        income = client.get("/api/income?fy=2026-27").json()
+        assert Decimal(income["gross_interest"]) == Decimal("1750")
+        assert Decimal(income["exempt_interest"]) == Decimal(0)
+        interest_id = conn.execute(
+            "SELECT id FROM ledger_events WHERE event_type = 'INTEREST'"
+        ).fetchone()[0]
+        bad_edit = client.patch(f"/api/events/{interest_id}", json={"event_type": "SELL"}, headers=ORIGIN)
+        assert bad_edit.status_code == 400
+        corrected = client.patch(f"/api/events/{interest_id}", json={"amount": "1800"}, headers=ORIGIN)
+        assert corrected.status_code == 200, corrected.text
+
+        withdrawal = manual(
+            client, **fd, event_type="WITHDRAWAL", trade_date="2026-07-10", amount="101800"
+        )
+        assert withdrawal.status_code == 200, withdrawal.text
+        assert client.get("/api/holdings").json() == []
+        state = replay_lots(load_ledger(conn)).cash_balances[
+            (principal.json()["account_id"], instrument_id)
+        ]
+        assert state.balance == Decimal(0)
+        assert state.over_withdrawn_event_ids == set()
+        assert state.returns_unknown is False
+        assert len(active_accounts(conn)) == 1
+
+        archive = export_ledger_archive(conn)
+    conn.close()
+
+    dst, dst_conn = setup(tmp_path / "restore")
+    with dst_conn:
+        preview = preview_import(dst_conn, archive, "chavanni_ledger.zip")
+        commit_import(dst_conn, dst, preview, archive)
+        restored, = replay_lots(load_ledger(dst_conn)).cash_balances.values()
+        assert restored.total_contributions == Decimal("100000")
+        assert restored.total_withdrawals == Decimal("101800")
+        assert restored.balance == Decimal(0)
+    dst_conn.close()
+
+
+@pytest.mark.parametrize(
+    ("event_type", "isin", "amount", "fees", "error"),
+    [
+        ("BUY", "", "1000", "0", "Fixed deposits support"),
+        ("CONTRIBUTION", HDFC, "1000", "0", "leave ISIN and ticker blank"),
+        ("CONTRIBUTION", "", "", "0", "recorded amount"),
+        ("WITHDRAWAL", "", "0", "0", "greater than zero"),
+        ("INTEREST", "", "1000", "1", "separate fee"),
+    ],
+)
+def test_fixed_deposit_csv_requires_supported_recorded_movements(
+    event_type: str, isin: str, amount: str, fees: str, error: str,
+) -> None:
+    raw = chavanni(
+        ("Example Bank", PAN, "fixed_deposit", isin, "", "Example Bank FD 1",
+         event_type, "2026-04-10", "", "", amount, fees)
+    )
+    with pytest.raises(IngestionError, match=error):
+        parse_chavanni_csv(raw)
+
+
+def test_fixed_deposit_interest_alone_does_not_imply_known_principal(tmp_path: Path) -> None:
+    cfg, conn = setup(tmp_path)
+    raw = chavanni(
+        ("Example Bank", PAN, "fixed_deposit", "", "", "Example Bank FD 2",
+         "INTEREST", "2026-07-10", "", "", "1750", "")
+    )
+    with conn:
+        import_file(conn, cfg, raw, "interest.csv", pan=PAN)
+        holding, = compute_holdings(load_ledger(conn))
+        assert holding.cost_basis is None
+        assert holding.xirr_pct is None
+        assert "no recorded principal" in holding.quality_note
+    conn.close()
 
 
 def test_archive_round_trip_keeps_same_named_manual_accounts(tmp_path: Path) -> None:

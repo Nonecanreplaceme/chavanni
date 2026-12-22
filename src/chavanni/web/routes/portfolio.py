@@ -30,6 +30,7 @@ from chavanni.core.ingest.accounts import normalize_account_name
 from chavanni.core.ingest.instrument_kind import kind_for_isin
 from chavanni.core.ingest.models import IngestionError
 from chavanni.core.ledger import corporate_actions as corp_actions
+from chavanni.core.ledger.cash import FIXED_DEPOSIT_KIND, validate_fixed_deposit_event
 from chavanni.core.ledger.engine import (
     compute_holdings,
     compute_reconcile,
@@ -187,7 +188,9 @@ notes_router = APIRouter()
 search_router = APIRouter()
 
 _PAN_RE = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
-_ALLOWED_MANUAL_KINDS = frozenset({"equity", "etf", "mutual_fund", "sgb", "epf", "ppf", "custom", "nps"})
+_ALLOWED_MANUAL_KINDS = frozenset(
+    {"equity", "etf", "mutual_fund", "sgb", "epf", "ppf", "custom", "nps", FIXED_DEPOSIT_KIND}
+)
 _ALLOWED_MANUAL_EVENTS = frozenset(
     {
         "OPENING_LOT",
@@ -1388,6 +1391,10 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
     raw_name = str(body.name or "").strip()
     raw_isin = clean_isin(body.isin) if body.isin else None
     raw_ticker = str(body.ticker or "").strip().upper() or None
+    if kind == FIXED_DEPOSIT_KIND and (raw_isin or raw_ticker):
+        raise HTTPException(
+            status_code=400, detail="Use a name for the fixed deposit and leave ISIN and ticker blank."
+        )
     existing_inst_id: int | None = None
     existing_inst_row = None
     try:
@@ -1517,6 +1524,10 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
         else:
             px_d = parse_event_decimal("price", body.price)
         fees_d = parse_event_decimal("fees", body.fees.strip() or "0")
+        if kind == FIXED_DEPOSIT_KIND:
+            validate_fixed_deposit_event(
+                ev_type, amount=amt_d, fees=fees_d, quantity=qty_d, price=px_d
+            )
         validate_event_values(ev_type, qty_d, px_d, amt_d)
         if kind == "nps":
             from chavanni.core.nps import (
@@ -1649,7 +1660,7 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
                 if inst is None and ticker_value and not isin_value:
                     inst = _find_instrument_by_ticker(conn, ticker_value, kind)
                 if inst is None and not isin_value and not ticker_value:
-                    # Manual EPF/PPF/custom entries have no ISIN or ticker; reuse the same
+                    # For manual entries without an ISIN or ticker, reuse the same
                     # unnamed-identifier instrument by kind and name so later contributions and
                     # interest land on the same fund.
                     inst = conn.execute(

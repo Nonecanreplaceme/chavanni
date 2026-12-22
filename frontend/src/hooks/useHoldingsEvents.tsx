@@ -298,7 +298,7 @@ export function useHoldingsEvents({
   );
 
   const editHint = editingEv
-    ? eventEditHint(eventFormValues(editingEv), editDraft)
+    ? eventEditHint(eventFormValues(editingEv), editDraft, editingEv.instrument_kind)
     : null;
 
   return {

@@ -15,6 +15,7 @@ from typing import Any
 from chavanni.core.account_labels import account_label as format_account_label
 from chavanni.core.clock import today_ist
 from chavanni.core.db.connect import write_tx
+from chavanni.core.ledger.cash import FIXED_DEPOSIT_KIND, validate_fixed_deposit_event
 from chavanni.core.ledger.engine import ACQUISITION_EVENTS as ACQUISITION_EVENT_TYPES
 from chavanni.core.ledger.engine import DISPOSAL_EVENTS as DISPOSAL_EVENT_TYPES
 from chavanni.core.ledger.engine import (
@@ -1251,7 +1252,11 @@ def edit_event(
     price_derived = False
     amount_derived = False
     try:
-        if ev_type in _BUY_SELL_EVENT_TYPES:
+        if instrument_kind == FIXED_DEPOSIT_KIND:
+            validate_fixed_deposit_event(
+                ev_type, amount=amt_d, fees=fees_d, quantity=qty_d, price=px_d
+            )
+        elif ev_type in _BUY_SELL_EVENT_TYPES:
             if px_changed and amt_changed:
                 # Both final values are supplied: the invariant check below decides consistency.
                 pass
