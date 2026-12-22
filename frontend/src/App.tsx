@@ -60,6 +60,7 @@ const ManualEventPanel = React.lazy(() =>
 );
 
 type PreferencesUpdateResponse = components["schemas"]["PreferencesUpdateResponse"];
+type RestoreResponse = components["schemas"]["RestoreResponse"];
 
 type ReverseImportDto = components["schemas"]["ReverseImportDto"];
 type ImportPreviewResponse = components["schemas"]["ImportPreviewResponse"];
@@ -279,6 +280,7 @@ export const App: React.FC = () => {
 
   const [privacy, setPrivacy] = useState(false);
   const [bannerError, setBannerErrorState] = useState<string | null>(null);
+  const [restoreBanner, setRestoreBanner] = useState<RestoreResponse | null>(null);
   const setBannerError = useCallback((message: string | null) => setBannerErrorState(message), []);
   const { themeMode, resolvedTheme, cycleTheme } = useThemeMode();
   const { auth, authError, loadAuth } = useAuthStatus(setBannerError);
@@ -1082,6 +1084,50 @@ export const App: React.FC = () => {
               </span>
             </div>
           )}
+          {restoreBanner && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mb-4 p-3 rounded-[2px] border border-[var(--cv-gain)]/60 bg-[var(--cv-gain-soft)] text-[var(--cv-ink)] text-[13px] flex flex-wrap items-start justify-between gap-3"
+            >
+              <div className="space-y-1">
+                <div className="font-semibold text-[var(--cv-gain)]">
+                  Restored backup: <span className="font-mono-code">{restoreBanner.source_name}</span>
+                </div>
+                {restoreBanner.saved_current_name && (
+                  <div className="text-[12px] text-[var(--cv-ink-muted)]">
+                    Previous state saved as{" "}
+                    <span className="font-mono-code text-[var(--cv-ink)]">
+                      {restoreBanner.saved_current_name}
+                    </span>{" "}
+                    under <span className="font-mono-code">backups/pre-restore/</span>.
+                  </div>
+                )}
+                {restoreBanner.passkey_warning && (
+                  <div className="text-[12px] text-[var(--cv-warning)] font-medium flex flex-wrap items-center gap-2">
+                    <span>{restoreBanner.passkey_warning}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsSubTabRequest("security");
+                        setTab("settings");
+                      }}
+                      className="underline font-semibold text-[var(--cv-accent)]"
+                    >
+                      Open Security &amp; Secrets
+                    </button>
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setRestoreBanner(null)}
+                className="px-2.5 py-1 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[12px] font-semibold hover:border-[var(--cv-accent)]"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
           {tabError && !tabDataStaleForChoice && (
             <div
               role="alert"
@@ -1494,6 +1540,20 @@ export const App: React.FC = () => {
               onResetNotes={async () => {
                 await apiJson("/api/settings/notes/reset", { method: "POST" });
                 await refreshData();
+              }}
+              onRestored={async (res) => {
+                setSelectedPan("");
+                setSelectedBucket("all");
+                setSelectedInstrumentId(null);
+                setManualPanelOpen(false);
+                setSettingsSubTabRequest("system");
+                setBannerError(null);
+                setRestoreBanner(res);
+                resetData();
+                await loadAuth();
+                if (!res.reauth_required) {
+                  await refreshData();
+                }
               }}
               onRefresh={refreshData}
             />

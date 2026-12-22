@@ -35,6 +35,7 @@ from chavanni.core.config import Config
 from chavanni.core.db.backup import BackupError, write_checked_backup
 from chavanni.core.db.connect import connect_rw, write_tx
 from chavanni.core.db.migrate import inspect_database, migrate
+from chavanni.core.db.restore import DatabaseAccessLock
 from chavanni.core.log_redaction import uvicorn_log_config
 from chavanni.core.permissions import PRIVATE_FILE_MODE, ensure_private_dir
 from chavanni.web.app import create_app
@@ -509,6 +510,7 @@ def run_start_command(
     no_browser: bool = False,
     status_fd: int | None = None,
     reopen_only: bool = False,
+    held_db_lock: DatabaseAccessLock | None = None,
 ) -> int:
     """Run `chavanni start` (or reopen an already-running local start instance)."""
     emitter = _StatusEmitter(status_fd)
@@ -520,6 +522,7 @@ def run_start_command(
             no_browser=no_browser,
             reopen_only=reopen_only,
             emitter=emitter,
+            held_db_lock=held_db_lock,
         )
     except Exception as exc:
         emitter.emit({"event": "error", "message": str(exc)})
@@ -536,6 +539,7 @@ def _run_start_command_inner(
     no_browser: bool = False,
     reopen_only: bool = False,
     emitter: _StatusEmitter,
+    held_db_lock: DatabaseAccessLock | None = None,
 ) -> int:
     check_frontend_built()
     if not no_browser and not has_gui_session():
@@ -705,9 +709,11 @@ def _run_start_command_inner(
             run_scheduler=True,
             expected_host=expected_host,
             held_web_lock=lock,
+            held_db_lock=held_db_lock,
             instance_id=instance_id,
             runtime_port=chosen_port,
             heartbeat=heartbeat,
+            log_file=log_file,
         )
         uv_config = uvicorn.Config(
             app,

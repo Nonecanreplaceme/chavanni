@@ -1484,6 +1484,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backup/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Local Backup Api */
+        post: operations["restore_local_backup_api_api_backup_restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backup/restore/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Uploaded Full Backup Api */
+        post: operations["restore_uploaded_full_backup_api_api_backup_restore_upload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Diagnostics Api */
+        get: operations["get_diagnostics_api_api_settings_diagnostics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/diagnostics/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Diagnostics Api */
+        get: operations["download_diagnostics_api_api_settings_diagnostics_download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/export/ledger.csv": {
         parameters: {
             query?: never;
@@ -1761,6 +1829,11 @@ export interface components {
              * @default true
              */
             verified: boolean;
+            /**
+             * Is Bundle
+             * @default false
+             */
+            is_bundle: boolean;
         };
         /** Body_api_import_preview_api_imports_preview_post */
         Body_api_import_preview_api_imports_preview_post: {
@@ -1816,6 +1889,21 @@ export interface components {
              * @default true
              */
             use_saved_choices: boolean;
+        };
+        /** Body_restore_uploaded_full_backup_api_api_backup_restore_upload_post */
+        Body_restore_uploaded_full_backup_api_api_backup_restore_upload_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+            /** Passphrase */
+            passphrase: string;
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: string;
         };
         /**
          * BonusCreditPrefillDto
@@ -3052,6 +3140,44 @@ export interface components {
              * @description Answer that fits when the units are already held there or at a linked broker (skip), never preselected.
              */
             suggested_answer?: string | null;
+        };
+        /** DiagnosticsResponse */
+        DiagnosticsResponse: {
+            /** Generated At */
+            generated_at: string;
+            /** App Version */
+            app_version: string;
+            /** Schema Version */
+            schema_version: number;
+            /** Db Schema Version */
+            db_schema_version?: number | null;
+            /** Python Version */
+            python_version: string;
+            /** Os */
+            os: string;
+            /** Os Release */
+            os_release: string;
+            /** Arch */
+            arch: string;
+            /** Launch Mode */
+            launch_mode: string;
+            /** Data Mode */
+            data_mode: string;
+            /** In Docker */
+            in_docker: boolean;
+            /**
+             * Log Source
+             * @enum {string}
+             */
+            log_source: "file" | "memory";
+            /** Log Source Label */
+            log_source_label: string;
+            /** Lines */
+            lines: string[];
+            /** Total Available */
+            total_available: number;
+            /** Truncated */
+            truncated: boolean;
         };
         /** DiffEventDto */
         DiffEventDto: {
@@ -6132,6 +6258,60 @@ export interface components {
             starting_depository_answers: {
                 [key: string]: string;
             };
+        };
+        /** RestoreLocalBackupRequest */
+        RestoreLocalBackupRequest: {
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Confirm */
+            confirm: boolean;
+        };
+        /** RestoreResponse */
+        RestoreResponse: {
+            /** Restored */
+            restored: boolean;
+            /** Kind */
+            kind: string;
+            /** Source Name */
+            source_name: string;
+            /** Source Version */
+            source_version: number;
+            /** Restored Version */
+            restored_version: number;
+            /** Saved Current Name */
+            saved_current_name?: string | null;
+            /**
+             * Saved Current Verified
+             * @default false
+             */
+            saved_current_verified: boolean;
+            /**
+             * Master Key Restored
+             * @default false
+             */
+            master_key_restored: boolean;
+            /**
+             * Statements Restored
+             * @default 0
+             */
+            statements_restored: number;
+            /**
+             * Config Restored
+             * @default false
+             */
+            config_restored: boolean;
+            /** Session Preserved */
+            session_preserved: boolean;
+            /** Reauth Required */
+            reauth_required: boolean;
+            /** Has Matching Passkey */
+            has_matching_passkey: boolean;
+            /** Passkey Warning */
+            passkey_warning?: string | null;
+            /** Message */
+            message: string;
         };
         /**
          * ReturnsLeftOutDto
@@ -9909,6 +10089,134 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    restore_local_backup_api_api_backup_restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreLocalBackupRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_uploaded_full_backup_api_api_backup_restore_upload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_restore_uploaded_full_backup_api_api_backup_restore_upload_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_diagnostics_api_api_settings_diagnostics_get: {
+        parameters: {
+            query?: {
+                lines?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagnosticsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_diagnostics_api_api_settings_diagnostics_download_get: {
+        parameters: {
+            query?: {
+                lines?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

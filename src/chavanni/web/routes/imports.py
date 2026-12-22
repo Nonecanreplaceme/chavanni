@@ -105,6 +105,12 @@ router = APIRouter()
 _PREVIEW_CACHE: dict[str, tuple[ImportPreview, bytes, datetime, str, int, RereadContext | None]] = {}
 _PREVIEW_LOCK = Lock()
 _MAX_PREVIEW_CACHE = 128
+
+
+def clear_preview_cache() -> None:
+    """Drop all cached import previews (called after an in-app backup restore)."""
+    with _PREVIEW_LOCK:
+        _PREVIEW_CACHE.clear()
 _MAX_IMPORT_BYTES = 50 * 1024 * 1024
 _GROUP_KEY_SECRET = secrets.token_bytes(32)
 _ACCOUNT_KEY_SECRET = secrets.token_bytes(32)
@@ -694,33 +700,63 @@ def api_import_commit(
     depository_answers = {
         internal_by_public[k]: v for k, v in body.depository_answers.items()
     }
+    coordinator = getattr(request.app.state, "restore_coordinator", None)
     try:
-        if context is not None:
-            res = commit_reread_import(
-                conn,
-                cfg,
-                prev,
-                raw,
-                context,
-                pan_confirmations=pan_confirmations,
-                include_conflicts=body.include_conflicts,
-                conflict_resolutions=body.conflict_resolutions,
-                depository_answers=depository_answers,
-                account_overrides=account_overrides,
-                confirm_lost_edits=body.confirm_lost_edits,
-            )
+        if coordinator is not None:
+            with coordinator.track_import():
+                if context is not None:
+                    res = commit_reread_import(
+                        conn,
+                        cfg,
+                        prev,
+                        raw,
+                        context,
+                        pan_confirmations=pan_confirmations,
+                        include_conflicts=body.include_conflicts,
+                        conflict_resolutions=body.conflict_resolutions,
+                        depository_answers=depository_answers,
+                        account_overrides=account_overrides,
+                        confirm_lost_edits=body.confirm_lost_edits,
+                    )
+                else:
+                    res = commit_import(
+                        conn,
+                        cfg,
+                        prev,
+                        raw,
+                        pan_confirmations=pan_confirmations,
+                        include_conflicts=body.include_conflicts,
+                        conflict_resolutions=body.conflict_resolutions,
+                        depository_answers=depository_answers,
+                        account_overrides=account_overrides,
+                    )
         else:
-            res = commit_import(
-                conn,
-                cfg,
-                prev,
-                raw,
-                pan_confirmations=pan_confirmations,
-                include_conflicts=body.include_conflicts,
-                conflict_resolutions=body.conflict_resolutions,
-                depository_answers=depository_answers,
-                account_overrides=account_overrides,
-            )
+            if context is not None:
+                res = commit_reread_import(
+                    conn,
+                    cfg,
+                    prev,
+                    raw,
+                    context,
+                    pan_confirmations=pan_confirmations,
+                    include_conflicts=body.include_conflicts,
+                    conflict_resolutions=body.conflict_resolutions,
+                    depository_answers=depository_answers,
+                    account_overrides=account_overrides,
+                    confirm_lost_edits=body.confirm_lost_edits,
+                )
+            else:
+                res = commit_import(
+                    conn,
+                    cfg,
+                    prev,
+                    raw,
+                    pan_confirmations=pan_confirmations,
+                    include_conflicts=body.include_conflicts,
+                    conflict_resolutions=body.conflict_resolutions,
+                    depository_answers=depository_answers,
+                    account_overrides=account_overrides,
+                )
     except CommitBlockedError as exc:
         raise HTTPException(
             status_code=400,

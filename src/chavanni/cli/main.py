@@ -48,6 +48,7 @@ from chavanni.core.db.migrate import (
     recover_hot_journal,
 )
 from chavanni.core.db.restore import (
+    DatabaseAccessLock,
     DatabaseInUseError,
     RestoreError,
     database_access_lock,
@@ -479,13 +480,13 @@ def main(argv: list[str] | None = None) -> None:
     # file underneath it, and so this command does not start while a restore is running.
     with ExitStack() as stack:
         try:
-            stack.enter_context(database_access_lock(cfg))
+            db_lock = stack.enter_context(database_access_lock(cfg))
         except DatabaseInUseError as exc:
             _emit_start_error_if_needed(str(exc))
             print(f"Error: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
         try:
-            _run_command(args, cfg, initial_state)
+            _run_command(args, cfg, initial_state, db_lock=db_lock)
         except (
             MigrationError,
             SchemaVersionError,
@@ -813,7 +814,11 @@ def _print_data_source(cfg: Config, *, to_stderr: bool = False) -> None:
 
 
 def _run_command(
-    args: argparse.Namespace, cfg: Config, db_state: DatabaseInspection | None = None
+    args: argparse.Namespace,
+    cfg: Config,
+    db_state: DatabaseInspection | None = None,
+    *,
+    db_lock: DatabaseAccessLock | None = None,
 ) -> None:
     if args.command == "migrate":
         _run_migrate(args, cfg)
@@ -946,6 +951,7 @@ def _run_command(
             no_browser=args.no_browser,
             status_fd=args.status_fd,
             reopen_only=args.reopen_only,
+            held_db_lock=db_lock,
         )
         return
 
@@ -1030,6 +1036,7 @@ def _run_command(
                 startup_sync=True,
                 launch_mode="web",
                 held_web_lock=lock,
+                held_db_lock=db_lock,
                 instance_id=instance_id,
                 runtime_port=args.port,
                 heartbeat=heartbeat,

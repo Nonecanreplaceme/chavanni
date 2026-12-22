@@ -59,7 +59,14 @@ def trigger_job(job_name: str, request: Request, conn: DbDep) -> dict:
             detail="Feeds and sync jobs do not run for sample data. Sample mode makes no network requests.",
         )
     try:
-        res = run_job(cfg, job_name)
+        coordinator = getattr(request.app.state, "restore_coordinator", None)
+        if coordinator is not None:
+            with coordinator.track_job():
+                res = run_job(cfg, job_name)
+        else:
+            res = run_job(cfg, job_name)
+    except HTTPException:
+        raise
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:

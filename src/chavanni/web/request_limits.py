@@ -28,9 +28,17 @@ FEW_KB_REQUEST_LIMIT = 16 * 1024
 JSON_REQUEST_LIMIT = 4 * 1024 * 1024
 # A 50 MiB statement file plus multipart overhead (existing endpoint cap is 50 * 1024 * 1024).
 IMPORT_REQUEST_LIMIT = 54_000_000
+# A 512 MiB encrypted full backup plus small multipart overhead allowance.
+FULL_BACKUP_UPLOAD_LIMIT = 512 * 1024 * 1024
+FULL_BACKUP_UPLOAD_REQUEST_LIMIT = FULL_BACKUP_UPLOAD_LIMIT + 1024 * 1024
+_STREAMING_UPLOAD_PATHS = frozenset({"/api/backup/restore/upload"})
 _REREAD_RE = re.compile(r"^/api/imports/[^/]+/reread$")
 _SMALL_BODY_METHODS = frozenset({"GET", "HEAD", "DELETE", "OPTIONS"})
 _IMPORT_PATHS = frozenset({"/api/imports/preview", "/api/imports/mapping/plan"})
+
+
+class BodyTooLargeError(Exception):
+    """Raised by the streaming body counter when an upload exceeds its route limit."""
 
 
 def request_limit(method: str, path: str) -> int:
@@ -40,6 +48,8 @@ def request_limit(method: str, path: str) -> int:
         return SIGNIN_REQUEST_LIMIT
     if verb in _SMALL_BODY_METHODS:
         return FEW_KB_REQUEST_LIMIT
+    if path in _STREAMING_UPLOAD_PATHS:
+        return FULL_BACKUP_UPLOAD_REQUEST_LIMIT
     if path in _IMPORT_PATHS or _REREAD_RE.match(path):
         return IMPORT_REQUEST_LIMIT
     if path == "/mcp" or path.startswith("/mcp/"):
@@ -154,10 +164,26 @@ def _mcp_token_valid(config: Config, headers: dict[bytes, bytes]) -> bool:
 class RequestLimitsMiddleware:
     """Authenticate first, then enforce the route's body limit before reading the body."""
 
-    def __init__(self, app: Any, config: Config, *, require_session: bool = True) -> None:
+    def __init__(
+        self,
+        app: Any,
+        config: Config | None = None,
+        *,
+        config_getter: Callable[[], Config] | None = None,
+        require_session: bool = True,
+    ) -> None:
         self.app = app
-        self.config = config
+        if config_getter is not None:
+            self._config_getter = config_getter
+        elif config is not None:
+            self._config_getter = lambda: config
+        else:
+            raise ValueError("Either config or config_getter must be provided.")
         self.require_session = require_session
+
+    @property
+    def config(self) -> Config:
+        return self._config_getter()
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -166,9 +192,10 @@ class RequestLimitsMiddleware:
         path = scope.get("path", "") or "/"
         method = str(scope.get("method", "GET")).upper()
         headers = _headers_dict(scope)
+        cfg = self._config_getter()
 
         if self.require_session and _needs_session(method, path):
-            refused = _session_status(self.config, scope)
+            refused = _session_status(cfg, scope)
             if refused is not None:
                 status, detail = refused
                 await _send_json(send, status, detail or "Authentication required.", close=True)
@@ -179,7 +206,7 @@ class RequestLimitsMiddleware:
             # The inner Bearer middleware checks the token before reading the body; only read the
             # body here once the token is known to be valid, so an unauthenticated MCP request is
             # still refused without touching its body.
-            if not _mcp_token_valid(self.config, headers):
+            if not _mcp_token_valid(cfg, headers):
                 await self.app(scope, receive, send)
                 return
 
@@ -197,6 +224,41 @@ class RequestLimitsMiddleware:
             if declared > limit:
                 await _send_json(send, 413, "Request body is too large.", close=True)
                 return
+
+        if path in _STREAMING_UPLOAD_PATHS and method == "POST":
+            # Stream large backup uploads without buffering 512 MiB in memory.
+            received = 0
+            exceeded = False
+            response_started = False
+
+            async def counting_receive() -> dict[str, Any]:
+                nonlocal received, exceeded
+                message = await receive()
+                if message.get("type") == "http.request":
+                    body = message.get("body", b"") or b""
+                    received += len(body)
+                    if received > limit:
+                        exceeded = True
+                        raise BodyTooLargeError("Request body is too large.")
+                return message
+
+            async def tracking_send(message: dict[str, Any]) -> None:
+                nonlocal response_started
+                if exceeded:
+                    # FastAPI's multipart dependency catches generic Exception from request.form()
+                    # and attempts to send a 400; suppress it so we emit a clean 413 instead.
+                    return
+                if message.get("type") == "http.response.start":
+                    response_started = True
+                await send(message)
+
+            try:
+                await self.app(scope, counting_receive, tracking_send)
+            except BodyTooLargeError:
+                exceeded = True
+            if exceeded and not response_started:
+                await _send_json(send, 413, "Request body is too large.", close=True)
+            return
 
         # Read the body while counting the bytes that actually arrive, up to the route's limit.
         # A body with no Content-Length (chunked) is counted the same way; a body larger than the

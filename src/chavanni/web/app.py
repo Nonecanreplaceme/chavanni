@@ -10,6 +10,7 @@ import secrets
 import socket
 import threading
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import (
@@ -21,13 +22,22 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from chavanni import __version__
-from chavanni.core.config import Config
+from chavanni.core.config import Config, ConfigHolder
 from chavanni.core.data_mode import DataModeController
+from chavanni.core.db.restore import DatabaseAccessLock
+from chavanni.core.diagnostics import ensure_ring_handler_attached
 from chavanni.core.ledger.cache import LedgerCache
+from chavanni.core.scheduler import ManagedScheduler
 from chavanni.mcp.server import create_http_mcp_asgi, create_mcp_server
 from chavanni.web.auth import sweep_handoff_files
 from chavanni.web.rate_limit import AuthRateLimits
-from chavanni.web.request_limits import RequestLimitsMiddleware
+from chavanni.web.request_limits import BodyTooLargeError, RequestLimitsMiddleware
+from chavanni.web.restore_coordinator import (
+    PostRestoreReloadError,
+    RestoreCoordinator,
+    RestoreGateMiddleware,
+    sweep_orphaned_upload_dirs,
+)
 from chavanni.web.routes import (
     analytics,
     auth,
@@ -180,9 +190,11 @@ def create_app(
     run_scheduler: bool = False,
     expected_host: str | None = None,
     held_web_lock: WebProcessLock | None = None,
+    held_db_lock: DatabaseAccessLock | None = None,
     instance_id: str | None = None,
     runtime_port: int | None = None,
     heartbeat: RuntimeHeartbeat | None = None,
+    log_file: Path | None = None,
     job_shutdown_timeout: float = 15.0,
     scheduler_poll_seconds: float = 20.0,
 ) -> FastAPI:
@@ -195,6 +207,7 @@ def create_app(
     """
     if startup_sync and run_scheduler:
         raise ValueError("startup_sync and run_scheduler cannot both be True.")
+    ensure_ring_handler_attached()
     if config is None:
         cfg = Config.load_paths() if tighten_permissions else Config.load()
     else:
@@ -205,21 +218,43 @@ def create_app(
         recovered = recover_restore_journal(cfg)
         if recovered or config is None:
             cfg = Config.load(data_dir=cfg.data_dir, config_dir=cfg.config_dir)
+            if launch_mode == "start" and runtime_port is not None:
+                from chavanni.cli.start import start_mode_config
+
+                cfg = start_mode_config(cfg, runtime_port)
         _tighten_data_permissions(cfg)
+        sweep_orphaned_upload_dirs(cfg.data_dir)
+    config_holder = ConfigHolder(cfg)
     ledger_cache = LedgerCache(cfg.db_path)
     # The real cache also serves MCP (which always reads the real installation). The controller
     # owns a separate cache for sample data.
     data_mode = DataModeController(
         cfg, ledger_cache, prepare_sample=tighten_permissions
     )
-    mcp_server = create_mcp_server(cfg, ledger_cache=ledger_cache)
-    mcp_asgi = create_http_mcp_asgi(cfg, mcp_server)
+    mcp_server = create_mcp_server(
+        cfg,
+        ledger_cache=ledger_cache,
+        config_getter=lambda: config_holder.current,
+    )
+    mcp_asgi = create_http_mcp_asgi(
+        cfg,
+        mcp_server,
+        config_getter=lambda: config_holder.current,
+    )
+    managed_scheduler: ManagedScheduler | None = None
+    if run_scheduler:
+        managed_scheduler = ManagedScheduler(
+            lambda: config_holder.current,
+            poll_seconds=scheduler_poll_seconds,
+            shutdown_timeout=job_shutdown_timeout,
+            emit_stdout=False,
+        )
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
         lock = held_web_lock
         if lock is None:
-            lock = WebProcessLock.acquire(cfg)
+            lock = WebProcessLock.acquire(config_holder.current)
             if lock is None:
                 raise RuntimeError(
                     "Another Chavanni web server is already using this data folder. Run only one web "
@@ -229,10 +264,9 @@ def create_app(
 
         effective_instance_id = _app.state.instance_id
         active_heartbeat: RuntimeHeartbeat | None = heartbeat
-        sched_stop: threading.Event | None = None
-        sched_thread: threading.Thread | None = None
 
         try:
+            cur_cfg = config_holder.current
             runtime_record: RuntimeRecord | None = None
             if runtime_port is not None:
                 if not effective_instance_id:
@@ -240,9 +274,9 @@ def create_app(
                     _app.state.instance_id = effective_instance_id
                 now_iso = datetime.now(UTC).isoformat()
                 runtime_host = (
-                    expected_host.split(":", 1)[0] if expected_host else cfg.hostname
+                    expected_host.split(":", 1)[0] if expected_host else cur_cfg.hostname
                 )
-                existing = read_runtime_record(cfg)
+                existing = read_runtime_record(cur_cfg)
                 started_at = (
                     existing.started_at
                     if existing is not None and existing.instance_id == effective_instance_id
@@ -259,9 +293,9 @@ def create_app(
                     updated_at=now_iso,
                     instance_id=effective_instance_id,
                 )
-                write_runtime_record_if_owner(cfg, runtime_record)
+                write_runtime_record_if_owner(cur_cfg, runtime_record)
             elif held_web_lock is not None and effective_instance_id:
-                existing = read_runtime_record(cfg)
+                existing = read_runtime_record(cur_cfg)
                 if existing is not None and existing.instance_id == effective_instance_id:
                     now_iso = datetime.now(UTC).isoformat()
                     runtime_record = RuntimeRecord(
@@ -275,7 +309,7 @@ def create_app(
                         updated_at=now_iso,
                         instance_id=existing.instance_id,
                     )
-                    write_runtime_record_if_owner(cfg, runtime_record)
+                    write_runtime_record_if_owner(cur_cfg, runtime_record)
 
             if runtime_record is not None:
                 if active_heartbeat is not None:
@@ -283,38 +317,27 @@ def create_app(
                     active_heartbeat.start()
                 else:
                     on_tick = (
-                        (lambda: sweep_handoff_files(cfg.locks_dir, max_age_seconds=90.0))
+                        (
+                            lambda: sweep_handoff_files(
+                                config_holder.current.locks_dir, max_age_seconds=90.0
+                            )
+                        )
                         if launch_mode == "start"
                         else None
                     )
                     active_heartbeat = RuntimeHeartbeat(
-                        cfg, runtime_record, on_tick=on_tick
+                        cur_cfg, runtime_record, on_tick=on_tick
                     )
                     active_heartbeat.start()
 
-            if run_scheduler:
-                from chavanni.core.scheduler import run_scheduler_loop
-
-                sched_stop = threading.Event()
-                sched_thread = threading.Thread(
-                    target=run_scheduler_loop,
-                    args=(cfg,),
-                    kwargs={
-                        "poll_seconds": scheduler_poll_seconds,
-                        "stop_event": sched_stop,
-                        "shutdown_timeout": job_shutdown_timeout,
-                        "emit_stdout": False,
-                    },
-                    name="chavanni-scheduler",
-                    daemon=False,
-                )
-                sched_thread.start()
+            if managed_scheduler is not None:
+                managed_scheduler.start()
             elif startup_sync:
                 from chavanni.core.scheduler import start_startup_sync
 
                 def _startup_sync() -> None:
                     try:
-                        start_startup_sync(cfg)
+                        start_startup_sync(config_holder.current)
                     except Exception as exc:  # background catch-up must not crash the app
                         log.warning("Startup sync failed: %s", exc)
 
@@ -325,17 +348,16 @@ def create_app(
             async with mcp_server.session_manager.run():
                 yield
         finally:
-            if sched_stop is not None:
-                sched_stop.set()
-            if sched_thread is not None:
-                sched_thread.join(timeout=job_shutdown_timeout + 2.0)
-            sweep_handoff_files(cfg.locks_dir, remove_all=True)
+            if managed_scheduler is not None:
+                managed_scheduler.stop()
+            end_cfg = config_holder.current
+            sweep_handoff_files(end_cfg.locks_dir, remove_all=True)
             data_mode.close()
             _app.state.ledger_cache.close()
             if active_heartbeat is not None:
                 active_heartbeat.stop()
             if effective_instance_id:
-                remove_runtime_record(cfg, effective_instance_id)
+                remove_runtime_record(end_cfg, effective_instance_id)
             lock.release()
 
     # No interactive API docs and no public schema: Swagger UI and ReDoc load scripts from a CDN,
@@ -351,6 +373,30 @@ def create_app(
         redirect_slashes=False,
     )
     app.add_exception_handler(Exception, internal_error_response)
+
+    @app.exception_handler(BodyTooLargeError)
+    async def _body_too_large_error(
+        request: Request, _exc: BodyTooLargeError
+    ) -> JSONResponse:
+        resp = JSONResponse(
+            status_code=413,
+            content={"detail": "Request body is too large."},
+            headers={"Connection": "close"},
+        )
+        resp.raw_headers = add_security_headers(list(resp.raw_headers), request.url.path)
+        return resp
+
+    @app.exception_handler(PostRestoreReloadError)
+    async def _post_restore_reload_error(
+        request: Request, exc: PostRestoreReloadError
+    ) -> JSONResponse:
+        resp = JSONResponse(
+            status_code=500,
+            content={"detail": str(exc)},
+        )
+        resp.raw_headers = add_security_headers(list(resp.raw_headers), request.url.path)
+        return resp
+
     @app.exception_handler(RequestValidationError)
     async def _request_validation_error(
         _request: Request, exc: RequestValidationError
@@ -360,14 +406,28 @@ def create_app(
             content={"detail": _json_safe_error_value(exc.errors())},
         )
 
+    restore_coordinator = RestoreCoordinator(
+        app=app,
+        config_holder=config_holder,
+        data_mode=data_mode,
+        db_lock=held_db_lock,
+        managed_scheduler=managed_scheduler,
+        launch_mode=launch_mode,
+        runtime_port=runtime_port,
+    )
+
     app.state.config = cfg
     app.state.real_config = cfg
+    app.state.config_holder = config_holder
     app.state.data_mode = data_mode
     app.state.auth_limits = AuthRateLimits()
     app.state.ledger_cache = ledger_cache
     app.state.launch_mode = launch_mode
     app.state.instance_id = instance_id
     app.state.expected_host = expected_host
+    app.state.db_lock = held_db_lock
+    app.state.log_file = log_file
+    app.state.restore_coordinator = restore_coordinator
 
     @app.middleware("http")
     async def _mcp_exact_path(request: Request, call_next):
@@ -375,13 +435,21 @@ def create_app(
             request.scope["path"] = "/mcp/"
         return await call_next(request)
 
-    # Authentication and body-size limits run before anything reads the body (#169); a forbidden
-    # PAN query is refused first, before authentication or routing, as before.
-    app.add_middleware(RequestLimitsMiddleware, config=cfg)
+    # Middleware stack (innermost added first, outermost added last):
+    # AllowedHostMiddleware -> SecurityHeadersMiddleware -> RestoreGateMiddleware
+    #   -> RejectPanQueryMiddleware -> RequestLimitsMiddleware -> FastAPI
+    app.add_middleware(
+        RequestLimitsMiddleware,
+        config_getter=lambda: config_holder.current,
+    )
     app.add_middleware(RejectPanQueryMiddleware)
+    app.add_middleware(RestoreGateMiddleware, coordinator=restore_coordinator)
     # Added after other app middlewares so every response gets the headers, including static files,
-    # the mounted /mcp app and refusals from the request-limits middleware.
-    app.add_middleware(SecurityHeadersMiddleware, config=cfg)
+    # the mounted /mcp app, restore gate 503s and refusals from the request-limits middleware.
+    app.add_middleware(
+        SecurityHeadersMiddleware,
+        config_getter=lambda: config_holder.current,
+    )
     if expected_host:
         # Added LAST so it is outermost, before even SecurityHeadersMiddleware (its own 403
         # responses still attach security headers via add_security_headers).

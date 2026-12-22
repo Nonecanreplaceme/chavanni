@@ -16,6 +16,7 @@ type RecoveryKeyCreatedResponse = components["schemas"]["RecoveryKeyCreatedRespo
 type PanDto = components["schemas"]["PanDto"];
 type AccountDto = components["schemas"]["AccountDto"];
 type PreferencesUpdateResponse = components["schemas"]["PreferencesUpdateResponse"];
+type RestoreResponse = components["schemas"]["RestoreResponse"];
 
 export interface SettingsPageProps {
   summary: SettingsSummaryResponse | null;
@@ -69,6 +70,7 @@ export interface SettingsPageProps {
   onRestoreIgnoredInstrument: (instrumentId: number) => Promise<void>;
   onRunBackup: () => Promise<void>;
   onResetNotes: () => Promise<void>;
+  onRestored?: (res: RestoreResponse) => Promise<void> | void;
   onRefresh: () => Promise<void>;
 }
 
@@ -125,6 +127,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onRestoreIgnoredInstrument,
   onRunBackup,
   onResetNotes,
+  onRestored,
   onRefresh,
 }) => {
   const [subTab, setSubTab] = useState<"family" | "system" | "security" | "mcp">(
@@ -399,6 +402,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         <SettingsSystemTab
           summary={summary}
           sampleMode={dataMode === "sample"}
+          launchMode={launchMode}
           prefDraft={prefDraft}
           setPrefDraft={setPrefDraft}
           cronDraft={cronDraft}
@@ -411,6 +415,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           onRestoreIgnoredInstrument={onRestoreIgnoredInstrument}
           onRunBackup={onRunBackup}
           onResetNotes={onResetNotes}
+          onRestored={onRestored}
           setErrMsg={setErrMsg}
           setStatusMsg={setStatusMsg}
         />

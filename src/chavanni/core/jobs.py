@@ -526,6 +526,31 @@ def latest_feed_data_date(conn: sqlite3.Connection, job_name: str) -> date | Non
     return None
 
 
+def running_jobs(config: Config) -> list[str]:
+    """Return sorted names of jobs whose flock is currently held by any process."""
+    if not config.locks_dir.is_dir():
+        return []
+    active: list[str] = []
+    for job_name in sorted(JOBS):
+        lock_path = config.locks_dir / f"{job_name}.lock"
+        if not lock_path.exists() or lock_path.is_symlink():
+            continue
+        try:
+            fh = open_private_lock_file(lock_path, "a")
+        except OSError:
+            continue
+        try:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                active.append(job_name)
+                continue
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            fh.close()
+    return active
+
+
 def clear_interrupted_job_runs(conn: sqlite3.Connection, config: Config) -> int:
     """Mark stale `running` rows failed when their job's lock is not held by a live process."""
     rows = conn.execute(
