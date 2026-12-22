@@ -47,7 +47,7 @@ _CONTEXT_PRAN = re.compile(
 _MCP_TOKEN = re.compile(r"chv_[A-Za-z0-9_-]+")
 TOKEN_MASK = "chv_***"
 # A one-time local start sign-in code: `chvs_` plus URL-safe base64 characters.
-_START_SIGNIN_CODE = re.compile(r"\bchvs_[A-Za-z0-9_-]{8,}\b")
+_START_SIGNIN_CODE = re.compile(r"\bchvs_[A-Za-z0-9_-]{8,}")
 START_SIGNIN_MASK = "chvs_***"
 _PRAN_CHARS = frozenset(string.ascii_letters + string.digits + " .-")
 _KNOWN_PRANS: set[str] = set()
