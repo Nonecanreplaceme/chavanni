@@ -976,9 +976,16 @@ def complete_authentication(
             """
             UPDATE webauthn_credentials
             SET sign_count = ?, last_used_at = ?, rp_id = COALESCE(rp_id, ?)
-            WHERE id = ?
+            WHERE id = ? AND credential_id = ? AND public_key = ?
             """,
-            (verified.new_sign_count, now, rp_id, row["id"]),
+            (
+                verified.new_sign_count,
+                now,
+                rp_id,
+                row["id"],
+                cred_id_bytes,
+                bytes(row["public_key"]),
+            ),
         )
         if cur.rowcount != 1:
             raise HTTPException(status_code=401, detail="Unknown passkey credential.")

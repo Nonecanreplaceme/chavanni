@@ -225,6 +225,38 @@ def write_runtime_record_if_owner(cfg: Config, record: RuntimeRecord) -> bool:
     return True
 
 
+def _stat_identity(st: os.stat_result) -> tuple[int, int, int]:
+    return (st.st_dev, st.st_ino, st.st_mtime_ns)
+
+
+def remove_stale_runtime_record(
+    cfg: Config,
+    expected_stat: os.stat_result | None,
+    expected_instance_id: str | None,
+) -> bool:
+    """Unlink a stale/corrupt `locks/web.runtime.json` only if it has not been replaced."""
+    path = runtime_record_path(cfg)
+    try:
+        current_stat = os.lstat(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    if expected_stat is None or _stat_identity(current_stat) != _stat_identity(expected_stat):
+        return False
+    if expected_instance_id is not None:
+        current = read_runtime_record(cfg)
+        if current is None or current.instance_id != expected_instance_id:
+            return False
+    try:
+        path.unlink()
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
 def remove_runtime_record(cfg: Config, instance_id: str) -> bool:
     """Remove `locks/web.runtime.json` only if its `instance_id` matches."""
     current = read_runtime_record(cfg)
@@ -290,11 +322,13 @@ class RuntimeHeartbeat:
         *,
         interval_seconds: float = HEARTBEAT_INTERVAL_SECONDS,
         on_tick: Callable[[], None] | None = None,
+        on_ownership_lost: Callable[[], None] | None = None,
     ) -> None:
         self._cfg = cfg
         self._record = record
         self._interval = max(0.1, interval_seconds)
         self._on_tick = on_tick
+        self._on_ownership_lost = on_ownership_lost
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -321,11 +355,16 @@ class RuntimeHeartbeat:
                 log.warning("Could not refresh runtime heartbeat: %s", exc)
             else:
                 if not wrote:
-                    log.warning(
+                    log.critical(
                         "Runtime record %s was replaced by another instance; stopping heartbeat.",
                         runtime_record_path(self._cfg),
                     )
                     self._stop_event.set()
+                    if self._on_ownership_lost is not None:
+                        try:
+                            self._on_ownership_lost()
+                        except Exception as exc:  # noqa: BLE001
+                            log.warning("Runtime heartbeat ownership-loss hook failed: %s", exc)
                     return
             if self._on_tick is not None:
                 try:

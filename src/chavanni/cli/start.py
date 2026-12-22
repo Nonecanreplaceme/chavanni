@@ -13,6 +13,7 @@ import logging
 import os
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -41,6 +42,7 @@ from chavanni.web.runtime_state import (
     instance_id_hash,
     read_runtime_record,
     remove_runtime_record,
+    remove_stale_runtime_record,
     runtime_record_path,
     write_runtime_record,
     write_runtime_record_if_owner,
@@ -393,6 +395,11 @@ def run_start_command(
     lock = WebProcessLock.acquire(cfg)
     if lock is None:
         record = read_runtime_record(cfg)
+        if record is None:
+            deadline = time.monotonic() + 0.5
+            while record is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+                record = read_runtime_record(cfg)
         if record is not None and record.mode == "start":
             if record.status == "starting":
                 record = _wait_for_ready_record(cfg, record)
@@ -420,6 +427,11 @@ def run_start_command(
     heartbeat: RuntimeHeartbeat | None = None
     sockets: list[socket.socket] = []
     try:
+        rt_path = runtime_record_path(cfg)
+        try:
+            snap_stat: os.stat_result | None = os.lstat(rt_path)
+        except FileNotFoundError:
+            snap_stat = None
         existing = read_runtime_record(cfg)
         if existing is not None and detect_live_cross_host_owner(cfg, existing):
             raise StartError(
@@ -427,10 +439,15 @@ def run_start_command(
                 f"({existing.hostname}, mode={existing.mode}). Stop it before running "
                 "`chavanni start`."
             )
-        rt_path = runtime_record_path(cfg)
-        if existing is not None or os.path.lexists(rt_path):
-            with contextlib.suppress(OSError):
-                rt_path.unlink(missing_ok=True)
+        if existing is not None or snap_stat is not None:
+            if not remove_stale_runtime_record(
+                cfg,
+                snap_stat,
+                existing.instance_id if existing is not None else None,
+            ):
+                raise StartError(
+                    "Another Chavanni process just claimed this data folder. Try again in a moment."
+                )
 
         instance_id = secrets.token_hex(16)
         now_iso = datetime.now(UTC).isoformat()
@@ -452,10 +469,18 @@ def run_start_command(
                 "Another Chavanni process just claimed this data folder. Try again in a moment."
             ) from exc
 
+        def _on_ownership_lost() -> None:
+            log.critical(
+                "Runtime record %s was claimed by another Chavanni instance; shutting down.",
+                rt_path,
+            )
+            os.kill(os.getpid(), signal.SIGTERM)
+
         heartbeat = RuntimeHeartbeat(
             cfg,
             initial_record,
             on_tick=lambda: sweep_handoff_files(cfg.locks_dir, max_age_seconds=90.0),
+            on_ownership_lost=_on_ownership_lost,
         )
         heartbeat.start()
 

@@ -55,6 +55,7 @@ from chavanni.web.runtime_state import (
     RuntimeRecord,
     WebProcessLock,
     read_runtime_record,
+    remove_stale_runtime_record,
     runtime_record_path,
     write_runtime_record,
     write_runtime_record_if_owner,
@@ -64,6 +65,16 @@ verify_running_start_instance = start_cli.verify_running_start_instance
 
 ORIGIN_FORM = {"content-type": "application/x-www-form-urlencoded"}
 ORIGIN_JSON = {"content-type": "application/json"}
+
+
+@pytest.fixture(autouse=True)
+def _fake_spa_static_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Provide a self-contained fake frontend build so tests pass on clean CI checkouts."""
+    static_dir = tmp_path / "_fake_static"
+    static_dir.mkdir(parents=True, exist_ok=True)
+    (static_dir / "index.html").write_text("<!doctype html><html></html>\n", encoding="utf-8")
+    monkeypatch.setattr(start_cli.spa, "STATIC_DIR", static_dir)
+    return static_dir
 
 
 def _mode(path: Path) -> int:
@@ -860,7 +871,10 @@ def test_start_mode_allows_removing_last_local_passkey_but_protects_last_web_pas
 
 
 def test_start_refuses_host_sample_missing_frontend_and_headless_before_touching_db(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    _fake_spa_static_dir: Path,
 ) -> None:
     def fresh_env(name: str) -> tuple[Path, Path]:
         data = tmp_path / name / "data"
@@ -886,7 +900,6 @@ def test_start_refuses_host_sample_missing_frontend_and_headless_before_touching
     assert not data.exists() and not config.exists()
 
     data, config = fresh_env("frontend")
-    real_static = start_cli.spa.STATIC_DIR
     monkeypatch.setattr(start_cli.spa, "STATIC_DIR", tmp_path / "missing-static")
     with pytest.raises(SystemExit) as exc:
         cli_main.main(["start", "--no-browser"])
@@ -895,7 +908,7 @@ def test_start_refuses_host_sample_missing_frontend_and_headless_before_touching
     assert "Built frontend assets are missing" in err
     assert not data.exists() and not config.exists()
 
-    monkeypatch.setattr(start_cli.spa, "STATIC_DIR", real_static)
+    monkeypatch.setattr(start_cli.spa, "STATIC_DIR", _fake_spa_static_dir)
     data, config = fresh_env("headless")
     monkeypatch.setattr(start_cli, "has_gui_session", lambda: False)
     with pytest.raises(SystemExit) as exc:
@@ -950,7 +963,10 @@ def test_start_is_an_allowed_upgrade_command_with_checked_pre_migration_backup(
 
 
 def test_start_reopen_against_live_start_instance_mints_handoff_without_migrating_or_second_server(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    _fake_spa_static_dir: Path,
 ) -> None:
     data = tmp_path / "data"
     config = tmp_path / "config"
@@ -962,12 +978,15 @@ def test_start_reopen_against_live_start_instance_mints_handoff_without_migratin
     env = dict(os.environ)
     env["CHAVANNI_DATA_DIR"] = str(data)
     env["CHAVANNI_CONFIG_DIR"] = str(config)
+    child_code = (
+        "import pathlib; "
+        "from chavanni.web.routes import spa; "
+        f"spa.STATIC_DIR = pathlib.Path({str(_fake_spa_static_dir)!r}); "
+        "from chavanni.cli.main import main; "
+        "main(['start', '--no-browser'])"
+    )
     proc = subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            "from chavanni.cli.main import main; main(['start', '--no-browser'])",
-        ],
+        [sys.executable, "-c", child_code],
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -1513,12 +1532,19 @@ def test_heartbeat_respects_owner_replacement_and_sweeps_stale_handoffs(
     os.utime(stale_handoff, (old_ts, old_ts))
 
     tick_done = threading.Event()
+    ownership_lost = threading.Event()
 
     def _on_tick() -> None:
         web_auth.sweep_handoff_files(cfg.locks_dir, max_age_seconds=90.0)
         tick_done.set()
 
-    hb = RuntimeHeartbeat(cfg, owner_a, interval_seconds=0.1, on_tick=_on_tick)
+    hb = RuntimeHeartbeat(
+        cfg,
+        owner_a,
+        interval_seconds=0.1,
+        on_tick=_on_tick,
+        on_ownership_lost=ownership_lost.set,
+    )
     hb.start()
     try:
         assert tick_done.wait(3.0), "heartbeat tick did not fire"
@@ -1530,7 +1556,8 @@ def test_heartbeat_respects_owner_replacement_and_sweeps_stale_handoffs(
         assert write_runtime_record_if_owner(cfg, owner_a) is False
         assert read_runtime_record(cfg) == owner_b
 
-        # Wait for the next heartbeat tick; owner_a's heartbeat must stop itself without clobbering owner_b.
+        # Wait for the next heartbeat tick; owner_a's heartbeat must stop itself and signal loss.
+        assert ownership_lost.wait(3.0), "on_ownership_lost hook did not fire"
         deadline = time.monotonic() + 3.0
         while hb._thread is not None and hb._thread.is_alive() and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -1540,7 +1567,38 @@ def test_heartbeat_respects_owner_replacement_and_sweeps_stale_handoffs(
         hb.stop()
 
 
-def test_complete_authentication_refuses_concurrently_deleted_passkey_without_minting_session(
+def test_remove_stale_runtime_record_refuses_to_unlink_replaced_file(
+    tmp_path: Path,
+) -> None:
+    cfg = _cfg(tmp_path)
+    now = datetime.now(UTC).isoformat()
+    stale = RuntimeRecord(
+        mode="start",
+        status="ready",
+        pid=1111,
+        host=LOCAL_START_HOST,
+        port=8765,
+        hostname="old-host",
+        started_at=now,
+        updated_at=now,
+        instance_id="stale-owner",
+    )
+    fresh = replace(stale, hostname="new-host", instance_id="fresh-owner")
+    write_runtime_record(cfg, stale, exclusive=True)
+    snap_stat = os.lstat(runtime_record_path(cfg))
+
+    # Another host replaces the runtime record before we unlink the stale one.
+    write_runtime_record(cfg, fresh, exclusive=False)
+    assert remove_stale_runtime_record(cfg, snap_stat, stale.instance_id) is False
+    assert read_runtime_record(cfg) == fresh
+
+    # With a matching snapshot and instance_id, removal succeeds.
+    fresh_stat = os.lstat(runtime_record_path(cfg))
+    assert remove_stale_runtime_record(cfg, fresh_stat, fresh.instance_id) is True
+    assert read_runtime_record(cfg) is None
+
+
+def test_complete_authentication_refuses_concurrently_deleted_passkey_even_on_rowid_reuse(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import base64
@@ -1549,25 +1607,43 @@ def test_complete_authentication_refuses_concurrently_deleted_passkey_without_mi
     conn = connect_rw(cfg.db_path)
     try:
         with write_tx(conn):
-            conn.execute(
+            cur = conn.execute(
                 "INSERT INTO webauthn_credentials "
                 "(credential_id, public_key, label, created_at, rp_id) VALUES (?, ?, ?, ?, ?)",
                 (b"race-cred", b"race-pk", "Race Key", "2026-01-01T00:00:00+00:00", "localhost"),
             )
+            reused_id = int(cur.lastrowid)
     finally:
         conn.close()
 
-    def _verify_and_concurrently_delete(**_kwargs: Any) -> SimpleNamespace:
-        # Simulate another request revoking this passkey while WebAuthn verification is running.
+    def _verify_and_concurrently_delete_and_reuse_rowid(**_kwargs: Any) -> SimpleNamespace:
+        # Simulate revoking the passkey and another passkey reusing the exact same SQLite rowid.
         c2 = connect_rw(cfg.db_path)
         try:
             with write_tx(c2):
-                c2.execute("DELETE FROM webauthn_credentials WHERE credential_id = ?", (b"race-cred",))
+                c2.execute("DELETE FROM webauthn_credentials WHERE id = ?", (reused_id,))
+                c2.execute(
+                    "INSERT INTO webauthn_credentials "
+                    "(id, credential_id, public_key, label, created_at, rp_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        reused_id,
+                        b"new-cred",
+                        b"new-pk",
+                        "Replacement Key",
+                        "2026-01-02T00:00:00+00:00",
+                        "localhost",
+                    ),
+                )
         finally:
             c2.close()
-        return SimpleNamespace(new_sign_count=1)
+        return SimpleNamespace(new_sign_count=7)
 
-    monkeypatch.setattr(web_auth, "verify_authentication_response", _verify_and_concurrently_delete)
+    monkeypatch.setattr(
+        web_auth,
+        "verify_authentication_response",
+        _verify_and_concurrently_delete_and_reuse_rowid,
+    )
 
     app = create_app(cfg, launch_mode="web")
     client = TestClient(app, base_url="https://localhost")
@@ -1585,6 +1661,18 @@ def test_complete_authentication_refuses_concurrently_deleted_passkey_without_mi
     assert res.status_code == 401
     assert "set-cookie" not in {k.lower() for k in res.headers}
     assert _session_count(cfg) == 0
+
+    conn = connect_rw(cfg.db_path)
+    try:
+        row = conn.execute(
+            "SELECT credential_id, sign_count, last_used_at FROM webauthn_credentials WHERE id = ?",
+            (reused_id,),
+        ).fetchone()
+        assert bytes(row["credential_id"]) == b"new-cred"
+        assert row["sign_count"] == 0
+        assert row["last_used_at"] is None
+    finally:
+        conn.close()
 
 
 def test_log_file_preserves_parent_dir_permissions_while_securing_file(
@@ -1647,6 +1735,22 @@ def test_delete_passkey_refuses_sole_credential_for_server_rp_even_when_localhos
     assert res_lh.status_code == 400
     assert "only passkey for this server address" in res_lh.json()["detail"]
 
+    # A legacy rp_id IS NULL credential must NOT allow deleting the sole chavanni.example.com key.
+    conn = connect_rw(cfg.db_path)
+    try:
+        with write_tx(conn):
+            conn.execute(
+                "INSERT INTO webauthn_credentials "
+                "(credential_id, public_key, label, created_at, rp_id) VALUES (?, ?, ?, ?, ?)",
+                (b"legacy-null-cred", b"pk-null", "Legacy Null", "2026-01-01T00:00:00+00:00", None),
+            )
+    finally:
+        conn.close()
+
+    res_with_null = client.delete(f"/api/settings/passkeys/{example_id}", headers=origin_headers)
+    assert res_with_null.status_code == 400
+    assert "only passkey for this server address" in res_with_null.json()["detail"]
+
 
 def test_browser_launch_failure_prints_stderr_recovery_guidance(
     tmp_path: Path,
@@ -1662,3 +1766,41 @@ def test_browser_launch_failure_prints_stderr_recovery_guidance(
     assert "Warning: could not open your browser automatically." in err
     assert url in err
     assert "chavanni start" in err
+
+
+def test_start_reopen_waits_briefly_for_runtime_record_after_lock_acquired(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cfg = _cfg(tmp_path)
+    lock = WebProcessLock.acquire(cfg)
+    assert lock is not None
+    now = datetime.now(UTC).isoformat()
+    record = RuntimeRecord(
+        mode="start",
+        status="ready",
+        pid=os.getpid(),
+        host=LOCAL_START_HOST,
+        port=9241,
+        hostname=socket.gethostname(),
+        started_at=now,
+        updated_at=now,
+        instance_id="delayed-start-instance",
+    )
+
+    def _delayed_write() -> None:
+        time.sleep(0.15)
+        write_runtime_record(cfg, record, exclusive=True)
+
+    writer = threading.Thread(target=_delayed_write, daemon=True)
+    monkeypatch.setattr(start_cli, "verify_running_start_instance", lambda rec, cfg=None: rec == record)
+    try:
+        writer.start()
+        rc = start_cli.run_start_command(cfg, no_browser=True)
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert f"Chavanni is already running at http://{LOCAL_START_HOST}:9241" in out
+    finally:
+        writer.join(timeout=2.0)
+        lock.release()

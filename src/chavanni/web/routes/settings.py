@@ -559,7 +559,7 @@ def delete_passkey(
             if target_rp is not None:
                 rp_cnt = int(
                     conn.execute(
-                        "SELECT count(*) FROM webauthn_credentials WHERE rp_id = ? OR rp_id IS NULL",
+                        "SELECT count(*) FROM webauthn_credentials WHERE rp_id = ?",
                         (target_rp,),
                     ).fetchone()[0]
                 )

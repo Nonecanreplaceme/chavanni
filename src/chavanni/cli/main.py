@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import getpass
 import json
+import logging
 import math
 import os
 import secrets
+import signal
 import socket
 import sqlite3
 import sys
@@ -77,9 +78,12 @@ from chavanni.web.runtime_state import (
     detect_live_cross_host_owner,
     read_runtime_record,
     remove_runtime_record,
+    remove_stale_runtime_record,
     runtime_record_path,
     write_runtime_record,
 )
+
+log = logging.getLogger(__name__)
 
 
 def _port_number(value: str) -> int:
@@ -800,6 +804,11 @@ def _run_command(
         instance_id: str | None = None
         heartbeat: RuntimeHeartbeat | None = None
         try:
+            rt_path = runtime_record_path(cfg)
+            try:
+                snap_stat: os.stat_result | None = os.lstat(rt_path)
+            except FileNotFoundError:
+                snap_stat = None
             existing = read_runtime_record(cfg)
             if existing is not None and detect_live_cross_host_owner(cfg, existing):
                 print(
@@ -809,10 +818,18 @@ def _run_command(
                     file=sys.stderr,
                 )
                 raise SystemExit(1)
-            rt_path = runtime_record_path(cfg)
-            if existing is not None or os.path.lexists(rt_path):
-                with contextlib.suppress(OSError):
-                    rt_path.unlink(missing_ok=True)
+            if existing is not None or snap_stat is not None:
+                if not remove_stale_runtime_record(
+                    cfg,
+                    snap_stat,
+                    existing.instance_id if existing is not None else None,
+                ):
+                    print(
+                        "Error: Another Chavanni web server just claimed this data folder. Run "
+                        "only one web server process per data folder.",
+                        file=sys.stderr,
+                    )
+                    raise SystemExit(1)
             instance_id = secrets.token_hex(16)
             now_iso = datetime.now(UTC).isoformat()
             initial_record = RuntimeRecord(
@@ -835,7 +852,19 @@ def _run_command(
                     file=sys.stderr,
                 )
                 raise SystemExit(1) from None
-            heartbeat = RuntimeHeartbeat(cfg, initial_record)
+
+            def _on_ownership_lost() -> None:
+                log.critical(
+                    "Runtime record %s was claimed by another Chavanni instance; shutting down.",
+                    rt_path,
+                )
+                os.kill(os.getpid(), signal.SIGTERM)
+
+            heartbeat = RuntimeHeartbeat(
+                cfg,
+                initial_record,
+                on_ownership_lost=_on_ownership_lost,
+            )
             heartbeat.start()
             migrate(cfg.db_path)
             app = create_app(
