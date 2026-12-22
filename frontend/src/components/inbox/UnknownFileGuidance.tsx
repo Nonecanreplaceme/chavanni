@@ -12,7 +12,9 @@ export const UnknownFileGuidance: React.FC<{
       className="p-3 rounded-[2px] border border-[var(--cv-warning)] bg-[var(--cv-warning-soft)] text-[12px] space-y-2"
     >
       <div className="font-semibold text-[var(--cv-warning)]">
-        {info.brand
+        {info.matched_recipe
+          ? `Matched ${info.matched_recipe.name}, needs a couple more answers.`
+          : info.brand
           ? `This looks like a ${info.brand} export (${info.file_kind_label}).`
           : info.file_kind === "damaged_pdf"
             ? "This PDF looks damaged or incomplete."
@@ -55,7 +57,11 @@ export const UnknownFileGuidance: React.FC<{
       )}
       {info.mapping_missing && info.mapping_missing.length > 0 && (
         <div>
-          <div className="font-semibold">Saved mapping still needs answers</div>
+          <div className="font-semibold">
+            {info.matched_recipe
+              ? `${info.matched_recipe.name} still needs answers`
+              : "Saved mapping still needs answers"}
+          </div>
           <ul className="list-disc pl-5 space-y-0.5 text-[var(--cv-ink-muted)]">
             {info.mapping_missing.map((m, idx) => (
               <li key={idx}>{m}</li>

@@ -146,6 +146,7 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
         "mapping_json",
         "created_at",
     ),
+    "broker_recipes.csv": ("id", "toml_text", "created_at"),
     "ledger_events.csv": EVENT_COLUMNS,
     "statement_snapshots.csv": (
         "id",
@@ -253,6 +254,7 @@ EXPORTED_TABLES = frozenset(
         "import_file_coverage",
         "skipped_conflicts",
         "column_mappings",
+        "broker_recipes",
         "ledger_events",
         "statement_snapshots",
         "statement_account_lists",

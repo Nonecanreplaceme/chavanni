@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import sqlite3
 from collections.abc import Mapping, Sequence
@@ -22,6 +23,9 @@ from chavanni.core.scheduler import SCHEDULED_JOBS, scheduler_setting_keys, vali
 if TYPE_CHECKING:
     from chavanni.core.config import Config
 
+DISABLED_BROKER_RECIPES_KEY = "disabled_broker_recipes"
+_RECIPE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
+
 DEFAULT_SETTINGS: dict[str, str] = {
     "mcp_http_enabled": "true",
     "staleness_cas_days": "35",
@@ -31,6 +35,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "staleness_chavanni_csv_days": "90",
     "staleness_mf_portfolios_days": "40",
     IGNORED_INSTRUMENTS_KEY: "[]",
+    DISABLED_BROKER_RECIPES_KEY: "[]",
     # When "false", feeds never send a request that names a held fund or ticker (mfapi.in per
     # scheme, Yahoo per ticker); only bulk files that are the same for everyone are downloaded.
     PER_HOLDING_LOOKUPS_KEY: "true",
@@ -144,6 +149,21 @@ def normalize_setting_value(key: str, value: object) -> str:
         if not isinstance(parsed_ign, list):
             raise ValueError("Setting 'ignored_instruments' must be a JSON array.")
         return json.dumps(parsed_ign)
+    if key == DISABLED_BROKER_RECIPES_KEY:
+        try:
+            parsed_disabled = json.loads(clean or "[]")
+        except json.JSONDecodeError as exc:
+            raise ValueError("Setting 'disabled_broker_recipes' must be a JSON array.") from exc
+        if not isinstance(parsed_disabled, list):
+            raise ValueError("Setting 'disabled_broker_recipes' must be a JSON array.")
+        slugs: set[str] = set()
+        for item in parsed_disabled:
+            if not isinstance(item, str) or not _RECIPE_SLUG_RE.fullmatch(item):
+                raise ValueError(
+                    "Setting 'disabled_broker_recipes' must contain valid recipe id strings."
+                )
+            slugs.add(item)
+        return json.dumps(sorted(slugs))
     if key == "backup_second_dir":
         if not clean:
             return ""

@@ -10,6 +10,22 @@ export type FreshnessChipDto = components["schemas"]["FreshnessChipDto"];
 export type ScheduledJobDto = components["schemas"]["ScheduledJobDto"];
 export type ColumnMappingPlan = components["schemas"]["ColumnMappingPlanDto"];
 export type SavedColumnMapping = components["schemas"]["SavedColumnMappingDto"];
+export type AppliedRecipe = components["schemas"]["AppliedRecipeDto"];
+export type BrokerRecipeDto = components["schemas"]["BrokerRecipeDto"];
+export type ContributeRecipeResponse = components["schemas"]["ContributeRecipeResponse"];
+
+export interface RecipeAmbiguousDetail {
+  code: "recipe_ambiguous";
+  message: string;
+  recipes: AppliedRecipe[];
+  can_match_columns?: boolean;
+}
+
+export interface ContributedFormatContext {
+  importFileId: number;
+  fileName: string;
+  kind: string | null;
+}
 
 export type InboxSubTab = "upload" | "history" | "jobs";
 
@@ -31,6 +47,8 @@ export interface UnknownFileDetail {
   recommended_downloads: SupportedFormatDetail[];
   can_match_columns?: boolean;
   mapping_missing?: string[];
+  matched_recipe?: AppliedRecipe | null;
+  recipe_mapping?: Record<string, unknown> | null;
 }
 
 export interface ColumnMappingSuggestedDetail {
@@ -88,6 +106,7 @@ export interface BatchItem {
   conflictResolutions: Record<number, string>;
   depositoryAnswers: Record<string, string>;
   commitResult: {
+    import_file_id?: number;
     already_imported?: boolean;
     inserted_events: number;
     skipped_duplicates: number;
@@ -100,6 +119,10 @@ export interface BatchItem {
   rereadPassword?: string;
   unknownFile?: UnknownFileDetail | null;
   mappingOffer?: ColumnMappingSuggestedDetail | null;
+  recipeAmbiguous?: RecipeAmbiguousDetail | null;
+  /** Explicit provenance for column-mapped previews so PAN re-previews keep recipe_id vs manual mapping. */
+  mappingSource?: "recipe" | "manual" | null;
+  recipeId?: string | null;
   /** The column mapping used for this file, so a PAN change previews it again (issue #40). */
   mapping?: Record<string, unknown> | null;
   /** The app state number this preview answer was made for; Commit needs it to match. */
@@ -264,6 +287,7 @@ export interface InboxPageProps {
     confirmLostEdits?: boolean,
     skipRefresh?: boolean
   ) => Promise<{
+    import_file_id?: number;
     already_imported?: boolean;
     inserted_events: number;
     skipped_duplicates: number;

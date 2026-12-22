@@ -36,6 +36,18 @@ class ColumnMappingSuggestedError(IngestionError):
     """Refusal where the app should also offer Match the columns yourself."""
 
 
+class RecipeAmbiguousError(IngestionError):
+    """Multiple enabled broker recipes match the file's exact heading signature."""
+
+    def __init__(self, candidates: list[Any]) -> None:
+        self.candidates = list(candidates)
+        names = ", ".join(getattr(c, "name", str(c)) for c in self.candidates)
+        super().__init__(
+            f"More than one enabled broker recipe matches this file's columns ({names}). "
+            "Choose which recipe to use, or match the columns yourself."
+        )
+
+
 class ChildBusyError(IngestionError):
     """Another PDF/Excel read still holds the child slot after waiting."""
 
@@ -171,6 +183,18 @@ class ParsedSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class AppliedRecipe:
+    """Provenance for a broker recipe that parsed a statement (issue #211)."""
+
+    id: str
+    name: str
+    broker: str
+    report_name: str
+    status: str  # confirmed | community | unverified
+    source: str  # bundled | user
+
+
+@dataclass(frozen=True, slots=True)
 class ParsedStatement:
     source_kind: str
     parser_version: str
@@ -181,6 +205,7 @@ class ParsedStatement:
     warnings: list[str] = field(default_factory=list)
     # The column mapping used for a mapped CSV/XLSX file (issue #40), never row contents.
     column_mapping: dict[str, Any] | None = None
+    recipe: AppliedRecipe | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,6 +349,7 @@ class ImportPreview:
     # The column mapping used for this file, saved with the import (issue #40).
     column_mapping: dict[str, Any] | None = None
     used_saved_mapping: bool = False
+    recipe: AppliedRecipe | None = None
     # Re-read: the account ids saved with the commit, pinned while no new choice is made.
     account_pins: dict[str, int] = field(default_factory=dict)
     # The newest ledger event this preview has seen. A commit refuses when a later one may be the

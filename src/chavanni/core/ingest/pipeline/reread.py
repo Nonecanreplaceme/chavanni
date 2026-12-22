@@ -62,6 +62,7 @@ _FINGERPRINT_TABLES = (
     "saved_records",
     "skipped_conflicts",
     "column_mappings",
+    "broker_recipes",
     "statement_snapshots",
     "statement_account_lists",
     "corporate_actions",
@@ -791,6 +792,25 @@ def reread_import_preview(
             account_pins=account_pins or None,
             fd_instrument_pins=fd_instrument_pins or None,
         )
+        if (
+            isinstance(saved_mapping, dict)
+            and saved_mapping.get("used_recipe")
+            and isinstance(preview.column_mapping, dict)
+        ):
+            preview.column_mapping = {
+                **preview.column_mapping,
+                "used_recipe": True,
+                **(
+                    {"recipe_id": saved_mapping["recipe_id"]}
+                    if saved_mapping.get("recipe_id")
+                    else {}
+                ),
+                **(
+                    {"recipe_name": saved_mapping["recipe_name"]}
+                    if saved_mapping.get("recipe_name")
+                    else {}
+                ),
+            }
         account_keys = {acc.account_key for acc in preview.accounts}
         matched_confirmations = {
             k: v for k, v in merged_confirmations.items() if k in account_keys
