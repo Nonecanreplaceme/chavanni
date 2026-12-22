@@ -50,7 +50,7 @@ from chavanni.web.runtime_state import (
     WebProcessLock,
     read_runtime_record,
     remove_runtime_record,
-    write_runtime_record,
+    write_runtime_record_if_owner,
 )
 from chavanni.web.security_headers import (
     RejectPanQueryMiddleware,
@@ -182,6 +182,7 @@ def create_app(
     held_web_lock: WebProcessLock | None = None,
     instance_id: str | None = None,
     runtime_port: int | None = None,
+    heartbeat: RuntimeHeartbeat | None = None,
     job_shutdown_timeout: float = 15.0,
     scheduler_poll_seconds: float = 20.0,
 ) -> FastAPI:
@@ -227,7 +228,7 @@ def create_app(
                 )
 
         effective_instance_id = _app.state.instance_id
-        heartbeat: RuntimeHeartbeat | None = None
+        active_heartbeat: RuntimeHeartbeat | None = heartbeat
         sched_stop: threading.Event | None = None
         sched_thread: threading.Thread | None = None
 
@@ -258,7 +259,7 @@ def create_app(
                     updated_at=now_iso,
                     instance_id=effective_instance_id,
                 )
-                write_runtime_record(cfg, runtime_record, exclusive=False)
+                write_runtime_record_if_owner(cfg, runtime_record)
             elif held_web_lock is not None and effective_instance_id:
                 existing = read_runtime_record(cfg)
                 if existing is not None and existing.instance_id == effective_instance_id:
@@ -274,11 +275,22 @@ def create_app(
                         updated_at=now_iso,
                         instance_id=existing.instance_id,
                     )
-                    write_runtime_record(cfg, runtime_record, exclusive=False)
+                    write_runtime_record_if_owner(cfg, runtime_record)
 
             if runtime_record is not None:
-                heartbeat = RuntimeHeartbeat(cfg, runtime_record)
-                heartbeat.start()
+                if active_heartbeat is not None:
+                    active_heartbeat.update_record(runtime_record)
+                    active_heartbeat.start()
+                else:
+                    on_tick = (
+                        (lambda: sweep_handoff_files(cfg.locks_dir, max_age_seconds=90.0))
+                        if launch_mode == "start"
+                        else None
+                    )
+                    active_heartbeat = RuntimeHeartbeat(
+                        cfg, runtime_record, on_tick=on_tick
+                    )
+                    active_heartbeat.start()
 
             if run_scheduler:
                 from chavanni.core.scheduler import run_scheduler_loop
@@ -320,8 +332,8 @@ def create_app(
             sweep_handoff_files(cfg.locks_dir, remove_all=True)
             data_mode.close()
             _app.state.ledger_cache.close()
-            if heartbeat is not None:
-                heartbeat.stop()
+            if active_heartbeat is not None:
+                active_heartbeat.stop()
             if effective_instance_id:
                 remove_runtime_record(cfg, effective_instance_id)
             lock.release()

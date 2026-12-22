@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import fcntl
 import hashlib
 import http.client
@@ -11,6 +13,7 @@ import os
 import secrets
 import socket
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -158,6 +161,17 @@ def _write_all_and_sync(fd: int, payload: bytes) -> None:
     os.fsync(fd)
 
 
+_LINK_UNSUPPORTED_ERRNOS = frozenset(
+    {
+        errno.EPERM,
+        errno.EXDEV,
+        errno.EMLINK,
+        errno.ENOSYS,
+        getattr(errno, "EOPNOTSUPP", errno.EPERM),
+    }
+)
+
+
 def write_runtime_record(
     cfg: Config, record: RuntimeRecord, *, exclusive: bool = False
 ) -> None:
@@ -165,14 +179,6 @@ def write_runtime_record(
     ensure_private_dir(cfg.locks_dir)
     path = runtime_record_path(cfg)
     payload = (json.dumps(record.to_dict(), indent=2, sort_keys=True) + "\n").encode("utf-8")
-    if exclusive:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, PRIVATE_FILE_MODE)
-        try:
-            _write_all_and_sync(fd, payload)
-        finally:
-            os.close(fd)
-        return
-
     tmp = cfg.locks_dir / f".{WEB_RUNTIME_FILENAME}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, PRIVATE_FILE_MODE)
     try:
@@ -180,13 +186,43 @@ def write_runtime_record(
             _write_all_and_sync(fd, payload)
         finally:
             os.close(fd)
+
+        if exclusive:
+            try:
+                os.link(tmp, path)
+                return
+            except FileExistsError:
+                raise
+            except OSError as exc:
+                if exc.errno not in _LINK_UNSUPPORTED_ERRNOS:
+                    raise
+                # Fallback for filesystems that do not support hard links.
+                direct_fd = os.open(
+                    path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, PRIVATE_FILE_MODE
+                )
+                try:
+                    _write_all_and_sync(direct_fd, payload)
+                except BaseException:
+                    with contextlib.suppress(OSError):
+                        path.unlink(missing_ok=True)
+                    raise
+                finally:
+                    os.close(direct_fd)
+                return
+
         os.replace(tmp, path)
-    except BaseException:
-        try:
+    finally:
+        with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
+
+
+def write_runtime_record_if_owner(cfg: Config, record: RuntimeRecord) -> bool:
+    """Atomically update `locks/web.runtime.json` only if no other instance replaced it."""
+    current = read_runtime_record(cfg)
+    if current is not None and current.instance_id != record.instance_id:
+        return False
+    write_runtime_record(cfg, record, exclusive=False)
+    return True
 
 
 def remove_runtime_record(cfg: Config, instance_id: str) -> bool:
@@ -253,10 +289,12 @@ class RuntimeHeartbeat:
         record: RuntimeRecord,
         *,
         interval_seconds: float = HEARTBEAT_INTERVAL_SECONDS,
+        on_tick: Callable[[], None] | None = None,
     ) -> None:
         self._cfg = cfg
         self._record = record
         self._interval = max(0.1, interval_seconds)
+        self._on_tick = on_tick
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -278,9 +316,22 @@ class RuntimeHeartbeat:
                 rec = replace(self._record, updated_at=datetime.now(UTC).isoformat())
                 self._record = rec
             try:
-                write_runtime_record(self._cfg, rec, exclusive=False)
+                wrote = write_runtime_record_if_owner(self._cfg, rec)
             except OSError as exc:
                 log.warning("Could not refresh runtime heartbeat: %s", exc)
+            else:
+                if not wrote:
+                    log.warning(
+                        "Runtime record %s was replaced by another instance; stopping heartbeat.",
+                        runtime_record_path(self._cfg),
+                    )
+                    self._stop_event.set()
+                    return
+            if self._on_tick is not None:
+                try:
+                    self._on_tick()
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("Runtime heartbeat tick hook failed: %s", exc)
 
     def stop(self, timeout: float = 2.0) -> None:
         self._stop_event.set()

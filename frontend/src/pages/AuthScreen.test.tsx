@@ -15,6 +15,9 @@ describe("AuthScreen", () => {
 
     expect(screen.getByRole("heading", { name: "Sign in to Chavanni" })).toBeTruthy();
     expect(screen.getAllByText("chavanni start").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Local-first & private/)).toBeTruthy();
+    expect(screen.queryByText(/Passkey protected/)).toBeNull();
+    expect(screen.getByText("uv run chavanni start")).toBeTruthy();
     expect(screen.queryByPlaceholderText(/bootstrap token/i)).toBeNull();
     expect(screen.queryByText(/auth bootstrap/i)).toBeNull();
     expect(screen.queryByText(/docker/i)).toBeNull();
@@ -36,6 +39,7 @@ describe("AuthScreen", () => {
     expect(screen.getByRole("button", { name: /Use 128-bit recovery key/i })).toBeTruthy();
     expect(screen.getByText("Or reopen Chavanni to sign in automatically")).toBeTruthy();
     expect(screen.getByText("chavanni start")).toBeTruthy();
+    expect(screen.getByText(/Passkey protected/)).toBeTruthy();
     expect(screen.queryByPlaceholderText(/bootstrap token/i)).toBeNull();
     expect(screen.queryByText(/auth bootstrap/i)).toBeNull();
     expect(screen.queryByText(/docker/i)).toBeNull();

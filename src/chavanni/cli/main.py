@@ -71,6 +71,7 @@ from chavanni.mcp.server import run_mcp_http, run_mcp_stdio
 from chavanni.web.app import create_app
 from chavanni.web.auth import create_session, issue_bootstrap_token
 from chavanni.web.runtime_state import (
+    RuntimeHeartbeat,
     RuntimeRecord,
     WebProcessLock,
     detect_live_cross_host_owner,
@@ -797,6 +798,7 @@ def _run_command(
             )
             raise SystemExit(1)
         instance_id: str | None = None
+        heartbeat: RuntimeHeartbeat | None = None
         try:
             existing = read_runtime_record(cfg)
             if existing is not None and detect_live_cross_host_owner(cfg, existing):
@@ -807,9 +809,10 @@ def _run_command(
                     file=sys.stderr,
                 )
                 raise SystemExit(1)
-            if existing is not None:
+            rt_path = runtime_record_path(cfg)
+            if existing is not None or os.path.lexists(rt_path):
                 with contextlib.suppress(OSError):
-                    runtime_record_path(cfg).unlink(missing_ok=True)
+                    rt_path.unlink(missing_ok=True)
             instance_id = secrets.token_hex(16)
             now_iso = datetime.now(UTC).isoformat()
             initial_record = RuntimeRecord(
@@ -832,6 +835,8 @@ def _run_command(
                     file=sys.stderr,
                 )
                 raise SystemExit(1) from None
+            heartbeat = RuntimeHeartbeat(cfg, initial_record)
+            heartbeat.start()
             migrate(cfg.db_path)
             app = create_app(
                 cfg,
@@ -840,6 +845,7 @@ def _run_command(
                 held_web_lock=lock,
                 instance_id=instance_id,
                 runtime_port=args.port,
+                heartbeat=heartbeat,
             )
             url = _browser_url(args.host, args.port)
             print(f"Chavanni web: open {url} in your browser", flush=True)
@@ -857,6 +863,8 @@ def _run_command(
                 log_config=uvicorn_log_config(localhost_startup_url=True),
             )
         finally:
+            if heartbeat is not None:
+                heartbeat.stop()
             if instance_id is not None:
                 remove_runtime_record(cfg, instance_id)
             lock.release()

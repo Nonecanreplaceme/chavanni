@@ -325,7 +325,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </div>
 
         <div className="relative z-10 text-[12px] text-[#a7a08f]">
-          Self-hosted · No telemetry · Passkey protected
+          Self-hosted · No telemetry ·{" "}
+          {launchMode === "start" && !hasPasskeys
+            ? "Local-first & private"
+            : "Passkey protected"}
         </div>
       </section>
 
@@ -485,6 +488,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       <span>{copiedStartCmd ? "Copied" : "Copy"}</span>
                     </button>
                   </div>
+                  <p className="text-[11px] text-[var(--cv-ink-muted)]">
+                    (or{" "}
+                    <code className="font-mono-code text-[var(--cv-ink)]">
+                      uv run chavanni start
+                    </code>{" "}
+                    for source installs)
+                  </p>
                 </div>
               </div>
             ) : (
@@ -493,8 +503,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <h2 className="text-[20px] font-semibold tracking-tight">Sign in to Chavanni</h2>
                   <p className="text-[13px] text-[var(--cv-ink-muted)] mt-1 leading-relaxed">
                     Run <code className="font-mono-code text-[var(--cv-ink)]">chavanni start</code>{" "}
-                    in your terminal (or open the Chavanni app) to sign in automatically — no token
-                    or passkey is needed.
+                    in your terminal (or{" "}
+                    <code className="font-mono-code text-[var(--cv-ink)]">
+                      uv run chavanni start
+                    </code>{" "}
+                    for source installs) to sign in automatically — no token or passkey is needed.
                   </p>
                 </div>
 

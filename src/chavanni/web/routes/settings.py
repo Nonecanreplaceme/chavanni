@@ -554,18 +554,35 @@ def delete_passkey(
         ).fetchone()
         if target is None:
             raise HTTPException(status_code=404, detail="Passkey not found.")
-        if target["rp_id"] != LOCAL_START_HOST:
-            web_cnt = int(
-                conn.execute(
-                    "SELECT count(*) FROM webauthn_credentials WHERE rp_id IS NULL OR rp_id != ?",
-                    (LOCAL_START_HOST,),
-                ).fetchone()[0]
-            )
-            if web_cnt <= 1:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Cannot delete your only passkey. Register a replacement passkey first.",
+        target_rp = target["rp_id"]
+        if target_rp != LOCAL_START_HOST:
+            if target_rp is not None:
+                rp_cnt = int(
+                    conn.execute(
+                        "SELECT count(*) FROM webauthn_credentials WHERE rp_id = ? OR rp_id IS NULL",
+                        (target_rp,),
+                    ).fetchone()[0]
                 )
+                if rp_cnt <= 1:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            "Cannot delete the only passkey for this server address. "
+                            "Register a replacement passkey first."
+                        ),
+                    )
+            else:
+                web_cnt = int(
+                    conn.execute(
+                        "SELECT count(*) FROM webauthn_credentials WHERE rp_id IS NULL OR rp_id != ?",
+                        (LOCAL_START_HOST,),
+                    ).fetchone()[0]
+                )
+                if web_cnt <= 1:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Cannot delete your only passkey. Register a replacement passkey first.",
+                    )
         conn.execute("DELETE FROM webauthn_credentials WHERE id = ?", (cred_id,))
         # Sessions do not record which passkey made them, and the passkey may have been removed
         # because the device holding it was lost: end every other session, keep this one.

@@ -31,9 +31,10 @@ from chavanni.core.db.migrate import migrate
 from chavanni.core.log_redaction import uvicorn_log_config
 from chavanni.core.permissions import PRIVATE_FILE_MODE, ensure_private_dir
 from chavanni.web.app import create_app
-from chavanni.web.auth import LOCAL_START_HOST, issue_start_signin_code
+from chavanni.web.auth import LOCAL_START_HOST, issue_start_signin_code, sweep_handoff_files
 from chavanni.web.routes import spa
 from chavanni.web.runtime_state import (
+    RuntimeHeartbeat,
     RuntimeRecord,
     WebProcessLock,
     detect_live_cross_host_owner,
@@ -42,6 +43,7 @@ from chavanni.web.runtime_state import (
     remove_runtime_record,
     runtime_record_path,
     write_runtime_record,
+    write_runtime_record_if_owner,
 )
 
 log = logging.getLogger(__name__)
@@ -291,6 +293,19 @@ def write_signin_handoff_file(
     return path
 
 
+def _launch_browser_cmd(cmd: list[str], *, wait_timeout: float = 0.5) -> bool:
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        rc = proc.wait(timeout=wait_timeout)
+    except subprocess.TimeoutExpired:
+        return True
+    return rc == 0
+
+
 def open_in_browser(path_or_url: Path | str) -> bool:
     """Open a local handoff HTML file or URL in the user's default desktop browser.
 
@@ -302,28 +317,13 @@ def open_in_browser(path_or_url: Path | str) -> bool:
     )
     try:
         if sys.platform == "darwin":
-            subprocess.Popen(
-                ["open", target_uri],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            return True
+            return _launch_browser_cmd(["open", target_uri])
         if sys.platform == "win32":
             return bool(webbrowser.open(target_uri))
         if shutil.which("xdg-open"):
-            subprocess.Popen(
-                ["xdg-open", target_uri],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            return True
+            return _launch_browser_cmd(["xdg-open", target_uri])
         if shutil.which("gio"):
-            subprocess.Popen(
-                ["gio", "open", target_uri],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            return True
+            return _launch_browser_cmd(["gio", "open", target_uri])
         return bool(webbrowser.open(target_uri))
     except OSError as exc:
         log.warning("Could not open browser for %s: %s", target_uri, exc)
@@ -364,7 +364,13 @@ def _mint_and_open_browser(cfg: Config, *, instance_id: str, url: str) -> None:
     handoff_path = write_signin_handoff_file(
         cfg.locks_dir, url, code, filename=handoff_name
     )
-    open_in_browser(handoff_path)
+    if not open_in_browser(handoff_path):
+        print(
+            f"Warning: could not open your browser automatically. Open {url} or re-run "
+            "`chavanni start` once a browser is available.",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def run_start_command(
@@ -411,6 +417,7 @@ def run_start_command(
         )
 
     instance_id: str | None = None
+    heartbeat: RuntimeHeartbeat | None = None
     sockets: list[socket.socket] = []
     try:
         existing = read_runtime_record(cfg)
@@ -420,9 +427,10 @@ def run_start_command(
                 f"({existing.hostname}, mode={existing.mode}). Stop it before running "
                 "`chavanni start`."
             )
-        if existing is not None:
+        rt_path = runtime_record_path(cfg)
+        if existing is not None or os.path.lexists(rt_path):
             with contextlib.suppress(OSError):
-                runtime_record_path(cfg).unlink(missing_ok=True)
+                rt_path.unlink(missing_ok=True)
 
         instance_id = secrets.token_hex(16)
         now_iso = datetime.now(UTC).isoformat()
@@ -444,6 +452,13 @@ def run_start_command(
                 "Another Chavanni process just claimed this data folder. Try again in a moment."
             ) from exc
 
+        heartbeat = RuntimeHeartbeat(
+            cfg,
+            initial_record,
+            on_tick=lambda: sweep_handoff_files(cfg.locks_dir, max_age_seconds=90.0),
+        )
+        heartbeat.start()
+
         migrate(cfg.db_path)
         chosen_port, sockets, fell_back = bind_loopback_sockets(port)
         if fell_back:
@@ -461,7 +476,8 @@ def run_start_command(
             port=chosen_port,
             updated_at=datetime.now(UTC).isoformat(),
         )
-        write_runtime_record(cfg, starting_record, exclusive=False)
+        write_runtime_record_if_owner(cfg, starting_record)
+        heartbeat.update_record(starting_record)
 
         app = create_app(
             start_cfg,
@@ -472,6 +488,7 @@ def run_start_command(
             held_web_lock=lock,
             instance_id=instance_id,
             runtime_port=chosen_port,
+            heartbeat=heartbeat,
         )
         uv_config = uvicorn.Config(
             app,
@@ -490,7 +507,8 @@ def run_start_command(
                 status="ready",
                 updated_at=datetime.now(UTC).isoformat(),
             )
-            write_runtime_record(cfg, ready_record, exclusive=False)
+            write_runtime_record_if_owner(cfg, ready_record)
+            heartbeat.update_record(ready_record)
             logging.getLogger("uvicorn.error").info(
                 "Uvicorn running on %s://%s:%d (Press CTRL+C to quit)",
                 "http",
@@ -502,9 +520,14 @@ def run_start_command(
                 _mint_and_open_browser(cfg, instance_id=instance_id, url=url)
 
         server = _StartUvicornServer(uv_config, on_ready=_on_ready)
-        asyncio.run(server.serve(sockets=sockets))
+        try:
+            asyncio.run(server.serve(sockets=sockets))
+        except KeyboardInterrupt:
+            pass
         return 0
     finally:
+        if heartbeat is not None:
+            heartbeat.stop()
         for sock in sockets:
             with contextlib.suppress(OSError):
                 sock.close()

@@ -16,6 +16,7 @@ from __future__ import annotations
 import codecs
 import copy
 import logging
+import os
 import re
 import string
 import unicodedata
@@ -661,11 +662,14 @@ def uvicorn_log_config(
             "host": display_host,
         }
     if log_file is not None:
-        from chavanni.core.permissions import ensure_private_dir, open_private_lock_file
+        from chavanni.core.permissions import PRIVATE_FILE_MODE
 
-        ensure_private_dir(log_file.parent)
-        with open_private_lock_file(log_file, "a"):
-            pass
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(log_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, PRIVATE_FILE_MODE)
+        try:
+            os.fchmod(fd, PRIVATE_FILE_MODE)
+        finally:
+            os.close(fd)
         handlers["chavanni_file"] = {
             "formatter": "default",
             "class": "logging.FileHandler",

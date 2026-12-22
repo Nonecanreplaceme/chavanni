@@ -51,11 +51,13 @@ from chavanni.web.auth import (
     session_cookie_name,
 )
 from chavanni.web.runtime_state import (
+    RuntimeHeartbeat,
     RuntimeRecord,
     WebProcessLock,
     read_runtime_record,
     runtime_record_path,
     write_runtime_record,
+    write_runtime_record_if_owner,
 )
 
 verify_running_start_instance = start_cli.verify_running_start_instance
@@ -1285,7 +1287,6 @@ def test_start_log_file_is_private_and_redacts_start_signin_codes(
     assert rc == 0
     assert log_file.is_file()
     assert _mode(log_file) == 0o600
-    assert _mode(log_file.parent) == 0o700
     text = log_file.read_text(encoding="utf-8")
     assert text.count("chvs_***") >= 2
     assert token not in text
@@ -1443,3 +1444,221 @@ def test_schema_one_ledger_archive_parses_and_imports_while_newer_schema_is_reje
     newer = _rewrite_manifest_schema_version(archive, "999")
     with pytest.raises(IngestionError, match="newer"):
         parse_ledger_export(newer)
+
+
+# --- Review regression tests -------------------------------------------------------------------
+
+
+def test_start_recovers_from_corrupt_or_empty_runtime_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _cfg(tmp_path)
+    rt_path = runtime_record_path(cfg)
+    rt_path.write_text("{truncated", encoding="utf-8")
+    assert read_runtime_record(cfg) is None
+
+    seen_records: list[RuntimeRecord | None] = []
+
+    class FakeServer:
+        def __init__(self, _uv_config: Any, *, on_ready: Any) -> None:
+            self._on_ready = on_ready
+
+        async def serve(self, *, sockets: list[socket.socket] | None = None) -> None:
+            self._on_ready()
+            seen_records.append(read_runtime_record(cfg))
+
+    monkeypatch.setattr(start_cli, "_StartUvicornServer", FakeServer)
+    monkeypatch.setattr(start_cli, "bind_loopback_sockets", lambda preferred=None: (9997, [], False))
+
+    rc = start_cli.run_start_command(cfg, no_browser=True)
+    assert rc == 0
+    assert len(seen_records) == 1
+    assert seen_records[0] is not None
+    assert seen_records[0].status == "ready"
+    assert seen_records[0].port == 9997
+    assert read_runtime_record(cfg) is None
+
+    # Empty (0-byte) leftover file also recovers cleanly.
+    rt_path.write_bytes(b"")
+    rc2 = start_cli.run_start_command(cfg, no_browser=True)
+    assert rc2 == 0
+    assert len(seen_records) == 2
+
+
+def test_heartbeat_respects_owner_replacement_and_sweeps_stale_handoffs(
+    tmp_path: Path,
+) -> None:
+    cfg = _cfg(tmp_path)
+    now = datetime.now(UTC).isoformat()
+    owner_a = RuntimeRecord(
+        mode="start",
+        status="ready",
+        pid=os.getpid(),
+        host=LOCAL_START_HOST,
+        port=8765,
+        hostname=socket.gethostname(),
+        started_at=now,
+        updated_at=now,
+        instance_id="owner-a",
+    )
+    owner_b = replace(owner_a, instance_id="owner-b", port=8766)
+    write_runtime_record(cfg, owner_a, exclusive=True)
+
+    # Create a stale (>90s) and a fresh handoff file.
+    stale_handoff = cfg.locks_dir / "signin-stale001.html"
+    fresh_handoff = cfg.locks_dir / "signin-fresh002.html"
+    stale_handoff.write_text("stale", encoding="utf-8")
+    fresh_handoff.write_text("fresh", encoding="utf-8")
+    old_ts = time.time() - 120.0
+    os.utime(stale_handoff, (old_ts, old_ts))
+
+    tick_done = threading.Event()
+
+    def _on_tick() -> None:
+        web_auth.sweep_handoff_files(cfg.locks_dir, max_age_seconds=90.0)
+        tick_done.set()
+
+    hb = RuntimeHeartbeat(cfg, owner_a, interval_seconds=0.1, on_tick=_on_tick)
+    hb.start()
+    try:
+        assert tick_done.wait(3.0), "heartbeat tick did not fire"
+        assert not stale_handoff.exists()
+        assert fresh_handoff.exists()
+
+        # Replace the runtime record with a new owner; owner_a must refuse to overwrite it.
+        write_runtime_record(cfg, owner_b, exclusive=False)
+        assert write_runtime_record_if_owner(cfg, owner_a) is False
+        assert read_runtime_record(cfg) == owner_b
+
+        # Wait for the next heartbeat tick; owner_a's heartbeat must stop itself without clobbering owner_b.
+        deadline = time.monotonic() + 3.0
+        while hb._thread is not None and hb._thread.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert hb._thread is None or not hb._thread.is_alive()
+        assert read_runtime_record(cfg) == owner_b
+    finally:
+        hb.stop()
+
+
+def test_complete_authentication_refuses_concurrently_deleted_passkey_without_minting_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import base64
+
+    cfg = _cfg(tmp_path)
+    conn = connect_rw(cfg.db_path)
+    try:
+        with write_tx(conn):
+            conn.execute(
+                "INSERT INTO webauthn_credentials "
+                "(credential_id, public_key, label, created_at, rp_id) VALUES (?, ?, ?, ?, ?)",
+                (b"race-cred", b"race-pk", "Race Key", "2026-01-01T00:00:00+00:00", "localhost"),
+            )
+    finally:
+        conn.close()
+
+    def _verify_and_concurrently_delete(**_kwargs: Any) -> SimpleNamespace:
+        # Simulate another request revoking this passkey while WebAuthn verification is running.
+        c2 = connect_rw(cfg.db_path)
+        try:
+            with write_tx(c2):
+                c2.execute("DELETE FROM webauthn_credentials WHERE credential_id = ?", (b"race-cred",))
+        finally:
+            c2.close()
+        return SimpleNamespace(new_sign_count=1)
+
+    monkeypatch.setattr(web_auth, "verify_authentication_response", _verify_and_concurrently_delete)
+
+    app = create_app(cfg, launch_mode="web")
+    client = TestClient(app, base_url="https://localhost")
+    opts = client.post("/api/auth/login/options", headers={"Origin": "https://localhost"})
+    assert opts.status_code == 200
+    raw_id = base64.urlsafe_b64encode(b"race-cred").rstrip(b"=").decode("ascii")
+    res = client.post(
+        "/api/auth/login/verify",
+        json={
+            "challenge_id": opts.json()["challenge_id"],
+            "credential": {"id": raw_id, "rawId": raw_id},
+        },
+        headers={"Origin": "https://localhost"},
+    )
+    assert res.status_code == 401
+    assert "set-cookie" not in {k.lower() for k in res.headers}
+    assert _session_count(cfg) == 0
+
+
+def test_log_file_preserves_parent_dir_permissions_while_securing_file(
+    tmp_path: Path,
+) -> None:
+    from chavanni.core.log_redaction import uvicorn_log_config
+
+    parent = tmp_path / "shared-logs"
+    parent.mkdir(mode=0o755)
+    os.chmod(parent, 0o755)
+    assert _mode(parent) == 0o755
+
+    log_file = parent / "chavanni.log"
+    uvicorn_log_config(log_file=log_file)
+    assert log_file.is_file()
+    assert _mode(log_file) == 0o600
+    assert _mode(parent) == 0o755
+
+
+def test_delete_passkey_refuses_sole_credential_for_server_rp_even_when_localhost_exists(
+    tmp_path: Path,
+) -> None:
+    cfg = _cfg(tmp_path)
+    port = 9240
+    app, start_cfg = _start_app(cfg, port=port, instance_id="rp-delete-instance")
+    conn = connect_rw(cfg.db_path)
+    try:
+        with write_tx(conn):
+            cur = conn.execute(
+                "INSERT INTO webauthn_credentials "
+                "(credential_id, public_key, label, created_at, rp_id) VALUES (?, ?, ?, ?, ?)",
+                (b"localhost-cred", b"pk-lh", "Localhost", "2026-01-01T00:00:00+00:00", "localhost"),
+            )
+            localhost_id = int(cur.lastrowid)
+            cur = conn.execute(
+                "INSERT INTO webauthn_credentials "
+                "(credential_id, public_key, label, created_at, rp_id) VALUES (?, ?, ?, ?, ?)",
+                (
+                    b"example-cred",
+                    b"pk-ex",
+                    "Example Server",
+                    "2026-01-01T00:00:00+00:00",
+                    "chavanni.example.com",
+                ),
+            )
+            example_id = int(cur.lastrowid)
+        session = create_session(conn, scope="full")
+    finally:
+        conn.close()
+
+    client = TestClient(app, base_url=f"http://{LOCAL_START_HOST}:{port}")
+    client.cookies.set(session_cookie_name(start_cfg), session.session_id)
+    origin_headers = {"Origin": f"http://{LOCAL_START_HOST}:{port}"}
+
+    res = client.delete(f"/api/settings/passkeys/{example_id}", headers=origin_headers)
+    assert res.status_code == 400
+    assert "only passkey for this server address" in res.json()["detail"]
+
+    res_lh = client.delete(f"/api/settings/passkeys/{localhost_id}", headers=origin_headers)
+    assert res_lh.status_code == 400
+    assert "only passkey for this server address" in res_lh.json()["detail"]
+
+
+def test_browser_launch_failure_prints_stderr_recovery_guidance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(start_cli, "open_in_browser", lambda _path: False)
+
+    url = f"http://{LOCAL_START_HOST}:8765"
+    start_cli._mint_and_open_browser(cfg, instance_id="launch-fail-instance", url=url)
+    err = capsys.readouterr().err
+    assert "Warning: could not open your browser automatically." in err
+    assert url in err
+    assert "chavanni start" in err

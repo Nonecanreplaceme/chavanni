@@ -972,7 +972,7 @@ def complete_authentication(
         raise HTTPException(status_code=401, detail=f"Passkey verification failed: {exc}") from exc
     now = datetime.now(UTC).isoformat()
     with write_tx(conn):
-        conn.execute(
+        cur = conn.execute(
             """
             UPDATE webauthn_credentials
             SET sign_count = ?, last_used_at = ?, rp_id = COALESCE(rp_id, ?)
@@ -980,6 +980,8 @@ def complete_authentication(
             """,
             (verified.new_sign_count, now, rp_id, row["id"]),
         )
-    sess = create_session(conn, scope="full", user_agent=request.headers.get("user-agent"))
+        if cur.rowcount != 1:
+            raise HTTPException(status_code=401, detail="Unknown passkey credential.")
+        sess = create_session(conn, scope="full", user_agent=request.headers.get("user-agent"))
     set_session_cookie(response, config, sess)
     return {"authenticated": True}
