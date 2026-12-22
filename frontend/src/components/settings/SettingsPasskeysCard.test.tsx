@@ -23,7 +23,7 @@ describe("SettingsPasskeysCard", () => {
       {
         id: 1,
         label: "MacBook Touch ID",
-        created_at: "2026-12-01T10:00:00+05:30",
+        created_at: new Date(Date.UTC(2026, 11, 1, 4, 30)).toISOString(),
         last_used_at: null,
         rp_id: "chavanni.localhost",
         matches_current_host: true,
@@ -31,7 +31,7 @@ describe("SettingsPasskeysCard", () => {
       {
         id: 2,
         label: "Home Server Key",
-        created_at: "2026-11-01T10:00:00+05:30",
+        created_at: new Date(Date.UTC(2026, 10, 1, 4, 30)).toISOString(),
         last_used_at: null,
         rp_id: "chavanni.home.example.com",
         matches_current_host: false,
@@ -39,7 +39,7 @@ describe("SettingsPasskeysCard", () => {
       {
         id: 3,
         label: "Legacy Key",
-        created_at: "2026-10-01T10:00:00+05:30",
+        created_at: new Date(Date.UTC(2026, 9, 1, 4, 30)).toISOString(),
         last_used_at: null,
         rp_id: null,
         matches_current_host: false,
@@ -70,7 +70,7 @@ describe("SettingsPasskeysCard", () => {
       {
         id: 2,
         label: "Server Key",
-        created_at: "2026-11-01T10:00:00+05:30",
+        created_at: new Date(Date.UTC(2026, 10, 1, 4, 30)).toISOString(),
         last_used_at: null,
         rp_id: "localhost",
         matches_current_host: false,

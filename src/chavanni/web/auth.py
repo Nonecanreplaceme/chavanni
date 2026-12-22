@@ -868,7 +868,7 @@ def complete_registration(
                 reserve_attempt(request, AuthRateLimits.BOOTSTRAP)
             if not bootstrap_token or not _consume_bootstrap_token(conn, bootstrap_token):
                 raise HTTPException(status_code=403, detail="Bootstrap token invalid or expired.")
-        if not recovery_key_status(conn)["active"]:
+        if not still_rp_registered and not recovery_key_status(conn)["active"]:
             recovery_key_display = _generate_recovery_key(conn)
 
         transports = credential.get("response", {}).get("transports") or []
