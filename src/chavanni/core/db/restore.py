@@ -132,7 +132,7 @@ class DatabaseAccessLock:
         self.config = config
         self._fh = fh
         self._exclusive = exclusive
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
     @contextmanager
     def exclusive(self, *, recovering: bool = False) -> Iterator[None]:

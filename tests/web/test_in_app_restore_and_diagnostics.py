@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import fcntl
+import json
 import logging
 import multiprocessing
+import threading
+import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from chavanni.cli.start import start_mode_config
@@ -426,3 +431,286 @@ def test_diagnostics_endpoints_auth_redaction_and_sample_mode(tmp_path: Path) ->
                     "/api/sample-data/leave",
                     headers={**headers, "X-Chavanni-Data-Mode": "sample"},
                 )
+
+
+def test_chunked_streaming_upload_without_content_length_returns_413(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify streaming counting_receive enforces limit when Content-Length header is absent."""
+    import chavanni.web.request_limits as rl
+
+    cfg = _make_cfg(tmp_path)
+    monkeypatch.setattr(rl, "FULL_BACKUP_UPLOAD_REQUEST_LIMIT", 16 * 1024)
+
+    conn = connect_rw(cfg.db_path)
+    try:
+        sess = create_session(conn, scope="full", device="Chunked Test")
+    finally:
+        conn.close()
+    cookie_hdr = f"{session_cookie_name(cfg)}={sess.session_id}".encode("ascii")
+
+    app = create_app(cfg)
+
+    async def _run_raw_chunked_asgi() -> tuple[int, dict[str, object]]:
+        # Send valid multipart chunks totaling > 16 KiB with NO Content-Length header
+        boundary = b"----chavanniboundary"
+        part_header = (
+            b"--" + boundary + b"\r\n"
+            b'Content-Disposition: form-data; name="file"; filename="big.chavanni-backup"\r\n'
+            b"Content-Type: application/octet-stream\r\n\r\n"
+        )
+        chunks = [part_header + (b"A" * 8192), b"B" * 8192, b"C" * 8192]
+        idx = 0
+        sent_messages: list[dict[str, object]] = []
+
+        async def receive() -> dict[str, object]:
+            nonlocal idx
+            if idx < len(chunks):
+                chunk = chunks[idx]
+                idx += 1
+                return {"type": "http.request", "body": chunk, "more_body": idx < len(chunks)}
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message: dict[str, object]) -> None:
+            sent_messages.append(message)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/backup/restore/upload",
+            "raw_path": b"/api/backup/restore/upload",
+            "query_string": b"",
+            "headers": [
+                (b"host", b"testserver"),
+                (b"origin", b"http://testserver"),
+                (b"cookie", cookie_hdr),
+                (b"content-type", b"multipart/form-data; boundary=----chavanniboundary"),
+                (b"transfer-encoding", b"chunked"),
+            ],
+        }
+        await app(scope, receive, send)
+        start = next(m for m in sent_messages if m["type"] == "http.response.start")
+        body = b"".join(
+            bytes(m.get("body", b""))  # type: ignore[arg-type]
+            for m in sent_messages
+            if m["type"] == "http.response.body"
+        )
+        return int(start["status"]), json.loads(body.decode("utf-8"))  # type: ignore[arg-type]
+
+    status_code, payload = asyncio.run(_run_raw_chunked_asgi())
+    assert status_code == 413
+    assert "too large" in str(payload["detail"]).lower()
+
+
+def test_cancelled_error_mid_swap_keeps_gate_closed_until_worker_finishes(tmp_path: Path) -> None:
+    """If the HTTP request is cancelled mid-swap, the gate stays closed until the worker ends."""
+    from starlette.requests import Request as StarletteRequest
+
+    cfg = _make_cfg(tmp_path)
+    conn = connect_rw(cfg.db_path)
+    try:
+        sess = create_session(conn, scope="full", device="Cancel Test")
+    finally:
+        conn.close()
+
+    app = create_app(cfg)
+    coord = app.state.restore_coordinator
+
+    worker_started = threading.Event()
+    release_worker = threading.Event()
+
+    def _slow_restore(_post_stage_hook, _db_lock):
+        worker_started.set()
+        release_worker.wait(timeout=5.0)
+        from chavanni.core.db.restore import RestoreResult
+
+        return RestoreResult(
+            source=cfg.db_path,
+            source_version=SCHEMA_VERSION,
+            restored_version=SCHEMA_VERSION,
+            saved_current=None,
+            saved_current_verified=False,
+        )
+
+    async def _run() -> None:
+        cookie_hdr = f"{session_cookie_name(cfg)}={sess.session_id}".encode("ascii")
+        scope = {
+            "type": "http",
+            "app": app,
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/backup/restore",
+            "headers": [
+                (b"host", b"testserver"),
+                (b"origin", b"http://testserver"),
+                (b"cookie", cookie_hdr),
+            ],
+            "query_string": b"",
+            "state": {},
+        }
+        req = StarletteRequest(scope)
+        task = asyncio.create_task(
+            coord.execute_restore(
+                req,
+                restore_fn=_slow_restore,
+                replaces_config=False,
+            )
+        )
+        # Wait for the worker thread to enter _slow_restore
+        for _ in range(100):
+            if worker_started.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert worker_started.is_set()
+        assert coord.is_restoring() is True
+
+        # Cancel the HTTP task (simulating client disconnect mid-swap)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        # Gate MUST still be closed while worker is running!
+        assert coord.is_restoring() is True
+
+        # Now let worker finish and verify gate reopens cleanly
+        release_worker.set()
+        for _ in range(100):
+            if not coord.is_restoring():
+                break
+            await asyncio.sleep(0.01)
+        assert coord.is_restoring() is False
+
+    asyncio.run(_run())
+
+
+def test_concurrent_restore_blocked_at_gate_with_503_without_opening_sqlite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _make_cfg(tmp_path)
+    with database_access_lock(cfg) as db_lock:
+        app = create_app(cfg, held_db_lock=db_lock)
+        with TestClient(app) as client:
+            headers = _authed_headers(client, cfg)
+            coord = app.state.restore_coordinator
+
+            opened_db = False
+
+            def _fail_if_db_opened(*_args, **_kwargs):
+                nonlocal opened_db
+                opened_db = True
+                raise AssertionError("SQLite must not be opened while restore gate is closed")
+
+            with coord._lock:
+                coord._restoring = True
+            try:
+                monkeypatch.setattr("chavanni.web.routes.settings.connect_rw", _fail_if_db_opened)
+                r = client.post(
+                    "/api/backup/restore",
+                    json={"kind": "daily", "name": "chavanni-2026-01-01.db", "confirm": True},
+                    headers=headers,
+                )
+                assert r.status_code == 503
+                assert r.headers.get("retry-after") == "2"
+                assert opened_db is False
+            finally:
+                with coord._lock:
+                    coord._restoring = False
+
+
+def test_managed_scheduler_stays_alive_after_pause_timeout(tmp_path: Path) -> None:
+    from chavanni.core.scheduler import ManagedScheduler
+
+    cfg = _make_cfg(tmp_path)
+    job_started = threading.Event()
+    release_job = threading.Event()
+
+    def _slow_runner(_cfg: Config, _job_name: str) -> object:
+        job_started.set()
+        release_job.wait(timeout=5.0)
+        return type("Res", (), {"status": "ok"})()
+
+    sched = ManagedScheduler(
+        lambda: cfg,
+        poll_seconds=1.0,
+        shutdown_timeout=5.0,
+        emit_stdout=False,
+        runner=_slow_runner,
+    )
+    sched.start()
+    try:
+        assert job_started.wait(timeout=5.0)
+        # Pause times out because _slow_runner is still running
+        assert sched.pause(timeout=0.05) is False
+        # Scheduler thread MUST remain alive!
+        assert sched.is_alive() is True
+
+        # Once the slow job finishes, pause() succeeds cleanly and resume() keeps it alive
+        release_job.set()
+        assert sched.pause(timeout=3.0) is True
+        assert sched.is_alive() is True
+        sched.resume(initial_delay=0.1)
+        time.sleep(0.05)
+        assert sched.is_alive() is True
+    finally:
+        release_job.set()
+        sched.stop()
+
+
+def test_corrupt_config_in_prerestore_bundle_returns_400_and_reload_error_returns_500(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _make_cfg(tmp_path)
+    _seed_pan(cfg.db_path, "ABCDE1234F", "Live Person")
+
+    # Build a pre-restore bundle with corrupt config.toml
+    bundle_dir = cfg.backups_dir / "pre-restore" / "chavanni-pre-restore-20260101T000000-abcdef123456"
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    conn = connect_rw(cfg.db_path)
+    try:
+        write_checked_backup(conn, bundle_dir / "chavanni.db")
+    finally:
+        conn.close()
+    (bundle_dir / "bundle.json").write_text('{"format": 1, "verified": true}\n', encoding="utf-8")
+    (bundle_dir / "config.toml").write_text("[web\nbroken = true\n", encoding="utf-8")
+
+    # Also create a valid daily backup for the PostRestoreReloadError test
+    daily_db = cfg.backups_dir / "daily" / "chavanni-2026-01-01.db"
+    daily_db.parent.mkdir(parents=True, exist_ok=True)
+    conn = connect_rw(cfg.db_path)
+    try:
+        write_checked_backup(conn, daily_db)
+    finally:
+        conn.close()
+
+    with database_access_lock(cfg) as db_lock:
+        app = create_app(cfg, held_db_lock=db_lock)
+        with TestClient(app) as client:
+            headers = _authed_headers(client, cfg)
+
+            # 1. Corrupt config.toml in pre-restore bundle -> 400 (NOT 500)
+            r_bad = client.post(
+                "/api/backup/restore",
+                json={"kind": "pre-restore", "name": bundle_dir.name, "confirm": True},
+                headers=headers,
+            )
+            assert r_bad.status_code == 400
+            assert "Nothing was changed" in r_bad.json()["detail"]
+
+            # 2. Simulated post-restore reload failure -> 500 clearly stating backup WAS restored
+            def _boom(*_args, **_kwargs):
+                raise RuntimeError("simulated reload failure")
+
+            monkeypatch.setattr(app.state.data_mode, "reload_after_restore", _boom)
+            r_reload = client.post(
+                "/api/backup/restore",
+                json={"kind": "daily", "name": daily_db.name, "confirm": True},
+                headers=headers,
+            )
+            assert r_reload.status_code == 500
+            detail = r_reload.json()["detail"]
+            assert "restored on disk" in detail.lower()
+            assert "nothing was changed" not in detail.lower()
+

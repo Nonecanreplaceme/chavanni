@@ -66,9 +66,10 @@ test.describe("In-app backup restore and diagnostics (#228)", () => {
     await expect(confirmRestoreBtn).toBeEnabled();
     await confirmRestoreBtn.click();
 
-    // Post-restore banner appears and session remains active
+    // Post-restore banner appears, session remains active, and Settings stays on Sync & Backups
     await expect(dialog).toBeHidden();
     await expect(page.getByText(/Restored backup:/i)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Database & Backups" })).toBeVisible();
 
     const afterLocalMeta = await page.evaluate(async () => {
       const r = await fetch("/api/meta");

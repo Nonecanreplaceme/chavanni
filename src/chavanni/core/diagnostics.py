@@ -12,7 +12,6 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
 
 from chavanni import __version__
 from chavanni.core.config import Config
@@ -30,19 +29,24 @@ RING_BUFFER_MAXLEN = 1500
 LOG_FILE_TAIL_BYTES = 256 * 1024
 DIAGNOSTICS_JOB_RUNS_LIMIT = 15
 
-# Sensitive header patterns
-_AUTH_BEARER_RE = re.compile(r"(?i)\b(authorization\s*[:=]\s*bearer\s+)[^\s,;\"'<>]+")
+# Sensitive header patterns (handles plain HTTP headers and quoted JSON/Python dict representations)
+_AUTH_BEARER_RE = re.compile(
+    r"""(?i)(['"]?authorization['"]?\s*[:=]\s*['"]?bearer\s+)[^\s,;\"'<>}\]]+"""
+)
 _COOKIE_HEADER_RE = re.compile(r"(?i)\b((?:set-)?cookie\s*:\s*)[^\r\n]+")
 _SESSION_COOKIE_RE = re.compile(
     r"(?i)\b((?:__Host-)?chavanni_session\s*(?:=|%3d)\s*)[^;\s,\"'&<>]+"
 )
 
-# Sensitive key-value / JSON / query-string secrets
+# Sensitive key-value / JSON / Python dict / query-string secrets
 _SECRET_KEYS = (
     "passphrase|password|passwd|secret|recovery_key|bootstrap_token|access_token|api_key"
 )
-_JSON_SECRET_RE = re.compile(
-    rf'(?i)("?(?:{_SECRET_KEYS})"?\s*:\s*)"(?:\\.|[^"\\])*"'
+_DOUBLE_QUOTED_SECRET_RE = re.compile(
+    rf'(?i)("?(?:{_SECRET_KEYS})"?\s*[:=]\s*)"(?:\\.|[^"\\])*"'
+)
+_SINGLE_QUOTED_SECRET_RE = re.compile(
+    rf"(?i)('?(?:{_SECRET_KEYS})'?\s*[:=]\s*)'(?:\\.|[^'\\])*'"
 )
 _KV_SECRET_RE = re.compile(
     rf"(?i)((?:^|[\s?&;,{{(\[])(?:{_SECRET_KEYS})\s*(?:=|%3d|:)\s*)([^\s&;,\"'}}\])<>]+)"
@@ -97,18 +101,10 @@ def scrub_diagnostic_line(
     text = _COOKIE_HEADER_RE.sub(r"\1[redacted]", text)
     text = _SESSION_COOKIE_RE.sub(r"\1[redacted]", text)
 
-    # JSON & query/kv secrets (including percent-encoded values)
-    text = _JSON_SECRET_RE.sub(r'\1"[redacted]"', text)
-
-    def _mask_kv(match: re.Match[str]) -> str:
-        prefix = match.group(1)
-        val = match.group(2)
-        # If the value is percent-encoded and contains a secret or just any value, mask it
-        if "%" in val:
-            _ = unquote(val)
-        return f"{prefix}[redacted]"
-
-    text = _KV_SECRET_RE.sub(_mask_kv, text)
+    # JSON, Python dict, quoted assignments & query/kv secrets (including percent-encoded values)
+    text = _DOUBLE_QUOTED_SECRET_RE.sub(r'\1"[redacted]"', text)
+    text = _SINGLE_QUOTED_SECRET_RE.sub(r"\1'[redacted]'", text)
+    text = _KV_SECRET_RE.sub(r"\1[redacted]", text)
 
     # 128-bit recovery keys
     text = _RECOVERY_KEY_RE.sub("[redacted-recovery-key]", text)

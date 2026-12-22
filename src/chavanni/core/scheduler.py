@@ -617,11 +617,19 @@ def is_startup_sync_running() -> bool:
         if _startup_sync_active > 0:
             return True
         loops = list(_startup_sync_loops)
+    alive_found = False
+    finished: list[SchedulerLoop] = []
     for loop in loops:
         with loop._threads_lock:
             if any(t.is_alive() for t in loop._threads):
-                return True
-    return False
+                alive_found = True
+            else:
+                finished.append(loop)
+    if finished:
+        with _startup_sync_lock:
+            for loop in finished:
+                _startup_sync_loops.discard(loop)
+    return alive_found
 
 
 def start_startup_sync(
@@ -667,7 +675,13 @@ def start_startup_sync(
 
 
 class ManagedScheduler:
-    """Pausable wrapper around `run_scheduler_loop` for in-process `chavanni start` scheduling."""
+    """Pausable wrapper around `SchedulerLoop` for in-process `chavanni start` scheduling.
+
+    Unlike stopping the thread, `pause(timeout=...)` closes admission to new ticks and waits for
+    any in-progress tick/job to finish without killing the scheduler thread. If an active job
+    exceeds `timeout`, `pause()` clears the pause request and returns False so the scheduler
+    remains alive and running.
+    """
 
     def __init__(
         self,
@@ -676,65 +690,164 @@ class ManagedScheduler:
         poll_seconds: float = 20.0,
         shutdown_timeout: float = 15.0,
         emit_stdout: bool = False,
+        runner: Callable[[Config, str], object] | None = None,
     ) -> None:
         self._config_getter = config_getter
         self._poll_seconds = poll_seconds
         self._shutdown_timeout = shutdown_timeout
         self._emit_stdout = emit_stdout
-        self._lock = threading.Lock()
-        self._stop_event: threading.Event | None = None
+        self._runner = runner
+        self._cond = threading.Condition()
+        self._stop_requested = False
+        self._pause_requested = False
+        self._in_tick = False
+        self._resume_at: float = 0.0
+        self._loop: SchedulerLoop | None = None
         self._thread: threading.Thread | None = None
-        self._paused = False
+
+    def is_alive(self) -> bool:
+        with self._cond:
+            return self._thread is not None and self._thread.is_alive()
 
     def start(self, *, initial_delay: float = 0.0) -> None:
-        with self._lock:
+        with self._cond:
             if self._thread is not None and self._thread.is_alive():
                 return
-            self._paused = False
-            stop_ev = threading.Event()
-            self._stop_event = stop_ev
-
-            def _run() -> None:
-                if initial_delay > 0 and stop_ev.wait(timeout=initial_delay):
-                    return
-                run_scheduler_loop(
-                    self._config_getter(),
-                    poll_seconds=self._poll_seconds,
-                    stop_event=stop_ev,
-                    shutdown_timeout=self._shutdown_timeout,
-                    emit_stdout=self._emit_stdout,
-                )
-
+            self._stop_requested = False
+            self._pause_requested = False
+            self._resume_at = (
+                time.monotonic() + initial_delay if initial_delay > 0 else 0.0
+            )
             thread = threading.Thread(
-                target=_run,
+                target=self._run_loop,
                 name="chavanni-scheduler",
                 daemon=False,
             )
             self._thread = thread
             thread.start()
 
+    def _run_loop(self) -> None:
+        from chavanni.core.jobs import clear_interrupted_job_runs
+
+        cfg = self._config_getter()
+        cleanup_conn = connect_rw(cfg.db_path)
+        try:
+            clear_interrupted_job_runs(cleanup_conn, cfg)
+        finally:
+            cleanup_conn.close()
+
+        stop_proxy = threading.Event()
+        loop = SchedulerLoop(
+            cfg,
+            runner=self._runner,
+            stop_event=stop_proxy,
+            emit_stdout=self._emit_stdout,
+        )
+        with self._cond:
+            self._loop = loop
+        _emit(
+            f"[scheduler] started (poll={self._poll_seconds:.1f}s, tz=Asia/Kolkata)",
+            emit_stdout=self._emit_stdout,
+        )
+
+        try:
+            while True:
+                with self._cond:
+                    while True:
+                        if self._stop_requested:
+                            stop_proxy.set()
+                            return
+                        if self._pause_requested:
+                            self._cond.wait(timeout=0.5)
+                            continue
+                        now_mono = time.monotonic()
+                        if self._resume_at > now_mono:
+                            self._cond.wait(timeout=self._resume_at - now_mono)
+                            continue
+                        self._in_tick = True
+                        break
+                try:
+                    loop.config = self._config_getter()
+                    loop.tick()
+                except Exception as exc:
+                    _emit(
+                        f"[scheduler] tick error: {type(exc).__name__}: {exc}",
+                        emit_stdout=self._emit_stdout,
+                        is_error=True,
+                    )
+                finally:
+                    with self._cond:
+                        self._in_tick = False
+                        self._cond.notify_all()
+
+                wait_until = time.monotonic() + max(1.0, self._poll_seconds)
+                with self._cond:
+                    while not self._stop_requested and not self._pause_requested:
+                        remaining = wait_until - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        self._cond.wait(timeout=remaining)
+        finally:
+            stop_proxy.set()
+            loop.wait_for_active_jobs(timeout=self._shutdown_timeout)
+
     def pause(self, *, timeout: float = 5.0) -> bool:
-        with self._lock:
-            self._paused = True
-            stop_ev = self._stop_event
-            thread = self._thread
-        if stop_ev is not None:
-            stop_ev.set()
-        if thread is not None and thread.is_alive():
-            thread.join(timeout=max(0.0, timeout))
-            if thread.is_alive():
+        deadline = time.monotonic() + max(0.0, timeout)
+        with self._cond:
+            if self._thread is None or not self._thread.is_alive():
+                return True
+            self._pause_requested = True
+            self._cond.notify_all()
+            while self._in_tick:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self._pause_requested = False
+                    self._cond.notify_all()
+                    return False
+                self._cond.wait(timeout=remaining)
+            loop = self._loop
+
+        if loop is not None:
+            remaining = deadline - time.monotonic()
+            if not loop.wait_for_active_jobs(timeout=max(0.0, remaining)):
+                with self._cond:
+                    self._pause_requested = False
+                    self._cond.notify_all()
                 return False
-        with self._lock:
-            if self._thread is thread:
-                self._thread = None
-                self._stop_event = None
         return True
 
     def resume(self, *, initial_delay: float = 2.0) -> None:
-        self.start(initial_delay=initial_delay)
+        with self._cond:
+            self._pause_requested = False
+            self._resume_at = (
+                time.monotonic() + initial_delay if initial_delay > 0 else 0.0
+            )
+            if self._loop is not None:
+                self._loop.config = self._config_getter()
+                self._loop._last_tick = None
+            self._cond.notify_all()
+            if self._thread is None or not self._thread.is_alive():
+                self._stop_requested = False
+                thread = threading.Thread(
+                    target=self._run_loop,
+                    name="chavanni-scheduler",
+                    daemon=False,
+                )
+                self._thread = thread
+                thread.start()
 
     def stop(self) -> None:
-        self.pause(timeout=self._shutdown_timeout + 2.0)
+        with self._cond:
+            self._stop_requested = True
+            self._pause_requested = False
+            self._cond.notify_all()
+            thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=self._shutdown_timeout + 2.0)
+        with self._cond:
+            if self._thread is thread:
+                self._thread = None
+                self._loop = None
 
 
 def run_scheduler_loop(

@@ -1546,11 +1546,14 @@ export const App: React.FC = () => {
                 setSelectedBucket("all");
                 setSelectedInstrumentId(null);
                 setManualPanelOpen(false);
+                setSettingsSubTabRequest("system");
                 setBannerError(null);
                 setRestoreBanner(res);
                 resetData();
                 await loadAuth();
-                await refreshData();
+                if (!res.reauth_required) {
+                  await refreshData();
+                }
               }}
               onRefresh={refreshData}
             />

@@ -113,4 +113,56 @@ describe("DatabaseBackupCard", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+
+  it("hides CLI wording in KIND_NOTES for pre-migration and pre-restore in start mode", () => {
+    const summaryWithTiers = makeSummary({
+      backups: [
+        {
+          name: "chavanni-pre-migration-v1.db",
+          kind: "pre-migration",
+          size_bytes: 16384,
+          modified_at: SAMPLE_TS,
+          path: "/data/backups/pre-migration/chavanni-pre-migration-v1.db",
+          restore_command:
+            "uv run chavanni restore /data/backups/pre-migration/chavanni-pre-migration-v1.db",
+          verified: true,
+          is_bundle: false,
+        },
+        {
+          name: "chavanni-pre-restore-bundle",
+          kind: "pre-restore",
+          size_bytes: 32768,
+          modified_at: SAMPLE_TS,
+          path: "/data/backups/pre-restore/chavanni-pre-restore-bundle",
+          restore_command:
+            "uv run chavanni restore /data/backups/pre-restore/chavanni-pre-restore-bundle",
+          verified: true,
+          is_bundle: true,
+        },
+      ],
+    });
+
+    const { rerender } = render(
+      <DatabaseBackupCard
+        summary={summaryWithTiers}
+        launchMode="start"
+        onRunBackup={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+
+    expect(screen.queryByText(/uv run chavanni/i)).toBeNull();
+    expect(screen.queryByText(/with the command shown/i)).toBeNull();
+    expect(screen.getByText(/Click Restore on the entry above/i)).toBeTruthy();
+
+    rerender(
+      <DatabaseBackupCard
+        summary={summaryWithTiers}
+        launchMode="web"
+        onRunBackup={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+
+    expect(screen.getAllByText(/uv run chavanni/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/with the command shown/i).length).toBeGreaterThan(0);
+  });
 });

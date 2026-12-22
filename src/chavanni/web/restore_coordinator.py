@@ -18,7 +18,7 @@ from typing import Any, Literal
 
 from fastapi import HTTPException, Request
 
-from chavanni.core.config import Config, ConfigHolder, _parse_config_toml_dict
+from chavanni.core.config import Config, ConfigError, ConfigHolder, _parse_config_toml_dict
 from chavanni.core.data_mode import DataModeController
 from chavanni.core.db.connect import connect_ro
 from chavanni.core.db.restore import DatabaseAccessLock, DatabaseInUseError, RestoreError
@@ -43,7 +43,6 @@ from chavanni.web.auth import (
 
 log = logging.getLogger(__name__)
 
-_RESTORE_GATE_EXEMPT_PATHS = frozenset({"/api/backup/restore", "/api/backup/restore/upload"})
 _DRAIN_TIMEOUT_SECONDS = 5.0
 _SCHEDULER_PAUSE_TIMEOUT_SECONDS = 5.0
 _IMMEDIATE_PAUSE_TIMEOUT_SECONDS = 5.0
@@ -110,8 +109,13 @@ def predict_restored_cookie_secure(
     if restored_config_toml is None:
         parsed = _parse_config_toml_dict({}, label="config.toml")
         return bool(parsed["cookie_secure"])
-    raw_cfg = tomllib.loads(restored_config_toml.decode("utf-8"))
-    parsed = _parse_config_toml_dict(raw_cfg, label="config.toml")
+    try:
+        raw_cfg = tomllib.loads(restored_config_toml.decode("utf-8"))
+        parsed = _parse_config_toml_dict(raw_cfg, label="config.toml")
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, ConfigError) as exc:
+        raise RestoreError(
+            f"Could not read config.toml: {exc}. Nothing was changed."
+        ) from exc
     return bool(parsed["cookie_secure"])
 
 
@@ -273,6 +277,7 @@ class RestoreCoordinator:
             self._admitting_jobs = False
 
         scheduler_paused = False
+        handed_off = False
         try:
             # Close admission to background workers BEFORE checking active state.
             pause_startup_sync()
@@ -332,12 +337,14 @@ class RestoreCoordinator:
                         detail="A background price refresh is currently running. Wait a moment and try again.",
                     )
 
-            # Drain in-flight HTTP requests (bounded).
+            # Drain in-flight HTTP requests (bounded). If this restore request itself was counted
+            # by RestoreGateMiddleware, wait until only this request remains (`inflight <= 1`).
+            expected_self = 1 if getattr(request.state, "restore_gate_counted", False) else 0
             deadline = time.monotonic() + _DRAIN_TIMEOUT_SECONDS
             while True:
                 with self._lock:
                     inflight = self._in_flight
-                if inflight == 0:
+                if inflight <= expected_self:
                     break
                 if time.monotonic() >= deadline:
                     raise HTTPException(
@@ -369,13 +376,16 @@ class RestoreCoordinator:
                     ),
                 )
 
-            new_cookie_secure = predict_restored_cookie_secure(
-                cfg,
-                launch_mode=self._launch_mode,
-                runtime_port=self._runtime_port,
-                restored_config_toml=restored_config_toml,
-                replaces_config=replaces_config,
-            )
+            try:
+                new_cookie_secure = predict_restored_cookie_secure(
+                    cfg,
+                    launch_mode=self._launch_mode,
+                    runtime_port=self._runtime_port,
+                    restored_config_toml=restored_config_toml,
+                    replaces_config=replaces_config,
+                )
+            except RestoreError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             preserve_session = _can_preserve_session_cookie(request, cfg, new_cookie_secure)
             user_agent = request.headers.get("user-agent")
 
@@ -383,7 +393,7 @@ class RestoreCoordinator:
             self._data_mode.real_cache.close()
 
             # Run the actual swap + reload in a shielded worker thread so client disconnect mid-swap
-            # cannot abort cleanup or leave the gate stuck closed.
+            # cannot abort cleanup or prematurely reopen the gate before the worker finishes.
             worker_future = asyncio.ensure_future(
                 asyncio.to_thread(
                     self._run_swap_and_reload_sync,
@@ -395,11 +405,21 @@ class RestoreCoordinator:
                     scheduler_paused,
                 )
             )
+            handed_off = True
+
+            def _consume_worker_done(fut: asyncio.Future[Any]) -> None:
+                if fut.cancelled():
+                    return
+                exc = fut.exception()
+                if exc is not None and not isinstance(exc, HTTPException):
+                    log.warning("Restore worker finished with error after disconnect: %s", exc)
+
+            worker_future.add_done_callback(_consume_worker_done)
             return await asyncio.shield(worker_future)
         except BaseException:
-            # Only reached if we failed BEFORE handing off to `_run_swap_and_reload_sync`
-            # (which always reopens the gate in its own finally).
-            if self.is_restoring():
+            # Only reopen the gate here if we failed BEFORE handing off to
+            # `_run_swap_and_reload_sync` (which always reopens the gate in its own finally).
+            if not handed_off and self.is_restoring():
                 self._reopen_gate(resume_scheduler=scheduler_paused)
             raise
 
@@ -514,7 +534,7 @@ class RestoreGateMiddleware:
             return
         path = scope.get("path", "") or "/"
         method = str(scope.get("method", "GET")).upper()
-        if (method == "GET" and path == "/api/health") or path in _RESTORE_GATE_EXEMPT_PATHS:
+        if method == "GET" and path == "/api/health":
             await self.app(scope, receive, send)
             return
 
@@ -532,6 +552,7 @@ class RestoreGateMiddleware:
             await send({"type": "http.response.body", "body": body})
             return
 
+        scope.setdefault("state", {})["restore_gate_counted"] = True
         try:
             await self.app(scope, receive, send)
         finally:

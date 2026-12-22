@@ -33,6 +33,7 @@ from chavanni.core.backup_folders import (
     resolve_backup_entry,
 )
 from chavanni.core.clock import today_ist
+from chavanni.core.config import ConfigError, validate_config_toml_bytes
 from chavanni.core.db.atomic_restore import (
     install_state_atomically,
     read_bundle_state,
@@ -770,8 +771,13 @@ async def restore_local_backup_api(
     if is_bundle:
         try:
             bundle_state = read_bundle_state(entry_path, entry_path.name)
-        except RestoreError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if bundle_state.config_files.get("config.toml") is not None:
+                validate_config_toml_bytes(
+                    bundle_state.config_files["config.toml"] or b"",
+                    label=f"{entry_path.name}:config.toml",
+                )
+        except (RestoreError, ConfigError) as exc:
+            raise HTTPException(status_code=400, detail=f"{exc} Nothing was changed." if isinstance(exc, ConfigError) else str(exc)) from exc
 
     coordinator = request.app.state.restore_coordinator
 

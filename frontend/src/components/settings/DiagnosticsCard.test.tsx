@@ -53,4 +53,19 @@ describe("DiagnosticsCard", () => {
       screen.getByLabelText(/Recent diagnostic logs/i).textContent
     ).toContain("chavanni.scheduler");
   });
+
+  it("keeps Retry button available when initial log fetch fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: "Temporary error" }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+
+    render(<DiagnosticsCard />);
+    fireEvent.click(screen.getByRole("button", { name: /View recent logs/i }));
+
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Temporary error/i);
+    expect(screen.getByRole("button", { name: /Retry/i })).toBeTruthy();
+  });
 });

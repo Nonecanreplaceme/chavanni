@@ -124,8 +124,8 @@ export const DiagnosticsCard: React.FC = () => {
 
       {expanded && (
         <div className="space-y-2.5 pt-1">
-          {data && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface-sunken)] px-3 py-2 text-[11.5px] text-[var(--cv-ink-muted)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface-sunken)] px-3 py-2 text-[11.5px] text-[var(--cv-ink-muted)]">
+            {data ? (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span>
                   <strong className="text-[var(--cv-ink)]">Chavanni</strong> v{data.app_version}
@@ -141,17 +141,19 @@ export const DiagnosticsCard: React.FC = () => {
                 <span>Mode: {data.launch_mode}</span>
                 <span>Source: {data.log_source_label}</span>
               </div>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={fetchDiagnostics}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[11.5px] font-semibold text-[var(--cv-ink)] hover:border-[var(--cv-accent)] disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3 h-3 ${loading ? "animate-spin" : ""}`} />
-                <span>Refresh</span>
-              </button>
-            </div>
-          )}
+            ) : (
+              <span>{loading ? "Loading environment details…" : "Logs not loaded."}</span>
+            )}
+            <button
+              type="button"
+              disabled={loading}
+              onClick={fetchDiagnostics}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[11.5px] font-semibold text-[var(--cv-ink)] hover:border-[var(--cv-accent)] disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3 h-3 ${loading ? "animate-spin" : ""}`} />
+              <span>{data ? "Refresh" : "Retry"}</span>
+            </button>
+          </div>
 
           <pre
             tabIndex={0}

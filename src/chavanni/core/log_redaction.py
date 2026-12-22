@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import string
+import threading
 import unicodedata
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -48,22 +49,35 @@ _CONTEXT_PRAN = re.compile(
 _MCP_TOKEN = re.compile(r"chv_[A-Za-z0-9_-]+")
 TOKEN_MASK = "chv_***"
 # A one-time local start sign-in code: `chvs_` plus URL-safe base64 characters.
-_START_SIGNIN_CODE = re.compile(r"\bchvs_[A-Za-z0-9_-]{8,}")
+_START_SIGNIN_CODE = re.compile(r"chvs_[A-Za-z0-9_-]{8,}")
 START_SIGNIN_MASK = "chvs_***"
 _PRAN_CHARS = frozenset(string.ascii_letters + string.digits + " .-")
+_KNOWN_PRANS_LOCK = threading.Lock()
 _KNOWN_PRANS: set[str] = set()
+
+
+def _normalize_pran(value: object) -> str | None:
+    text = "".join(str(value or "").split()).upper()
+    if len(text) == 12 and text.isascii() and text.isalnum():
+        return text
+    return None
 
 
 def register_known_pran(value: object) -> None:
     """Remember a PRAN from the database so logs mask it even without the word PRAN."""
-    text = "".join(str(value or "").split()).upper()
-    if len(text) == 12 and text.isascii() and text.isalnum():
-        _KNOWN_PRANS.add(text)
+    norm = _normalize_pran(value)
+    if norm is not None:
+        with _KNOWN_PRANS_LOCK:
+            _KNOWN_PRANS.add(norm)
 
 
 def register_known_prans(values: object) -> None:
-    for value in values or ():  # type: ignore[union-attr]
-        register_known_pran(value)
+    normalized = [
+        norm for value in (values or ()) if (norm := _normalize_pran(value)) is not None  # type: ignore[union-attr]
+    ]
+    if normalized:
+        with _KNOWN_PRANS_LOCK:
+            _KNOWN_PRANS.update(normalized)
 
 
 def _compact_pran(text: str) -> str:
@@ -80,11 +94,22 @@ def _mask_context_pran_match(match: re.Match[str]) -> str:
     return prefix + "******" + _compact_pran(token)[-4:]
 
 
-def _known_pran_pattern() -> re.Pattern[str] | None:
-    if not _KNOWN_PRANS:
+def _known_pran_pattern(prans: Iterable[object] | None = None) -> re.Pattern[str] | None:
+    if prans is None:
+        with _KNOWN_PRANS_LOCK:
+            snapshot = sorted(_KNOWN_PRANS)
+    else:
+        snapshot = sorted(
+            {
+                norm
+                for value in prans
+                if (norm := _normalize_pran(value)) is not None
+            }
+        )
+    if not snapshot:
         return None
     pieces = []
-    for pran in sorted(_KNOWN_PRANS):
+    for pran in snapshot:
         pieces.append(r"[ .\-]?".join(re.escape(ch) for ch in pran))
     return re.compile(
         r"(?i)(?<![A-Za-z0-9])(?:" + "|".join(pieces) + r")(?![A-Za-z0-9])"
@@ -389,19 +414,12 @@ def redact_prans(text: str, *, known_prans: object | None = None) -> str:
     """Mask PRANs named after the word PRAN or registered from the database.
 
     A bare 12-digit token that is neither after "PRAN" nor a known PRAN is left alone (fund
-    folios, timestamps and reference numbers are not PRANs).
+    folios, timestamps and reference numbers are not PRANs). Thread-safe: passing `known_prans`
+    uses a local regex without mutating the module-global `_KNOWN_PRANS` set.
     """
-    if known_prans is not None:
-        saved = set(_KNOWN_PRANS)
-        _KNOWN_PRANS.clear()
-        register_known_prans(known_prans)
-        try:
-            out = redact_prans(text)
-        finally:
-            _KNOWN_PRANS.clear()
-            _KNOWN_PRANS.update(saved)
-        return out
-    known_pattern = _known_pran_pattern()
+    known_pattern = _known_pran_pattern(
+        known_prans if known_prans is not None else None  # type: ignore[arg-type]
+    )
     lower = text.lower()
     if known_pattern is None and "pran" not in lower:
         return text

@@ -218,6 +218,10 @@ def create_app(
         recovered = recover_restore_journal(cfg)
         if recovered or config is None:
             cfg = Config.load(data_dir=cfg.data_dir, config_dir=cfg.config_dir)
+            if launch_mode == "start" and runtime_port is not None:
+                from chavanni.cli.start import start_mode_config
+
+                cfg = start_mode_config(cfg, runtime_port)
         _tighten_data_permissions(cfg)
         sweep_orphaned_upload_dirs(cfg.data_dir)
     config_holder = ConfigHolder(cfg)

@@ -228,20 +228,26 @@ class RequestLimitsMiddleware:
         if path in _STREAMING_UPLOAD_PATHS and method == "POST":
             # Stream large backup uploads without buffering 512 MiB in memory.
             received = 0
+            exceeded = False
             response_started = False
 
             async def counting_receive() -> dict[str, Any]:
-                nonlocal received
+                nonlocal received, exceeded
                 message = await receive()
                 if message.get("type") == "http.request":
                     body = message.get("body", b"") or b""
                     received += len(body)
                     if received > limit:
+                        exceeded = True
                         raise BodyTooLargeError("Request body is too large.")
                 return message
 
             async def tracking_send(message: dict[str, Any]) -> None:
                 nonlocal response_started
+                if exceeded:
+                    # FastAPI's multipart dependency catches generic Exception from request.form()
+                    # and attempts to send a 400; suppress it so we emit a clean 413 instead.
+                    return
                 if message.get("type") == "http.response.start":
                     response_started = True
                 await send(message)
@@ -249,8 +255,9 @@ class RequestLimitsMiddleware:
             try:
                 await self.app(scope, counting_receive, tracking_send)
             except BodyTooLargeError:
-                if not response_started:
-                    await _send_json(send, 413, "Request body is too large.", close=True)
+                exceeded = True
+            if exceeded and not response_started:
+                await _send_json(send, 413, "Request body is too large.", close=True)
             return
 
         # Read the body while counting the bytes that actually arrive, up to the route's limit.

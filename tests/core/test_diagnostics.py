@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 
 from chavanni.core.config import Config
@@ -180,3 +181,59 @@ def test_diagnostics_text_scrubs_job_errors_and_omits_sensitive_metadata(tmp_pat
     assert "******234F" in report
     assert "chv_***" in report
     assert str(cfg.data_dir) not in report
+
+
+def test_scrub_diagnostic_line_handles_python_dicts_quoted_values_and_glued_chvs() -> None:
+    samples = [
+        "Dict {'passphrase': 'my secret phrase', 'password': 'abc 123'}",
+        'Assignments passphrase="my quoted secret" password=\'single quoted\'',
+        "Quoted bearer {'Authorization': 'Bearer secret_jwt_1'} and {\"authorization\": \"Bearer secret_jwt_2\"}",
+        "Glued start code code_chvs_abcdef1234567890 in URL",
+    ]
+    joined = "\n".join(scrub_diagnostic_line(line) for line in samples)
+    for forbidden in (
+        "my secret phrase",
+        "abc 123",
+        "my quoted secret",
+        "single quoted",
+        "secret_jwt_1",
+        "secret_jwt_2",
+        "chvs_abcdef1234567890",
+    ):
+        assert forbidden not in joined, f"Sensitive value leaked: {forbidden!r}\n{joined}"
+    assert "chvs_***" in joined
+
+
+def test_redact_prans_known_prans_is_thread_safe_and_does_not_mutate_global() -> None:
+    from chavanni.core.log_redaction import _KNOWN_PRANS, redact_prans, register_known_pran
+
+    global_pran = "110022334455"
+    local_pran = "220033445566"
+    register_known_pran(global_pran)
+
+    errors: list[BaseException] = []
+
+    def _worker(i: int) -> None:
+        try:
+            for _ in range(100):
+                if i % 2 == 0:
+                    out = redact_prans(f"value {local_pran}", known_prans=(local_pran,))
+                    assert local_pran not in out
+                    assert "******5566" in out
+                else:
+                    out = redact_prans(f"value {global_pran}")
+                    assert global_pran not in out
+                    assert "******4455" in out
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_worker, args=(i,)) for i in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5.0)
+
+    assert not errors
+    assert global_pran in _KNOWN_PRANS
+    assert local_pran not in _KNOWN_PRANS
+

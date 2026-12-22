@@ -135,13 +135,13 @@ export const FullBackupCard: React.FC<FullBackupCardProps> = ({
       const data = (await res.json()) as RestoreResponse;
       setRestoreDialogOpen(false);
       setRestoreFile(null);
+      setRestorePassphrase("");
       if (fileInputRef.current) fileInputRef.current.value = "";
       setMessage(data.message);
       await onRestored?.(data);
     } catch (err) {
       setRestoreDialogError(err instanceof Error ? err.message : "Restore failed");
     } finally {
-      setRestorePassphrase("");
       setRestoreBusy(false);
     }
   };
@@ -322,6 +322,7 @@ export const FullBackupCard: React.FC<FullBackupCardProps> = ({
         onClose={() => {
           setRestoreDialogOpen(false);
           setRestoreDialogError(null);
+          setRestorePassphrase("");
         }}
       />
     </div>
