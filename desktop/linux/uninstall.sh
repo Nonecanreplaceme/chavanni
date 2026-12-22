@@ -43,8 +43,19 @@ APPS_DIR="$XDG_DATA_HOME/applications"
 ICONS_DIR="$XDG_DATA_HOME/icons/hicolor"
 AUTOSTART_FILE="$XDG_CONFIG_HOME/autostart/chavanni.desktop"
 
-DATA_DIR="${CHAVANNI_DATA_DIR:-$XDG_DATA_HOME/chavanni}"
-CONFIG_DIR="${CHAVANNI_CONFIG_DIR:-$XDG_CONFIG_HOME/chavanni}"
+expand_tilde() {
+  local p="$1"
+  if [[ "$p" == "~" ]]; then
+    printf '%s' "$HOME"
+  elif [[ "$p" == "~/"* ]]; then
+    printf '%s' "$HOME/${p#\~/}"
+  else
+    printf '%s' "$p"
+  fi
+}
+
+DATA_DIR="$(expand_tilde "${CHAVANNI_DATA_DIR:-$XDG_DATA_HOME/chavanni}")"
+CONFIG_DIR="$(expand_tilde "${CHAVANNI_CONFIG_DIR:-$XDG_CONFIG_HOME/chavanni}")"
 MARKER_FILE=".chavanni-desktop-install"
 
 canonical_path() {
@@ -70,6 +81,7 @@ paths_overlap() {
   [[ "$a" == "$b"/* || "$b" == "$a"/* ]]
 }
 
+PREFIX="$(expand_tilde "$PREFIX")"
 RESOLVED_PREFIX="$(canonical_path "$PREFIX")"
 RESOLVED_HOME="$(canonical_path "$HOME")"
 

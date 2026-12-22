@@ -203,7 +203,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
                 .filter { $0.processIdentifier != myPID }
             if !others.isEmpty {
-                _ = runPythonSync(arguments: ["start"], timeoutSeconds: 15.0)
+                _ = runPythonSync(arguments: ["start", "--reopen-only"], timeoutSeconds: 15.0)
                 exit(0)
             }
         }
@@ -245,11 +245,17 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         return .terminateLater
     }
 
+    private func runOnMainRunLoop(_ block: @escaping () -> Void) {
+        let rl = CFRunLoopGetMain()
+        CFRunLoopPerformBlock(rl, CFRunLoopMode.commonModes.rawValue, block)
+        CFRunLoopWakeUp(rl)
+    }
+
     private func setupSignalHandlers() {
         signal(SIGTERM, SIG_IGN)
-        let termSrc = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        let termSrc = DispatchSource.makeSignalSource(signal: SIGTERM, queue: bgQueue)
         termSrc.setEventHandler { [weak self] in
-            self?.beginGracefulShutdown {
+            self?.runOnMainRunLoop {
                 NSApp.terminate(nil)
             }
         }
@@ -257,9 +263,9 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         sigtermSource = termSrc
 
         signal(SIGINT, SIG_IGN)
-        let intSrc = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        let intSrc = DispatchSource.makeSignalSource(signal: SIGINT, queue: bgQueue)
         intSrc.setEventHandler { [weak self] in
-            self?.beginGracefulShutdown {
+            self?.runOnMainRunLoop {
                 NSApp.terminate(nil)
             }
         }
@@ -650,6 +656,9 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 self.serverURL = evt.url
                 self.serverState = .runningExternal
                 self.updateMenuForState()
+            case "browser_error":
+                let msg = evt.message ?? "Could not open your browser automatically."
+                self.showCalmAlert(title: "Could not open browser", message: msg, offerOpenLogs: true)
             case "error":
                 self.ownsServer = false
                 self.isStartingServer = false
@@ -707,11 +716,19 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
         bgQueue.async { [weak self] in
             guard let self else { return }
-            let res = self.runPythonSync(arguments: ["start"], timeoutSeconds: 15.0)
+            let res = self.runPythonSync(arguments: ["start", "--reopen-only"], timeoutSeconds: 15.0)
             if res.exitCode != 0 {
+                let errText = String(data: res.stderr, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 DispatchQueue.main.async {
-                    let errText = String(data: res.stderr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let msg = (errText?.isEmpty == false) ? errText! : "Could not open Chavanni in your browser."
+                    let notRunning = errText.localizedCaseInsensitiveContains("not running")
+                    let noOwnedAlive = !self.ownsServer || !self.isProcessAlive(self.serverPid)
+                    if notRunning || (noOwnedAlive && !self.isProcessAlive(self.externalServerPid)) {
+                        self.externalServerPid = 0
+                        self.startServer(noBrowser: false)
+                        return
+                    }
+                    let msg = !errText.isEmpty ? errText : "Could not open Chavanni in your browser."
                     self.showCalmAlert(title: "Could not open Chavanni", message: msg, offerOpenLogs: true)
                 }
             }
@@ -738,6 +755,13 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 self.isBackingUp = false
                 self.backupItem.isEnabled = true
                 self.backupItem.title = "Back up now"
+
+                if res.exitCode == 0, parsed?.status == "skipped" {
+                    let skipMsg = parsed?.error
+                        ?? "Leave Sample data mode in Chavanni before backing up your real portfolio."
+                    self.showCalmAlert(title: "Backup skipped", message: skipMsg, offerOpenLogs: false)
+                    return
+                }
 
                 if res.exitCode != 0 || parsed == nil || parsed?.status == "failed" {
                     let errMsg = parsed?.error
@@ -869,9 +893,12 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 self.updateAvailableItem.isHidden = true
                 if userInitiated {
                     if result.disabled == true {
+                        let disabledMsg = (result.error?.isEmpty == false)
+                            ? result.error!
+                            : "CHAVANNI_NO_UPDATE_CHECK is enabled in your environment."
                         self.showCalmAlert(
                             title: "Update checks are disabled",
-                            message: "CHAVANNI_NO_UPDATE_CHECK is enabled in your environment.",
+                            message: disabledMsg,
                             offerOpenLogs: false
                         )
                     } else if let err = result.error, !err.isEmpty {
@@ -926,9 +953,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     @objc private func quitAction(_ sender: Any?) {
-        beginGracefulShutdown {
-            NSApp.terminate(nil)
-        }
+        NSApp.terminate(nil)
     }
 
     private func beginGracefulShutdown(completion: @escaping () -> Void) {
@@ -968,7 +993,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                     kill(pid, SIGKILL)
                 }
             }
-            DispatchQueue.main.async {
+            self?.runOnMainRunLoop {
                 self?.shutdownComplete = true
                 completion()
             }

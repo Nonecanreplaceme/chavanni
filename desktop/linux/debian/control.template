@@ -5,7 +5,7 @@ Priority: optional
 Architecture: amd64
 Installed-Size: @INSTALLED_SIZE@
 Maintainer: Shantanu Goel <shantanu@chavanni.in>
-Depends: libgtk-3-0
+Depends: libgtk-3-0t64 | libgtk-3-0
 Recommends: libayatana-appindicator3-1 | libappindicator3-1, xdg-utils
 Description: Local-first Indian stocks and mutual funds portfolio and tax workbench
  Chavanni is a local-first portfolio tracker and capital gains tax workbench

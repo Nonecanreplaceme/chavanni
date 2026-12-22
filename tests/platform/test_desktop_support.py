@@ -31,6 +31,16 @@ from chavanni.core.settings import get_app_settings
 from chavanni.web.runtime_state import RuntimeRecord, WebProcessLock, write_runtime_record
 
 
+@pytest.fixture(autouse=True)
+def _fake_spa_static_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Provide a self-contained fake frontend build so tests pass on clean CI checkouts."""
+    static_dir = tmp_path / "_fake_static"
+    static_dir.mkdir(parents=True, exist_ok=True)
+    (static_dir / "index.html").write_text("<!doctype html><html></html>\n", encoding="utf-8")
+    monkeypatch.setattr(start_cli.spa, "STATIC_DIR", static_dir)
+    return static_dir
+
+
 def _cfg(tmp_path: Path, name: str = "data", *, init_db: bool = True) -> Config:
     cfg = Config.load(data_dir=tmp_path / name, config_dir=tmp_path / f"{name}-cfg")
     if init_db:
@@ -273,19 +283,20 @@ def test_check_for_update_sample_mode_zero_network(
     write_active_mode(cfg, "sample")
 
     def _fail_get(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("network must not be called automatically in sample mode")
+        raise AssertionError("network must not be called in sample mode")
 
     monkeypatch.setattr(updates.httpx, "get", _fail_get)
-    result = updates.check_for_update(cfg, force=False, current_version="0.3.4")
-    assert result == {
+    expected = {
         "current_version": "0.3.4",
         "latest_version": None,
         "update_available": False,
         "release_url": None,
         "checked_at": None,
         "disabled": True,
-        "error": None,
+        "error": "Update checks are disabled while Sample data mode is active.",
     }
+    assert updates.check_for_update(cfg, force=False, current_version="0.3.4") == expected
+    assert updates.check_for_update(cfg, force=True, current_version="0.3.4") == expected
 
 
 # --- 4. Pre-upgrade backup on version change ----------------------------------------------------
@@ -584,3 +595,71 @@ def test_desktop_helper_check_update_and_sample_refusal(
     with pytest.raises(SystemExit) as exc_info:
         cli_main.main(["--sample", "desktop-helper", "paths"])
     assert exc_info.value.code == 1
+
+
+def test_start_reopen_only_exits_cleanly_when_not_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data_dir = tmp_path / "fresh-reopen-data"
+    config_dir = tmp_path / "fresh-reopen-cfg"
+    monkeypatch.setenv("CHAVANNI_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("CHAVANNI_CONFIG_DIR", str(config_dir))
+    monkeypatch.setattr(start_cli, "has_gui_session", lambda: True)
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli_main.main(["start", "--reopen-only"])
+    assert exc_info.value.code == 1
+    captured = capsys.readouterr()
+    assert "Chavanni is not running." in captured.err
+    assert not (data_dir / "chavanni.db").exists()
+    assert not (data_dir / "locks").exists()
+
+
+def test_status_fd_emits_browser_error_when_open_in_browser_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(start_cli, "has_gui_session", lambda: True)
+    monkeypatch.setattr(start_cli, "open_in_browser", lambda _path: False)
+
+    async def _fake_serve(self: Any, sockets: Any = None) -> None:
+        self._on_ready()
+
+    monkeypatch.setattr(start_cli._StartUvicornServer, "serve", _fake_serve)
+
+    read_fd, write_fd = os.pipe()
+    rc = start_cli.run_start_command(
+        cfg,
+        port=0,
+        no_browser=False,
+        status_fd=write_fd,
+    )
+    assert rc == 0
+    events = _read_ndjson_fd(read_fd)
+    assert [e["event"] for e in events] == ["starting", "ready", "browser_error"]
+    assert events[2]["url"] == events[1]["url"]
+    assert events[1]["url"] in events[2]["message"]
+
+
+def test_desktop_helper_backup_skipped_in_sample_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data_dir = tmp_path / "sample-backup-data"
+    config_dir = tmp_path / "sample-backup-cfg"
+    second_dir = tmp_path / "second-backup-dir"
+    second_dir.mkdir()
+    monkeypatch.setenv("CHAVANNI_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("CHAVANNI_CONFIG_DIR", str(config_dir))
+
+    cfg = Config.load(data_dir=data_dir, config_dir=config_dir)
+    write_active_mode(cfg, "sample")
+
+    cli_main.main(["desktop-helper", "backup"])
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out)
+    assert payload["status"] == "skipped"
+    assert payload["summary"] is None
+    assert "Sample data mode" in payload["error"]
+    assert payload["backups_dir"] == str(data_dir / "backups")
+    assert not (data_dir / "chavanni.db").exists()
+    assert list(second_dir.iterdir()) == []

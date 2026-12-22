@@ -14,6 +14,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <glib-unix.h>
 #include <gtk/gtk.h>
 #include <limits.h>
 #include <signal.h>
@@ -965,17 +966,30 @@ static void handle_status_line(ChavanniApp *app, const char *line, size_t len) {
         app->external_server_pid = json_get_int64(line, end, "pid", &ext_pid) ? (pid_t)ext_pid : 0;
         app->server_state = STATE_RUNNING_EXTERNAL;
         sync_ui_state(app);
+    } else if (strcmp(event, "browser_error") == 0) {
+        gchar *msg = json_get_string(line, end, "message");
+        show_nonblocking_dialog(
+            app,
+            GTK_MESSAGE_WARNING,
+            "Could not open browser",
+            (msg && msg[0] != '\0') ? msg : "Could not open your browser automatically.",
+            TRUE,
+            NULL
+        );
+        g_free(msg);
     } else if (strcmp(event, "error") == 0) {
         app->owns_server = FALSE;
         app->is_starting_server = FALSE;
-        app->startup_error_shown = TRUE;
         app->server_state = STATE_FAILED;
         gchar *msg = json_get_string(line, end, "message");
         sync_ui_state(app);
-        show_startup_error_dialog(
-            app,
-            (msg && msg[0] != '\0') ? msg : "Chavanni could not start. Check the logs folder for details."
-        );
+        if (!app->startup_error_shown) {
+            app->startup_error_shown = TRUE;
+            show_startup_error_dialog(
+                app,
+                (msg && msg[0] != '\0') ? msg : "Chavanni could not start. Check the logs folder for details."
+            );
+        }
         g_free(msg);
     }
 
@@ -1112,6 +1126,39 @@ static gboolean on_server_stderr_io(GIOChannel *chan, GIOCondition cond, gpointe
     return G_SOURCE_CONTINUE;
 }
 
+static void drain_status_pipe(ChavanniApp *app) {
+    if (!app->status_chan) {
+        return;
+    }
+    int fd = g_io_channel_unix_get_fd(app->status_chan);
+    char buf[4096];
+    for (;;) {
+        ssize_t n = read(fd, buf, sizeof(buf));
+        if (n > 0) {
+            g_string_append_len(app->status_buf, buf, n);
+        } else if (n == 0) {
+            break;
+        } else {
+            if (errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+    }
+    char *nl = NULL;
+    while ((nl = strchr(app->status_buf->str, '\n')) != NULL) {
+        size_t line_len = (size_t)(nl - app->status_buf->str);
+        if (line_len > 0) {
+            handle_status_line(app, app->status_buf->str, line_len);
+        }
+        g_string_erase(app->status_buf, 0, (gssize)(line_len + 1));
+    }
+    if (app->status_buf->len > 0) {
+        handle_status_line(app, app->status_buf->str, app->status_buf->len);
+        g_string_truncate(app->status_buf, 0);
+    }
+}
+
 static void on_server_child_exit(GPid pid, gint wait_status, gpointer user_data) {
     (void)wait_status;
     ChavanniApp *app = (ChavanniApp *)user_data;
@@ -1121,6 +1168,8 @@ static void on_server_child_exit(GPid pid, gint wait_status, gpointer user_data)
         app->server_pid = 0;
     }
     app->server_watch_id = 0;
+
+    drain_status_pipe(app);
 
     gboolean was_owned = app->owns_server;
     gboolean was_starting = app->is_starting_server;
@@ -1316,6 +1365,16 @@ static void start_server(ChavanniApp *app, gboolean no_browser) {
  * Actions: Open Chavanni, Backup, Check for Updates, Quit
  * ------------------------------------------------------------------------- */
 
+static gboolean is_process_alive(pid_t pid) {
+    if (pid <= 0) {
+        return FALSE;
+    }
+    if (kill(pid, 0) == 0) {
+        return TRUE;
+    }
+    return errno == EPERM;
+}
+
 static void on_open_chavanni_done(ChavanniApp *app,
                                   gint exit_code,
                                   const gchar *stdout_str,
@@ -1325,6 +1384,16 @@ static void on_open_chavanni_done(ChavanniApp *app,
     (void)user_data;
     if (exit_code != 0) {
         gchar *trimmed = g_strstrip(g_strdup(stderr_str ? stderr_str : ""));
+        gchar *lower = g_ascii_strdown(trimmed, -1);
+        gboolean not_running = (strstr(lower, "not running") != NULL);
+        g_free(lower);
+        gboolean no_owned_alive = (!app->owns_server || !is_process_alive((pid_t)app->server_pid));
+        if (not_running || (no_owned_alive && !is_process_alive(app->external_server_pid))) {
+            g_free(trimmed);
+            app->external_server_pid = 0;
+            start_server(app, FALSE);
+            return;
+        }
         show_nonblocking_dialog(
             app,
             GTK_MESSAGE_WARNING,
@@ -1335,16 +1404,6 @@ static void on_open_chavanni_done(ChavanniApp *app,
         );
         g_free(trimmed);
     }
-}
-
-static gboolean is_process_alive(pid_t pid) {
-    if (pid <= 0) {
-        return FALSE;
-    }
-    if (kill(pid, 0) == 0) {
-        return TRUE;
-    }
-    return errno == EPERM;
 }
 
 static void open_chavanni(ChavanniApp *app) {
@@ -1360,7 +1419,7 @@ static void open_chavanni(ChavanniApp *app) {
         start_server(app, FALSE);
         return;
     }
-    const gchar *args[] = { "start", NULL };
+    const gchar *args[] = { "start", "--reopen-only", NULL };
     run_python_async(app, args, on_open_chavanni_done, NULL);
 }
 
@@ -1390,6 +1449,17 @@ static void on_backup_done(ChavanniApp *app,
     const char *end = s + strlen(s);
     gchar *top_status = json_get_string(s, end, "status");
     gchar *top_error = json_get_string(s, end, "error");
+
+    if (exit_code == 0 && top_status && strcmp(top_status, "skipped") == 0) {
+        const gchar *msg = (top_error && top_error[0])
+                               ? top_error
+                               : "Leave Sample data mode in Chavanni before backing up your real portfolio.";
+        set_feedback_text(app, "Backup skipped (Sample data mode).");
+        show_nonblocking_dialog(app, GTK_MESSAGE_INFO, "Backup skipped", msg, FALSE, NULL);
+        g_free(top_status);
+        g_free(top_error);
+        return;
+    }
 
     if (exit_code != 0 || !top_status || strcmp(top_status, "failed") == 0) {
         gchar *err_trim = g_strstrip(g_strdup(stderr_str ? stderr_str : ""));
@@ -1523,7 +1593,7 @@ static void on_update_check_done(ChavanniApp *app,
                     app,
                     GTK_MESSAGE_INFO,
                     "Update checks are disabled",
-                    "CHAVANNI_NO_UPDATE_CHECK is enabled in your environment.",
+                    (err_msg && err_msg[0]) ? err_msg : "CHAVANNI_NO_UPDATE_CHECK is enabled in your environment.",
                     FALSE,
                     NULL
                 );
@@ -2212,10 +2282,6 @@ static void on_app_shutdown(GApplication *gapp, gpointer user_data) {
     if (app->stderr_buf) {
         g_string_free(app->stderr_buf, TRUE);
     }
-    if (app->ai_dl_handle) {
-        dlclose(app->ai_dl_handle);
-        app->ai_dl_handle = NULL;
-    }
 
     g_free(app->self_exe);
     g_free(app->bundle_root);
@@ -2227,6 +2293,12 @@ static void on_app_shutdown(GApplication *gapp, gpointer user_data) {
     g_free(app->app_version);
     g_free(app->pending_release_url);
     g_free(app->pending_latest_version);
+}
+
+static gboolean on_unix_signal(gpointer user_data) {
+    ChavanniApp *app = (ChavanniApp *)user_data;
+    begin_graceful_shutdown(app);
+    return G_SOURCE_REMOVE;
 }
 
 int main(int argc, char **argv) {
@@ -2241,6 +2313,9 @@ int main(int argc, char **argv) {
     );
     g_signal_connect(app.gtk_app, "command-line", G_CALLBACK(on_command_line), &app);
     g_signal_connect(app.gtk_app, "shutdown", G_CALLBACK(on_app_shutdown), &app);
+
+    g_unix_signal_add(SIGTERM, on_unix_signal, &app);
+    g_unix_signal_add(SIGINT, on_unix_signal, &app);
 
     int status = g_application_run(G_APPLICATION(app.gtk_app), argc, argv);
     g_object_unref(app.gtk_app);

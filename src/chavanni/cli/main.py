@@ -169,6 +169,12 @@ def main(argv: list[str] | None = None) -> None:
     )
     p_start.add_argument("--host", default=None, help=argparse.SUPPRESS)
     p_start.add_argument("--status-fd", type=_positive_fd, default=None, help=argparse.SUPPRESS)
+    p_start.add_argument(
+        "--reopen-only",
+        action="store_true",
+        default=False,
+        help=argparse.SUPPRESS,
+    )
 
     p_dh = sub.add_parser("desktop-helper", help=argparse.SUPPRESS)
     dh_sub = p_dh.add_subparsers(dest="helper_cmd", required=True)
@@ -373,9 +379,28 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "export-openapi":
         _run_command(args, cfg)
         return
-    if args.command == "desktop-helper" and args.helper_cmd in ("paths", "check-update"):
-        _run_desktop_helper_readonly(args, cfg)
-        return
+    if args.command == "desktop-helper":
+        if args.helper_cmd in ("paths", "check-update"):
+            _run_desktop_helper_readonly(args, cfg)
+            return
+        if args.helper_cmd == "backup":
+            from chavanni.core.data_mode import read_active_mode
+
+            if read_active_mode(cfg) == "sample":
+                print(
+                    json.dumps(
+                        {
+                            "status": "skipped",
+                            "summary": None,
+                            "error": (
+                                "Leave Sample data mode in Chavanni before backing up your "
+                                "real portfolio."
+                            ),
+                            "backups_dir": str(cfg.backups_dir),
+                        }
+                    )
+                )
+                return
     if args.command == "migrate":
         # `_run_migrate` takes the shared lock only after its refusals and confirmation prompt.
         try:
@@ -429,6 +454,11 @@ def main(argv: list[str] | None = None) -> None:
                     "On a headless or remote server, use `chavanni web` with a bootstrap token "
                     "instead, or pass `--no-browser`."
                 )
+            if args.reopen_only:
+                from chavanni.web.runtime_state import WEB_LOCK_FILENAME
+
+                if not (cfg.locks_dir / WEB_LOCK_FILENAME).is_file():
+                    raise StartError("Chavanni is not running.")
         except StartError as exc:
             _emit_start_error_if_needed(str(exc))
             print(f"Error: {exc}", file=sys.stderr)
@@ -811,6 +841,23 @@ def _run_command(
 
     if args.command == "desktop-helper":
         if args.helper_cmd == "backup":
+            from chavanni.core.data_mode import read_active_mode
+
+            if read_active_mode(cfg) == "sample":
+                print(
+                    json.dumps(
+                        {
+                            "status": "skipped",
+                            "summary": None,
+                            "error": (
+                                "Leave Sample data mode in Chavanni before backing up your "
+                                "real portfolio."
+                            ),
+                            "backups_dir": str(cfg.backups_dir),
+                        }
+                    )
+                )
+                return
             _prepare_nonservice_database(cfg, state=db_state)
             try:
                 res = run_job(cfg, "backup")
@@ -898,6 +945,7 @@ def _run_command(
             log_file=args.log_file,
             no_browser=args.no_browser,
             status_fd=args.status_fd,
+            reopen_only=args.reopen_only,
         )
         return
 

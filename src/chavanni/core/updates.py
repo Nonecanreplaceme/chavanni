@@ -139,7 +139,17 @@ def check_for_update(
     current_version: str = __version__,
 ) -> dict[str, Any]:
     """Check GitHub Releases for a newer Chavanni version, caching results for 24 hours."""
-    if _is_disabled() or (not force and read_active_mode(cfg) == "sample"):
+    if read_active_mode(cfg) == "sample":
+        return {
+            "current_version": current_version,
+            "latest_version": None,
+            "update_available": False,
+            "release_url": None,
+            "checked_at": None,
+            "disabled": True,
+            "error": "Update checks are disabled while Sample data mode is active.",
+        }
+    if _is_disabled():
         return {
             "current_version": current_version,
             "latest_version": None,

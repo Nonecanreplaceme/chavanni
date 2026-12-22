@@ -41,6 +41,7 @@ from chavanni.web.app import create_app
 from chavanni.web.auth import LOCAL_START_HOST, issue_start_signin_code, sweep_handoff_files
 from chavanni.web.routes import spa
 from chavanni.web.runtime_state import (
+    WEB_LOCK_FILENAME,
     RuntimeHeartbeat,
     RuntimeRecord,
     WebProcessLock,
@@ -479,7 +480,7 @@ class _StartUvicornServer(uvicorn.Server):
             self._on_ready()
 
 
-def _mint_and_open_browser(cfg: Config, *, instance_id: str, url: str) -> None:
+def _mint_and_open_browser(cfg: Config, *, instance_id: str, url: str) -> bool:
     handoff_name = f"signin-{secrets.token_hex(12)}.html"
     conn = connect_rw(cfg.db_path)
     try:
@@ -496,6 +497,8 @@ def _mint_and_open_browser(cfg: Config, *, instance_id: str, url: str) -> None:
             file=sys.stderr,
             flush=True,
         )
+        return False
+    return True
 
 
 def run_start_command(
@@ -505,6 +508,7 @@ def run_start_command(
     log_file: Path | None = None,
     no_browser: bool = False,
     status_fd: int | None = None,
+    reopen_only: bool = False,
 ) -> int:
     """Run `chavanni start` (or reopen an already-running local start instance)."""
     emitter = _StatusEmitter(status_fd)
@@ -514,6 +518,7 @@ def run_start_command(
             port=port,
             log_file=log_file,
             no_browser=no_browser,
+            reopen_only=reopen_only,
             emitter=emitter,
         )
     except Exception as exc:
@@ -529,6 +534,7 @@ def _run_start_command_inner(
     port: int | None = None,
     log_file: Path | None = None,
     no_browser: bool = False,
+    reopen_only: bool = False,
     emitter: _StatusEmitter,
 ) -> int:
     check_frontend_built()
@@ -538,6 +544,9 @@ def _run_start_command_inner(
             "On a headless or remote server, use `chavanni web` with a bootstrap token "
             "instead, or pass `--no-browser`."
         )
+
+    if reopen_only and not (cfg.locks_dir / WEB_LOCK_FILENAME).is_file():
+        raise StartError("Chavanni is not running.")
 
     cfg.ensure_dirs()
     lock = WebProcessLock.acquire(cfg)
@@ -569,7 +578,11 @@ def _run_start_command_inner(
                     f"Chavanni is already running at {url}; opening in your browser.",
                     flush=True,
                 )
-                _mint_and_open_browser(cfg, instance_id=record.instance_id, url=url)
+                if not _mint_and_open_browser(cfg, instance_id=record.instance_id, url=url):
+                    raise StartError(
+                        f"Chavanni is running at {url}, but could not open your browser "
+                        f"automatically. Open {url} manually."
+                    )
                 return 0
             raise StartError(
                 "Another Chavanni start instance holds this data folder, but did not respond cleanly."
@@ -579,6 +592,10 @@ def _run_start_command_inner(
             "systemd). Stop that server before running `chavanni start`, or open it at its "
             "configured address."
         )
+
+    if reopen_only:
+        lock.release()
+        raise StartError("Chavanni is not running.")
 
     instance_id: str | None = None
     heartbeat: RuntimeHeartbeat | None = None
@@ -730,7 +747,16 @@ def _run_start_command_inner(
                 }
             )
             if not no_browser:
-                _mint_and_open_browser(cfg, instance_id=instance_id, url=url)
+                if not _mint_and_open_browser(cfg, instance_id=instance_id, url=url):
+                    emitter.emit(
+                        {
+                            "event": "browser_error",
+                            "url": url,
+                            "message": (
+                                f"Could not open your browser automatically. Open {url} manually."
+                            ),
+                        }
+                    )
 
         server = _StartUvicornServer(uv_config, on_ready=_on_ready)
         try:

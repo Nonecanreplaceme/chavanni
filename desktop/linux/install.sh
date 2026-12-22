@@ -40,6 +40,17 @@ APPS_DIR="$XDG_DATA_HOME/applications"
 ICONS_DIR="$XDG_DATA_HOME/icons/hicolor"
 MARKER_FILE=".chavanni-desktop-install"
 
+expand_tilde() {
+  local p="$1"
+  if [[ "$p" == "~" ]]; then
+    printf '%s' "$HOME"
+  elif [[ "$p" == "~/"* ]]; then
+    printf '%s' "$HOME/${p#\~/}"
+  else
+    printf '%s' "$p"
+  fi
+}
+
 canonical_path() {
   local target="$1"
   if command -v realpath >/dev/null 2>&1 && realpath -m "$target" >/dev/null 2>&1; then
@@ -63,11 +74,18 @@ paths_overlap() {
   [[ "$a" == "$b"/* || "$b" == "$a"/* ]]
 }
 
+PREFIX="$(expand_tilde "$PREFIX")"
 RESOLVED_PREFIX="$(canonical_path "$PREFIX")"
 RESOLVED_HOME="$(canonical_path "$HOME")"
+RESOLVED_SCRIPT_DIR="$(canonical_path "$SCRIPT_DIR")"
 
 if [[ "$RESOLVED_PREFIX" == "/" || "$RESOLVED_PREFIX" == "$RESOLVED_HOME" || "$RESOLVED_HOME" == "$RESOLVED_PREFIX"/* ]]; then
   echo "Error: Refusing to install into unsafe prefix: $RESOLVED_PREFIX" >&2
+  exit 1
+fi
+
+if paths_overlap "$RESOLVED_PREFIX" "$RESOLVED_SCRIPT_DIR"; then
+  echo "Error: Refusing to install into prefix ($RESOLVED_PREFIX) that overlaps the installer bundle directory ($RESOLVED_SCRIPT_DIR)." >&2
   exit 1
 fi
 
@@ -78,10 +96,10 @@ PROTECTED_DIRS=(
   "$HOME/.config/chavanni"
 )
 if [[ -n "${CHAVANNI_DATA_DIR:-}" ]]; then
-  PROTECTED_DIRS+=("$CHAVANNI_DATA_DIR")
+  PROTECTED_DIRS+=("$(expand_tilde "$CHAVANNI_DATA_DIR")")
 fi
 if [[ -n "${CHAVANNI_CONFIG_DIR:-}" ]]; then
-  PROTECTED_DIRS+=("$CHAVANNI_CONFIG_DIR")
+  PROTECTED_DIRS+=("$(expand_tilde "$CHAVANNI_CONFIG_DIR")")
 fi
 
 for protected in "${PROTECTED_DIRS[@]}"; do
