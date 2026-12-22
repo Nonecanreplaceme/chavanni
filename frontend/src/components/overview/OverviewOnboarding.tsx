@@ -66,16 +66,7 @@ export const OverviewOnboarding: React.FC<{
             >
               KFintech CAS page
             </a>
-            , or{" "}
-            <a
-              href="https://www.mfcentral.com"
-              target="_blank"
-              rel="noreferrer"
-              className="text-[var(--cv-accent)] underline"
-            >
-              MFCentral
-            </a>
-            , the joint CAMS and KFintech portal.
+            .
           </li>
           <li>
             Choose statement type <strong>Detailed</strong> — not <strong>Summary</strong> — and
@@ -83,8 +74,7 @@ export const OverviewOnboarding: React.FC<{
           </li>
           <li>
             Ask for all folios from the earliest date you invested until today: on CAMS enter
-            01/01/1990 as the start date. On MFCentral one request covers up to 365 days, so
-            download one Detailed CAS for each year you need.
+            01/01/1990 as the start date.
           </li>
           <li>
             The PDF is emailed to the address registered in your folios, protected with the

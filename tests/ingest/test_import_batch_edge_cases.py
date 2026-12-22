@@ -15,7 +15,7 @@ from chavanni.cli.main import main as cli_main
 from chavanni.core.config import Config
 from chavanni.core.db.connect import write_tx
 from chavanni.core.ingest.file_guidance import UnknownFileError, _pdf_inspect
-from chavanni.core.ingest.models import CommitBlockedError, PreviewOutdatedError
+from chavanni.core.ingest.models import CommitBlockedError, IngestionError, PreviewOutdatedError
 from chavanni.core.ingest.pipeline import commit_import, preview_import
 from chavanni.core.ingest.pipeline.common import commit_blockers
 from chavanni.core.ledger.account_links import set_account_link
@@ -765,6 +765,18 @@ def test_valid_pdf_that_is_not_a_cas_is_classified_as_pdf(tmp_path: Path) -> Non
         preview_import(conn, raw, "salary.pdf")
     assert excinfo.value.info.kind == "pdf"
     assert str(excinfo.value)
+    conn.close()
+
+
+def test_mfcentral_pdf_says_unsupported_and_points_to_cams_or_kfintech(tmp_path: Path) -> None:
+    cfg, conn = _setup(tmp_path)
+    raw = base._minimal_pdf("MFCentral Consolidated Account Statement")
+    with pytest.raises(IngestionError) as excinfo:
+        preview_import(conn, raw, "cas_detailed_report_2026_12_22_093534.pdf")
+    message = str(excinfo.value)
+    assert "MFCentral CAS PDFs are not supported yet" in message
+    assert "CAMS or KFintech" in message
+    assert "column headings" not in message.lower()
     conn.close()
 
 

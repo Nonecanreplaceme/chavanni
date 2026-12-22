@@ -263,3 +263,45 @@ describe("UnknownFileGuidance for a damaged PDF", () => {
     expect(text).not.toContain("does not look like a CAMS");
   });
 });
+
+describe("UnknownFileGuidance for a PDF", () => {
+  it("does not show the column-headings message for a PDF", () => {
+    const { container } = render(
+      <UnknownFileGuidance
+        info={{
+          code: "unknown_file",
+          message: "This looks like a PDF document.",
+          file_kind: "pdf",
+          file_kind_label: "PDF document",
+          brand: null,
+          columns: [],
+          supported_formats: [],
+          recommended_downloads: [],
+        }}
+      />
+    );
+    const text = container.textContent ?? "";
+    expect(text).toContain("does not look like a CAMS/KFintech or NSDL/CDSL CAS statement");
+    expect(text).not.toContain("No column headings were found");
+  });
+
+  it("says a locked PDF is locked and does not mention column headings", () => {
+    const { container } = render(
+      <UnknownFileGuidance
+        info={{
+          code: "unknown_file",
+          message: "This looks like a locked PDF document.",
+          file_kind: "locked_pdf",
+          file_kind_label: "locked PDF document",
+          brand: null,
+          columns: [],
+          supported_formats: [],
+          recommended_downloads: [],
+        }}
+      />
+    );
+    const text = container.textContent ?? "";
+    expect(text).toContain("It is locked with a password");
+    expect(text).not.toContain("No column headings were found");
+  });
+});

@@ -78,7 +78,6 @@ test("empty database: every page renders a neutral empty state", async ({ page }
   await expect(page.getByRole("button", { name: "Explore with sample data" })).toBeVisible();
   await expect(page.locator('a[href*="camsonline"]')).toBeVisible();
   await expect(page.locator('a[href*="kfintech"]')).toBeVisible();
-  await expect(page.locator('a[href*="mfcentral"]')).toBeVisible();
   await expectNoTechnicalTerms(page);
 
   await goTab(page, "Holdings");

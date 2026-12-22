@@ -261,7 +261,7 @@ export const InboxUploadTab: React.FC<{
               <div className="px-4 pb-4 pt-2 border-t border-[var(--cv-rule)] grid grid-cols-1 md:grid-cols-2 gap-3 text-[12px]">
                 <div className="p-3 rounded-[2px] bg-[var(--cv-surface)] border border-[var(--cv-rule)] space-y-1">
                   <div className="font-semibold text-[var(--cv-ink)]">
-                    CAMS / KFintech / MFCentral (Mutual Funds)
+                    CAMS / KFintech (Mutual Funds)
                   </div>
                   <p className="text-[var(--cv-ink-muted)] leading-relaxed">
                     Request a <strong>Detailed CAS PDF</strong> (not Summary) covering your full

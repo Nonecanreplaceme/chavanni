@@ -766,6 +766,39 @@ _ORIGINAL_READ_CAS_PDF = casparser.read_cas_pdf
 _PASSWORD_MESSAGE = (
     "Incorrect or missing CAS PDF password. Enter the password or save it in Settings."
 )
+_MF_CENTRAL_MESSAGE = (
+    "MFCentral CAS PDFs are not supported yet. Request a Detailed CAS PDF directly "
+    "from CAMS or KFintech instead."
+)
+
+
+def _looks_like_mfcentral_pdf(data: bytes, password: str) -> bool:
+    """Whether the PDF identifies itself as an MFCentral statement (unsupported template)."""
+    try:
+        import pypdfium2 as pdfium
+
+        doc = pdfium.PdfDocument(io.BytesIO(data), password=password)
+    except Exception:  # noqa: BLE001 - a PDF we cannot inspect is simply not identified
+        return False
+    try:
+        for idx in range(min(len(doc), 2)):
+            page = doc[idx]
+            try:
+                textpage = page.get_textpage()
+                try:
+                    text = textpage.get_text_bounded() or ""
+                finally:
+                    textpage.close()
+            finally:
+                page.close()
+            low = text.casefold()
+            if "mfcentral" in low or "mf central" in low:
+                return True
+    except Exception:  # noqa: BLE001 - an unreadable page is simply not identified
+        return False
+    finally:
+        doc.close()
+    return False
 
 
 def parse_cas_pdf(data: bytes, *, password: str | None = None) -> ParsedStatement:
@@ -832,6 +865,8 @@ def _parse_cas_pdf_local(data: bytes, *, password: str | None = None) -> ParsedS
     except IncorrectPasswordError as exc:
         raise PasswordRequiredError(_PASSWORD_MESSAGE) from exc
     except (CASParseError, ParserException, ValueError, RuntimeError) as exc:
+        if _looks_like_mfcentral_pdf(data, password or ""):
+            raise IngestionError(_MF_CENTRAL_MESSAGE) from exc
         raise IngestionError(f"Could not parse CAS PDF: {exc}") from exc
     cas_data = _as_dict(raw_obj)
     file_type = _enum_name(cas_data.get("file_type") or "CAMS")

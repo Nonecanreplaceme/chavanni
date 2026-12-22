@@ -21,6 +21,14 @@ export const UnknownFileGuidance: React.FC<{
       {info.file_kind === "damaged_pdf" && (
         <div>Download it again from the source and import the new file.</div>
       )}
+      {info.file_kind === "locked_pdf" && (
+        <div className="text-[var(--cv-ink-muted)]">It is locked with a password.</div>
+      )}
+      {info.file_kind === "pdf" && (
+        <div className="text-[var(--cv-ink-muted)]">
+          It does not look like a CAMS/KFintech or NSDL/CDSL CAS statement.
+        </div>
+      )}
       {info.columns.length > 0 ? (
         <div>
           <div className="font-semibold">Columns found</div>
@@ -41,7 +49,7 @@ export const UnknownFileGuidance: React.FC<{
           </div>
         </div>
       ) : (
-        info.file_kind !== "damaged_pdf" && (
+        ["csv", "excel"].includes(info.file_kind) && (
           <div className="text-[var(--cv-ink-muted)]">No column headings were found.</div>
         )
       )}

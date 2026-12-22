@@ -96,7 +96,7 @@ SUPPORTED_FORMATS: tuple[SupportedFormat, ...] = (
     SupportedFormat(
         "CAMS / KFintech mutual fund CAS",
         "Password-protected PDF",
-        "Request a Detailed CAS PDF from CAMS, KFintech or MFCentral (not Summary), and save its "
+        "Request a Detailed CAS PDF from CAMS or KFintech (not Summary), and save its "
         "password in Settings → Security & Secrets.",
     ),
     SupportedFormat(
