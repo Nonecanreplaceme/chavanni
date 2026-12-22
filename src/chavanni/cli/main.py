@@ -21,6 +21,7 @@ from pathlib import Path
 import httpx
 import uvicorn
 
+from chavanni import __version__
 from chavanni.core.clock import now_utc, to_ist_date
 from chavanni.core.config import Config, ConfigError
 from chavanni.core.data_mode import DataModeError
@@ -106,6 +107,16 @@ def _poll_seconds(value: str) -> float:
     return seconds
 
 
+def _positive_fd(value: str) -> int:
+    try:
+        fd = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("--status-fd must be a positive integer file descriptor") from exc
+    if fd <= 0:
+        raise argparse.ArgumentTypeError("--status-fd must be a positive integer file descriptor")
+    return fd
+
+
 def main(argv: list[str] | None = None) -> None:
     # Everything this process creates (the raw statement `import` saves, WAL files, lock files) is
     # readable only by this user, whatever the shell's umask is.
@@ -157,6 +168,20 @@ def main(argv: list[str] | None = None) -> None:
         help="Start without opening a browser or minting a sign-in code",
     )
     p_start.add_argument("--host", default=None, help=argparse.SUPPRESS)
+    p_start.add_argument("--status-fd", type=_positive_fd, default=None, help=argparse.SUPPRESS)
+    p_start.add_argument(
+        "--reopen-only",
+        action="store_true",
+        default=False,
+        help=argparse.SUPPRESS,
+    )
+
+    p_dh = sub.add_parser("desktop-helper", help=argparse.SUPPRESS)
+    dh_sub = p_dh.add_subparsers(dest="helper_cmd", required=True)
+    dh_sub.add_parser("paths", help=argparse.SUPPRESS)
+    dh_sub.add_parser("backup", help=argparse.SUPPRESS)
+    p_dh_upd = dh_sub.add_parser("check-update", help=argparse.SUPPRESS)
+    p_dh_upd.add_argument("--force", action="store_true", default=False, help=argparse.SUPPRESS)
 
     p_mcp = sub.add_parser("mcp", help="Run read-only MCP server (stdio by default, or --http)")
     p_mcp.add_argument("--http", action="store_true", help="Serve Streamable HTTP MCP over network")
@@ -266,6 +291,15 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     args = parser.parse_args((["--sample"] if want_sample else []) + clean_argv)
+
+    def _emit_start_error_if_needed(message: str) -> None:
+        if args.command == "start" and getattr(args, "status_fd", None) is not None:
+            from chavanni.cli.start import emit_status_error
+
+            fd = args.status_fd
+            args.status_fd = None
+            emit_status_error(fd, message)
+
     try:
         if args.command == "export-openapi":
             cfg = Config.load()
@@ -278,6 +312,7 @@ def main(argv: list[str] | None = None) -> None:
             recover_restore_journal(cfg)
             cfg = Config.load()  # the recovery may have put another config.toml in place
     except (RestoreError, ConfigError) as exc:
+        _emit_start_error_if_needed(str(exc))
         print(f"Error: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
 
@@ -289,12 +324,20 @@ def main(argv: list[str] | None = None) -> None:
                 file=sys.stderr,
             )
             raise SystemExit(1)
-        if args.command in ("web", "start", "scheduler", "migrate", "export-openapi"):
-            print(
-                f"Error: --sample cannot be used with `chavanni {args.command}`. "
-                "Use it with data commands such as pans, import, run, secret, mcp, restore and backup.",
-                file=sys.stderr,
+        if args.command in (
+            "web",
+            "start",
+            "scheduler",
+            "migrate",
+            "export-openapi",
+            "desktop-helper",
+        ):
+            msg = (
+                f"--sample cannot be used with `chavanni {args.command}`. "
+                "Use it with data commands such as pans, import, run, secret, mcp, restore and backup."
             )
+            _emit_start_error_if_needed(msg)
+            print(f"Error: {msg}", file=sys.stderr)
             raise SystemExit(1)
         from chavanni.core.data_mode import (
             SAMPLE_MARKER_FILENAME,
@@ -336,6 +379,28 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "export-openapi":
         _run_command(args, cfg)
         return
+    if args.command == "desktop-helper":
+        if args.helper_cmd in ("paths", "check-update"):
+            _run_desktop_helper_readonly(args, cfg)
+            return
+        if args.helper_cmd == "backup":
+            from chavanni.core.data_mode import read_active_mode
+
+            if read_active_mode(cfg) == "sample":
+                print(
+                    json.dumps(
+                        {
+                            "status": "skipped",
+                            "summary": None,
+                            "error": (
+                                "Leave Sample data mode in Chavanni before backing up your "
+                                "real portfolio."
+                            ),
+                            "backups_dir": str(cfg.backups_dir),
+                        }
+                    )
+                )
+                return
     if args.command == "migrate":
         # `_run_migrate` takes the shared lock only after its refusals and confirmation prompt.
         try:
@@ -366,14 +431,20 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     if args.command == "start":
+        from chavanni.cli.start import (
+            StartError,
+            check_frontend_built,
+            has_gui_session,
+        )
+
         if args.host is not None:
-            print(
-                "Error: `chavanni start` listens on this computer only and does not accept --host. "
-                "Use `chavanni web --host ...` for network access.",
-                file=sys.stderr,
+            msg = (
+                "`chavanni start` listens on this computer only and does not accept --host. "
+                "Use `chavanni web --host ...` for network access."
             )
+            _emit_start_error_if_needed(msg)
+            print(f"Error: {msg}", file=sys.stderr)
             raise SystemExit(1)
-        from chavanni.cli.start import StartError, check_frontend_built, has_gui_session
 
         try:
             check_frontend_built()
@@ -383,7 +454,13 @@ def main(argv: list[str] | None = None) -> None:
                     "On a headless or remote server, use `chavanni web` with a bootstrap token "
                     "instead, or pass `--no-browser`."
                 )
+            if args.reopen_only:
+                from chavanni.web.runtime_state import WEB_LOCK_FILENAME
+
+                if not (cfg.locks_dir / WEB_LOCK_FILENAME).is_file():
+                    raise StartError("Chavanni is not running.")
         except StartError as exc:
+            _emit_start_error_if_needed(str(exc))
             print(f"Error: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
 
@@ -404,6 +481,7 @@ def main(argv: list[str] | None = None) -> None:
         try:
             stack.enter_context(database_access_lock(cfg))
         except DatabaseInUseError as exc:
+            _emit_start_error_if_needed(str(exc))
             print(f"Error: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
         try:
@@ -697,6 +775,29 @@ def _browser_url(host: str, port: int) -> str:
     return f"http://{host}:{port}"
 
 
+def _run_desktop_helper_readonly(args: argparse.Namespace, cfg: Config) -> None:
+    """Handle read-only `desktop-helper` subcommands with clean JSON stdout and no DB creation."""
+    if args.helper_cmd == "paths":
+        print(
+            json.dumps(
+                {
+                    "data_dir": str(cfg.data_dir),
+                    "config_dir": str(cfg.config_dir),
+                    "backups_dir": str(cfg.backups_dir),
+                    "logs_dir": str(cfg.data_dir / "logs"),
+                    "version": __version__,
+                }
+            )
+        )
+        return
+    if args.helper_cmd == "check-update":
+        from chavanni.core.updates import check_for_update
+
+        result = check_for_update(cfg, force=bool(args.force))
+        print(json.dumps(result))
+        return
+
+
 def _print_data_source(cfg: Config, *, to_stderr: bool = False) -> None:
     """Say plainly which data set this command uses (issue #36)."""
     stream = sys.stderr if to_stderr else sys.stdout
@@ -736,6 +837,61 @@ def _run_command(
             print(f"Error: Could not write the OpenAPI schema to {args.output}: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
         print(f"Wrote OpenAPI schema to {args.output}")
+        return
+
+    if args.command == "desktop-helper":
+        if args.helper_cmd == "backup":
+            from chavanni.core.data_mode import read_active_mode
+
+            if read_active_mode(cfg) == "sample":
+                print(
+                    json.dumps(
+                        {
+                            "status": "skipped",
+                            "summary": None,
+                            "error": (
+                                "Leave Sample data mode in Chavanni before backing up your "
+                                "real portfolio."
+                            ),
+                            "backups_dir": str(cfg.backups_dir),
+                        }
+                    )
+                )
+                return
+            _prepare_nonservice_database(cfg, state=db_state)
+            try:
+                res = run_job(cfg, "backup")
+            except (
+                RuntimeError,
+                DataModeError,
+                BackupError,
+                ValueError,
+                OSError,
+                sqlite3.Error,
+            ) as exc:
+                print(
+                    json.dumps(
+                        {
+                            "status": "failed",
+                            "summary": None,
+                            "error": str(exc),
+                            "backups_dir": str(cfg.backups_dir),
+                        }
+                    )
+                )
+                raise SystemExit(1) from exc
+            print(
+                json.dumps(
+                    {
+                        "status": res.status,
+                        "summary": res.summary,
+                        "error": None,
+                        "backups_dir": str(cfg.backups_dir),
+                    }
+                )
+            )
+            return
+        _run_desktop_helper_readonly(args, cfg)
         return
 
     if args.command == "mcp":
@@ -788,6 +944,8 @@ def _run_command(
             port=args.port,
             log_file=args.log_file,
             no_browser=args.no_browser,
+            status_fd=args.status_fd,
+            reopen_only=args.reopen_only,
         )
         return
 

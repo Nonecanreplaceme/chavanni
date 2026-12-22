@@ -450,6 +450,13 @@ def list_backup_files(config: Config) -> list[dict[str, object]]:
                 add(path, "pre-migration")
     except OSError:
         pass
+    pre_upgrade = backups_dir / "pre-upgrade"
+    try:
+        for path in sorted(pre_upgrade.glob("*.db"), reverse=True):
+            if path.is_file() and not path.is_symlink():
+                add(path, "pre-upgrade")
+    except OSError:
+        pass
     pre_restore = backups_dir / "pre-restore"
     try:
         items = sorted(pre_restore.iterdir(), key=lambda p: p.name, reverse=True)

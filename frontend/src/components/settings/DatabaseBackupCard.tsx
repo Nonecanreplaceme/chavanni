@@ -15,12 +15,15 @@ const KIND_LABELS: Record<string, string> = {
   daily: "Daily",
   monthly: "Monthly",
   "pre-migration": "Before migration",
+  "pre-upgrade": "Before upgrade",
   "pre-restore": "Before restore",
 };
 
 const KIND_NOTES: Record<string, string> = {
   "pre-migration":
     "Written by uv run chavanni migrate or a service starting on an older schema. Restore it with the command shown, then run uv run chavanni migrate again if it is older than the current version.",
+  "pre-upgrade":
+    "Automatic copy made before starting a newer version of Chavanni.",
   "pre-restore":
     "The database, master key, config and statements as they were before a restore (or the unverified files of a damaged one). Restore this one entry with the command shown to undo that restore, including saved CAS passwords.",
 };

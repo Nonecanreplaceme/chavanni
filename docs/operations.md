@@ -4,7 +4,7 @@
 
 | Path | Contents |
 | --- | --- |
-| `~/.local/share/chavanni/` (`CHAVANNI_DATA_DIR`) | `chavanni.db` + SQLite WAL sidecars, `imports/`, `backups/`, `locks/`, `sample/`, `active-mode` |
+| `~/.local/share/chavanni/` (`CHAVANNI_DATA_DIR`) | `chavanni.db` + SQLite WAL sidecars, `imports/`, `backups/`, `locks/`, `logs/` (including `desktop.log` for the desktop app), `sample/`, `active-mode` |
 | `~/.config/chavanni/` (`CHAVANNI_CONFIG_DIR`) | `config.toml`, `master.key`, `installation_id`, optional `chavanni.env` for systemd |
 
 Folders are created `0700` and files `0600`. Every CLI command sets a `077` umask, and startup removes group/other permissions from Chavanni-owned files under the database, config, `imports/`, `backups/`, and `locks/` without changing the owner's permissions or touching unrelated files. Files owned by another user are reported, not modified. An empty or whitespace-only `CHAVANNI_DATA_DIR` or `CHAVANNI_CONFIG_DIR` is refused instead of silently using defaults.
@@ -54,6 +54,7 @@ Your ledger, statements, and PANs stay local. Chavanni downloads public market d
 | NSE archives (`nsearchives.nseindia.com`, `niftyindices.com`) | `sync-bhavcopy`, `sync-equity-metadata`; immediate refresh after adding an unpriced stock/ETF/SGB | Daily bhavcopy and index constituents | No |
 | Protean CRA (`www.npscra.proteantech.in`) | **Off by default.** Only after enabling NPS NAV download: `sync-nav`/`sync-all` for held NPS schemes, `sync-nps-nav`, and immediate refresh after adding an unpriced NPS scheme | Public daily `NAV_File_DDMMYYYY.zip` | No |
 | GitHub | `sync-mf-portfolios`, `sync-historical-nav`; immediate refresh after adding an unpriced fund/ETF | Public `india-mutual-funds-info` and `historical-mf-data` archives | No |
+| GitHub Releases (`api.github.com`) | Desktop app update check (once every 24 hours, or when clicking **Check for updates**); disabled in sample mode or via `CHAVANNI_NO_UPDATE_CHECK=1` | `GET /repos/shantanugoel/chavanni/releases/latest` | No |
 | mfapi.in | `sync-benchmark` | Fixed Nifty 50 proxy scheme `120716` | No |
 | Yahoo Finance | `sync-benchmark` fallback; per-holding history if enabled | `^NSEI`, or held tickers | Only with per-holding lookups |
 | **mfapi.in** | `sync-historical-nav` (also `sync-all` and post-import refresh) | **AMFI scheme code of each held fund/ETF** | **Yes**, unless per-holding lookups are off |
@@ -89,6 +90,7 @@ Backups live under `<data_dir>/backups/`:
 | `daily/`, `monthly/` | `chavanni run backup` or scheduler | 14 daily, 12 monthly |
 | optional second folder (`backup_second_dir`) | same backup job, copied after the local copy | 14 daily, 12 monthly; only files this installation wrote are pruned |
 | `pre-migration/` | `chavanni migrate` or a service upgrading schema | all |
+| `pre-upgrade/` | desktop app starting on a newer version | all |
 | `pre-restore/` | `chavanni restore` | all |
 
 Local copies use SQLite's online backup API and pass `PRAGMA integrity_check`. Daily, monthly, and second-folder copies are **database only** — they do not include the master key (so saved CAS passwords will not work), `config.toml`, or raw statements. Use an encrypted full backup to move or fully recover those.
