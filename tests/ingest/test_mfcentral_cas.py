@@ -1,0 +1,854 @@
+"""Comprehensive tests for built-in MFCentral Detailed CAS PDF parser (Issue #221)."""
+
+from __future__ import annotations
+
+import io
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+import pypdfium2 as pdfium
+import pytest
+
+from chavanni.core.analytics.data_health import SOURCE_LABELS, build_data_health
+from chavanni.core.analytics.overview import compute_overview
+from chavanni.core.analytics.risk_notes import compute_risk_notes
+from chavanni.core.config import Config
+from chavanni.core.db.connect import connect_rw
+from chavanni.core.db.migrate import migrate
+from chavanni.core.ingest.file_guidance import UnknownFileError
+from chavanni.core.ingest.models import IngestionError, PasswordRequiredError
+from chavanni.core.ingest.parsers import cas_pdf, mfcentral_cas
+from chavanni.core.ingest.parsers.cas_pdf import PARSER_VERSION, parse_cas_pdf
+from chavanni.core.ingest.parsers.mfcentral_cas import (
+    MFCENTRAL_PARSER_VERSION,
+    MFCENTRAL_SUMMARY_MESSAGE,
+    MFCENTRAL_UNSUPPORTED_MESSAGE,
+    diagnose_mfcentral_failure,
+    parse_mfcentral_detailed_cas,
+    probe_mfcentral_document,
+)
+from chavanni.core.ingest.pipeline import (
+    commit_import,
+    preview_import,
+    preview_import_with_auto_unlock,
+    reverse_import,
+)
+from chavanni.core.ledger.engine import (
+    compute_holdings,
+    compute_reconcile,
+    load_ledger,
+    replay_lots,
+)
+from chavanni.core.secrets import set_secret
+from chavanni.core.settings import effective_staleness_days, set_app_settings
+from chavanni.core.tax.gains import realized_gains
+from chavanni.core.tax.pack import _SOURCE_LABELS as TAX_PACK_SOURCE_LABELS
+from tests.support.mfcentral_pdf_builder import (
+    SyntheticScheme,
+    SyntheticTxn,
+    build_mfcentral_detailed_pdf,
+    build_mfcentral_summary_pdf,
+    build_positioned_pdf,
+)
+
+
+def _setup(tmp_path: Path):
+    cfg = Config.load(data_dir=tmp_path / "data", config_dir=tmp_path / "cfg")
+    cfg.ensure_dirs()
+    migrate(cfg.db_path)
+    conn = connect_rw(cfg.db_path)
+    return cfg, conn
+
+
+def _basic_detailed_scheme() -> SyntheticScheme:
+    return SyntheticScheme(
+        amc="PPFAS Mutual Fund",
+        folio="10293847/01",
+        header_lines=[
+            "Parag Parikh Flexi Cap Fund - Direct Plan - Growth (Advisor: DIRECT) ISIN: INF879O01027"
+        ],
+        opening="0.000",
+        txns=[
+            SyntheticTxn(
+                date="10-Jan-2024",
+                description="Purchase - SIP",
+                amount="10,000.00",
+                units="100.000",
+                nav="100.0000",
+                balance="100.000",
+            ),
+            SyntheticTxn(
+                date="10-Jan-2024",
+                description="Stamp Duty",
+                amount="0.50",
+            ),
+            SyntheticTxn(
+                date="15-Feb-2024",
+                description="Purchase - SIP",
+                amount="20,000.00",
+                units="160.000",
+                nav="125.0000",
+                balance="260.000",
+            ),
+            SyntheticTxn(
+                date="15-Feb-2024",
+                description="Stamp Duty",
+                amount="1.00",
+            ),
+            SyntheticTxn(
+                date="20-Jun-2024",
+                description="Redemption",
+                amount="(15,000.00)",
+                units="(100.000)",
+                nav="150.0000",
+                balance="160.000",
+            ),
+            SyntheticTxn(
+                date="20-Jun-2024",
+                description="STT Paid",
+                amount="0.15",
+            ),
+        ],
+        closing="160.000",
+        nav_date="31-Dec-2024",
+        nav_value="160.0000",
+        val_date="31-Dec-2024",
+        val_value="25,600.00",
+    )
+
+
+def test_e2e_unencrypted_detailed_cas_fifo_taxes_reconcile(tmp_path: Path) -> None:
+    cfg, conn = _setup(tmp_path)
+    try:
+        pdf_bytes = build_mfcentral_detailed_pdf([_basic_detailed_scheme()])
+
+        # End-to-end through limited_child.py (unmocked).
+        stmt = parse_cas_pdf(pdf_bytes)
+        assert stmt.source_kind == "cas_mfcentral"
+        assert stmt.parser_version == MFCENTRAL_PARSER_VERSION == "cas-mfcentral-v1"
+        assert PARSER_VERSION == "cas-v3"
+        assert len(stmt.accounts) == 1
+        assert stmt.accounts[0].detected_pan == "ABCDE1234F"
+        assert len(stmt.snapshots) == 1
+        assert stmt.snapshots[0].reported_units == Decimal("160.000")
+
+        prev = preview_import(conn, pdf_bytes, "mfcentral_detailed_2024.pdf")
+        assert prev.source_kind == "cas_mfcentral"
+        assert prev.parser_version == "cas-mfcentral-v1"
+        assert prev.new_count == 3  # 2 SIP buys + 1 redemption (stamp/STT attached)
+        commit_import(conn, cfg, prev, pdf_bytes)
+
+        ledger = load_ledger(conn, as_of=date(2024, 12, 31))
+        replay = replay_lots(ledger)
+        holdings = compute_holdings(ledger, replay)
+        assert len(holdings) == 1
+        assert holdings[0].units == Decimal("160.000")
+
+        # Check proportional stamp duty and STT attached to events.
+        ev_rows = conn.execute(
+            "SELECT event_type, fees, detail FROM ledger_events ORDER BY trade_date, id"
+        ).fetchall()
+        assert Decimal(ev_rows[0]["fees"]) == Decimal("0.50")
+        assert Decimal(ev_rows[1]["fees"]) == Decimal("1.00")
+        assert '"stt": "0.15"' in ev_rows[2]["detail"]
+
+        # Realized gains on FY 2024-25 redemption (FIFO consumes first 100-unit lot @ 10,000 + 0.50).
+        gains = realized_gains(ledger, "2024-25", "ABCDE1234F", replay=replay)
+        assert len(gains.rows) == 1
+        row = gains.rows[0]
+        assert row.units == Decimal("100.000")
+        assert row.sale_consideration == Decimal("15000.00")
+        assert row.cost_of_acquisition == Decimal("10000.50")
+        assert row.stt == Decimal("0.15")
+        assert row.gain == Decimal("4999.50")
+
+        # Reconcile matches closing balance.
+        rec = compute_reconcile(ledger)
+        assert len(rec) == 1
+        assert rec[0].status == "match"
+    finally:
+        conn.close()
+
+
+def test_encrypted_detailed_cas_password_required_and_auto_unlock(tmp_path: Path) -> None:
+    cfg, conn = _setup(tmp_path)
+    try:
+        secret_pw = "MySecretCAS99!"
+        pdf_bytes = build_mfcentral_detailed_pdf([_basic_detailed_scheme()], password=secret_pw)
+
+        # Missing password -> PasswordRequiredError
+        with pytest.raises(PasswordRequiredError):
+            parse_cas_pdf(pdf_bytes)
+
+        # Wrong password -> PasswordRequiredError
+        with pytest.raises(PasswordRequiredError):
+            parse_cas_pdf(pdf_bytes, password="wrong-password")
+
+        # Null byte in password -> PasswordRequiredError
+        with pytest.raises(PasswordRequiredError):
+            parse_cas_pdf(pdf_bytes, password="abc\x00def")
+
+        # Explicit right password succeeds through limited_child.py
+        stmt = parse_cas_pdf(pdf_bytes, password=secret_pw)
+        assert stmt.source_kind == "cas_mfcentral"
+        assert stmt.parser_version == "cas-mfcentral-v1"
+
+        # Saved cas_password* secret auto-unlocks in preview_import_with_auto_unlock
+        set_secret(conn, cfg, "cas_password_aarav", secret_pw)
+        prev = preview_import_with_auto_unlock(conn, cfg, pdf_bytes, "mfcentral_locked.pdf")
+        assert prev.source_kind == "cas_mfcentral"
+        assert prev.new_count == 3
+    finally:
+        conn.close()
+
+
+def test_summary_and_reprinted_rejection_and_non_interference(tmp_path: Path) -> None:
+    cfg, conn = _setup(tmp_path)
+    try:
+        # 1. Unencrypted Summary CAS -> clear IngestionError (NOT UnknownFileError)
+        summary_pdf = build_mfcentral_summary_pdf()
+        with pytest.raises(IngestionError) as excinfo:
+            preview_import(conn, summary_pdf, "mfcentral_summary.pdf")
+        assert not isinstance(excinfo.value, UnknownFileError)
+        assert str(excinfo.value) == MFCENTRAL_SUMMARY_MESSAGE
+
+        # 2. Password-protected Summary CAS: missing password -> PasswordRequiredError;
+        #    with password -> summary IngestionError.
+        summary_locked = build_mfcentral_summary_pdf(password="sum123")
+        with pytest.raises(PasswordRequiredError):
+            preview_import(conn, summary_locked, "mfcentral_summary_locked.pdf")
+        with pytest.raises(IngestionError) as excinfo2:
+            preview_import(conn, summary_locked, "mfcentral_summary_locked.pdf", password="sum123")
+        assert not isinstance(excinfo2.value, UnknownFileError)
+        assert str(excinfo2.value) == MFCENTRAL_SUMMARY_MESSAGE
+
+        # 3. Re-printed MFCentral PDF (no MFCentralDetailCAS marker, mentions MFCentral)
+        reprinted_pdf = build_positioned_pdf(
+            [[(36.0, 740.0, "MFCentral Consolidated Account Statement", 11.0)]],
+            producer="Chrome Print to PDF",
+        )
+        with pytest.raises(IngestionError) as excinfo3:
+            preview_import(conn, reprinted_pdf, "reprinted_mfcentral.pdf")
+        assert not isinstance(excinfo3.value, UnknownFileError)
+        assert str(excinfo3.value) == MFCENTRAL_UNSUPPORTED_MESSAGE
+
+        # 4. CAMS negative guard: PDF with CAMSCASWS mentioning "mfcentral" in narration/email
+        #    must NOT be claimed by MFCentral probe or failure diagnosis!
+        cams_like_pdf = build_positioned_pdf(
+            [
+                [
+                    (36.0, 760.0, "CAMSCASWS", 9.0),
+                    (36.0, 740.0, "Email: user@mfcentral.example.test", 9.0),
+                    (36.0, 720.0, "MFCentralDetailCAS_v1.0", 9.0),
+                ]
+            ]
+        )
+        doc = pdfium.PdfDocument(io.BytesIO(cams_like_pdf), password="")
+        try:
+            assert probe_mfcentral_document(doc) is None
+        finally:
+            doc.close()
+        assert diagnose_mfcentral_failure(cams_like_pdf, "") is None
+
+        # 5. Stimulsoft Producer alone (without MFCentral text) is NOT treated as MFCentral
+        stimulsoft_other = build_positioned_pdf(
+            [[(36.0, 740.0, "Some Unrelated Broker Report", 10.0)]],
+            producer="Stimulsoft Reports",
+        )
+        assert diagnose_mfcentral_failure(stimulsoft_other, "") is None
+        with pytest.raises(UnknownFileError):
+            preview_import(conn, stimulsoft_other, "unrelated_stimulsoft.pdf")
+    finally:
+        conn.close()
+
+
+def test_layout_edge_cases_and_transaction_types(tmp_path: Path) -> None:
+    cfg, conn = _setup(tmp_path)
+    try:
+        scheme1 = SyntheticScheme(
+            amc="HDFC Mutual Fund",
+            folio="99887766/12",
+            kyc_line="KYC : OK",
+            header_lines=[
+                "HDFC Mid-Cap Opportunities Fund - Direct Plan - Growth",
+                "(formerly HDFC Mid Cap Fund) (Advisor: ARN-12345 ISIN: INF179K01XQ0",
+            ],
+            opening="10.000",
+            opening_inline=False,  # Opening Unit Balance on next line
+            split_closing_lines=True,
+            txns=[
+                SyntheticTxn(
+                    date="05-Jan-2024",
+                    description="Systematic Investment",
+                    continuation_lines=["Purchase - Direct Plan"],
+                    amount="1,23,456.78",
+                    units="100.000",
+                    nav="1,234.5678",
+                    balance="110.000",
+                ),
+                SyntheticTxn(
+                    date="06-Jan-2024",
+                    description="SIPCancelled",
+                ),
+                SyntheticTxn(
+                    date="07-Jan-2024",
+                    description="Address Updated",
+                ),
+                SyntheticTxn(
+                    date="08-Jan-2024",
+                    description="Registration of Nominee",
+                ),
+                SyntheticTxn(
+                    date="10-Feb-2024",
+                    description="IDCW Payout",
+                    amount="500.00",
+                ),
+                SyntheticTxn(
+                    date="10-Feb-2024",
+                    description="TDS Deducted",
+                    amount="50.00",
+                ),
+                SyntheticTxn(
+                    date="15-Mar-2024",
+                    description="IDCW Reinvestment",
+                    amount="1,000.00",
+                    units="1.000",
+                    nav="1,000.0000",
+                    balance="111.000",
+                ),
+                SyntheticTxn(
+                    date="20-Apr-2024",
+                    description="Switch Out to Liquid",
+                    amount="-11,000.00",
+                    units="-10.000",
+                    nav="1,100.0000",
+                    balance="101.000",
+                ),
+                SyntheticTxn(
+                    date="25-May-2024",
+                    description="Switch In from Liquid",
+                    amount="5,500.00",
+                    units="5.000",
+                    nav="1,100.0000",
+                    balance="106.000",
+                ),
+                SyntheticTxn(
+                    date="01-Jun-2024",
+                    description="Merger Switch In",
+                    amount="2,200.00",
+                    units="2.000",
+                    nav="1,100.0000",
+                    balance="108.000",
+                ),
+                SyntheticTxn(
+                    date="10-Jul-2024",
+                    description="Purchase",
+                    amount="1,100.00",
+                    units="1.000",
+                    nav="1,100.0000",
+                    balance="109.000",
+                ),
+                SyntheticTxn(
+                    date="10-Jul-2024",
+                    description="Purchase Reversal",
+                    amount="(1,100.00)",
+                    units="(1.000)",
+                    nav="1,100.0000",
+                    balance="108.000",
+                ),
+            ],
+            closing="108.000",
+            nav_date="31-Dec-2024",
+            nav_value="1,200.0000",
+            val_date="31-Dec-2024",
+            val_value="1,29,600.00",
+        )
+        scheme2 = SyntheticScheme(
+            amc="HDFC Mutual Fund",
+            folio="99887766/12",
+            kyc_line=None,
+            header_lines=["HDFC Liquid Fund - Direct Plan - Growth ISIN: INF179KB1HK0"],
+            opening="25.000",
+            no_transactions=True,
+            closing="25.000",
+            nav_date="31-Dec-2024",
+            nav_value="4,000.0000",
+            val_date="31-Dec-2024",
+            val_value="1,00,000.00",
+        )
+
+        # Missing period + labelled investor header
+        pdf_bytes = build_mfcentral_detailed_pdf(
+            [scheme1, scheme2],
+            period_from=None,
+            period_to=None,
+            one_line_investor=False,
+        )
+        stmt = parse_cas_pdf(pdf_bytes)
+        assert stmt.source_kind == "cas_mfcentral"
+        assert "INF179K01XQ0" in stmt.instruments
+        assert "INF179KB1HK0" in stmt.instruments
+        name1 = stmt.instruments["INF179K01XQ0"].name
+        assert "formerly" not in name1.lower()
+        assert "advisor" not in name1.lower()
+        assert "INF179K01XQ0" not in name1
+        assert "HDFC Mid-Cap Opportunities Fund" in name1
+
+        # Verify event types emitted (admin rows & TDS skipped, reversal cancelled purchase)
+        ev_types = [e.event_type for e in stmt.events if e.instrument_key == "INF179K01XQ0"]
+        assert "BUY" in ev_types
+        assert "DIVIDEND" in ev_types
+        assert "DIVIDEND_REINVEST" in ev_types
+        assert "SWITCH_OUT" in ev_types
+        assert "SWITCH_IN" in ev_types
+        assert "SWITCH_IN_MERGER" in ev_types
+        assert "OPENING_LOT" in ev_types
+        # Reversal cancelled the 10-Jul-2024 purchase -> only 1 BUY (05-Jan-2024)
+        buys = [
+            e
+            for e in stmt.events
+            if e.instrument_key == "INF179K01XQ0" and e.event_type == "BUY"
+        ]
+        assert len(buys) == 1
+        assert buys[0].amount == Decimal("123456.78")
+        assert "Purchase - Direct Plan" in buys[0].description
+
+        # Commit and reconcile both schemes -> match!
+        prev = preview_import(conn, pdf_bytes, "mfcentral_edges.pdf")
+        commit_import(conn, cfg, prev, pdf_bytes)
+        ledger = load_ledger(conn, as_of=date(2024, 12, 31))
+        rec = compute_reconcile(ledger)
+        assert len(rec) == 2
+        assert all(r.status == "match" for r in rec)
+    finally:
+        conn.close()
+
+
+def test_resource_cap_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    pdf_bytes = build_mfcentral_detailed_pdf([_basic_detailed_scheme()])
+    doc = pdfium.PdfDocument(io.BytesIO(pdf_bytes), password="")
+    try:
+        monkeypatch.setattr(mfcentral_cas, "MAX_TRANSACTIONS", 2)
+        with pytest.raises(IngestionError, match="transaction limit"):
+            parse_mfcentral_detailed_cas(doc)
+    finally:
+        doc.close()
+
+
+def test_stimulsoft_page_break_duplicate_dropped_and_micro_sip_preserved() -> None:
+    # Case 1: Repeated identical row at top of page 2 (Unit Balance does NOT advance) -> dropped!
+    dup_scheme = SyntheticScheme(
+        amc="PPFAS Mutual Fund",
+        folio="10293847/01",
+        header_lines=["Parag Parikh Flexi Cap Fund - Direct Plan - Growth ISIN: INF879O01027"],
+        opening="0.000",
+        txns=[
+            SyntheticTxn(
+                date="10-Jan-2024",
+                description="Purchase - SIP",
+                amount="1,000.00",
+                units="10.000",
+                nav="100.0000",
+                balance="10.000",
+            ),
+            SyntheticTxn(
+                date="10-Feb-2024",
+                description="Purchase - SIP",
+                amount="1,000.00",
+                units="10.000",
+                nav="100.0000",
+                balance="20.000",
+            ),
+        ],
+        closing="20.000",
+        nav_date="31-Dec-2024",
+        nav_value="100.0000",
+        val_date="31-Dec-2024",
+        val_value="2,000.00",
+    )
+    pdf_dup = build_mfcentral_detailed_pdf(
+        [dup_scheme],
+        page_break_before_txn_index=1,
+        duplicate_last_txn_on_break=True,
+    )
+    stmt_dup = parse_cas_pdf(pdf_dup)
+    buys_dup = [e for e in stmt_dup.events if e.event_type == "BUY"]
+    assert len(buys_dup) == 2
+    assert sum((e.quantity for e in buys_dup), Decimal("0")) == Decimal("20.000")
+
+    # Case 2: Genuine identical same-day micro-SIP (0.004 units <= 0.005!) across page break
+    #         where Unit Balance advances from 0.004 -> 0.008 -> MUST be preserved!
+    micro_scheme = SyntheticScheme(
+        amc="PPFAS Mutual Fund",
+        folio="10293847/01",
+        header_lines=["Parag Parikh Flexi Cap Fund - Direct Plan - Growth ISIN: INF879O01027"],
+        opening="0.000",
+        txns=[
+            SyntheticTxn(
+                date="10-Jan-2024",
+                description="Purchase - SIP",
+                amount="0.40",
+                units="0.004",
+                nav="100.0000",
+                balance="0.004",
+            ),
+            SyntheticTxn(
+                date="10-Jan-2024",
+                description="Purchase - SIP",
+                amount="0.40",
+                units="0.004",
+                nav="100.0000",
+                balance="0.008",
+            ),
+        ],
+        closing="0.008",
+        nav_date="31-Dec-2024",
+        nav_value="100.0000",
+        val_date="31-Dec-2024",
+        val_value="0.80",
+    )
+    pdf_micro = build_mfcentral_detailed_pdf(
+        [micro_scheme],
+        page_break_before_txn_index=1,
+        duplicate_last_txn_on_break=False,
+    )
+    stmt_micro = parse_cas_pdf(pdf_micro)
+    buys_micro = [e for e in stmt_micro.events if e.event_type == "BUY"]
+    assert len(buys_micro) == 2
+    assert sum((e.quantity for e in buys_micro), Decimal("0")) == Decimal("0.008")
+
+
+def _chunk_2023_pdf() -> bytes:
+    sc = SyntheticScheme(
+        amc="PPFAS Mutual Fund",
+        folio="10293847/01",
+        header_lines=["Parag Parikh Flexi Cap Fund - Direct Plan - Growth ISIN: INF879O01027"],
+        opening="50.000",
+        txns=[
+            SyntheticTxn(
+                date="15-Jun-2023",
+                description="Purchase - SIP",
+                amount="5,000.00",
+                units="50.000",
+                nav="100.0000",
+                balance="100.000",
+            )
+        ],
+        closing="100.000",
+        nav_date="31-Dec-2023",
+        nav_value="110.0000",
+        val_date="31-Dec-2023",
+        val_value="11,000.00",
+    )
+    return build_mfcentral_detailed_pdf(
+        [sc], period_from="01-Jan-2023", period_to="31-Dec-2023"
+    )
+
+
+def _chunk_2024_pdf() -> bytes:
+    sc = SyntheticScheme(
+        amc="PPFAS Mutual Fund",
+        folio="10293847/01",
+        header_lines=["Parag Parikh Flexi Cap Fund - Direct Plan - Growth ISIN: INF879O01027"],
+        opening="100.000",
+        txns=[
+            SyntheticTxn(
+                date="15-Jun-2024",
+                description="Purchase - SIP",
+                amount="6,000.00",
+                units="50.000",
+                nav="120.0000",
+                balance="150.000",
+            )
+        ],
+        closing="150.000",
+        nav_date="31-Dec-2024",
+        nav_value="130.0000",
+        val_date="31-Dec-2024",
+        val_value="19,500.00",
+    )
+    return build_mfcentral_detailed_pdf(
+        [sc], period_from="01-Jan-2024", period_to="31-Dec-2024"
+    )
+
+
+@pytest.mark.parametrize("reverse_order", [False, True])
+def test_opening_balance_and_consecutive_365_day_chunks_both_orders(
+    tmp_path: Path, reverse_order: bool
+) -> None:
+    cfg, conn = _setup(tmp_path)
+    try:
+        pdf_2023 = _chunk_2023_pdf()
+        pdf_2024 = _chunk_2024_pdf()
+
+        # Verify standalone opening lot attributes on 2023 chunk
+        stmt_2023 = parse_cas_pdf(pdf_2023)
+        open_evs = [e for e in stmt_2023.events if e.event_type == "OPENING_LOT"]
+        assert len(open_evs) == 1
+        assert open_evs[0].trade_date == date(2022, 12, 31)
+        assert open_evs[0].quantity == Decimal("50.000")
+        assert open_evs[0].detail["opening_balance_only"] is True
+        assert open_evs[0].detail["period_opening_balance"] is True
+        assert open_evs[0].detail["cost_known"] is False
+        assert open_evs[0].detail["acquired_known"] is False
+        assert any("Opening Unit Balance" in w for w in stmt_2023.warnings)
+
+        first_pdf, first_name = (pdf_2024, "2024.pdf") if reverse_order else (pdf_2023, "2023.pdf")
+        second_pdf, second_name = (pdf_2023, "2023.pdf") if reverse_order else (pdf_2024, "2024.pdf")
+
+        p1 = preview_import(conn, first_pdf, first_name)
+        id1 = commit_import(conn, cfg, p1, first_pdf).import_file_id
+        p2 = preview_import(conn, second_pdf, second_name)
+        id2 = commit_import(conn, cfg, p2, second_pdf).import_file_id
+
+        ledger = load_ledger(conn, as_of=date(2024, 12, 31))
+        holdings = compute_holdings(ledger, replay_lots(ledger))
+        assert len(holdings) == 1
+        # 50 (pre-2023 opening) + 50 (2023 SIP) + 50 (2024 SIP) = 150.000 (ZERO double-counting!)
+        assert holdings[0].units == Decimal("150.000")
+
+        rec = compute_reconcile(ledger)
+        assert len(rec) >= 1
+        assert all(r.status == "match" for r in rec)
+
+        # Undo second import -> remaining holdings match first import cleanly
+        reverse_import(conn, id2)
+        ledger_after = load_ledger(conn, as_of=date(2024, 12, 31))
+        holdings_after = compute_holdings(ledger_after, replay_lots(ledger_after))
+        assert len(holdings_after) == 1
+        expected_after = Decimal("150.000") if reverse_order else Decimal("100.000")
+        assert holdings_after[0].units == expected_after
+
+        # Undo first import -> clean empty ledger
+        reverse_import(conn, id1)
+        ledger_empty = load_ledger(conn, as_of=date(2024, 12, 31))
+        assert compute_holdings(ledger_empty, replay_lots(ledger_empty)) == []
+    finally:
+        conn.close()
+
+
+def test_cross_source_cams_and_mfcentral_overlap_and_conflicts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg, conn = _setup(tmp_path)
+    try:
+        # 1. Import an earlier CAMS CAS covering 2022 (50 units) + 2023 SIP (50 units) = 100 units
+        fake_cams_dict = {
+            "statement_period": {"from": "01-Jan-2022", "to": "31-Dec-2023"},
+            "file_type": "CAMS",
+            "cas_type": "DETAILED",
+            "investor_info": {"name": "AARAV SHARMA", "email": "aarav@example.test"},
+            "folios": [
+                {
+                    "folio": "10293847/01",
+                    "amc": "PPFAS Mutual Fund",
+                    "PAN": "ABCDE1234F",
+                    "schemes": [
+                        {
+                            "scheme": "Parag Parikh Flexi Cap Fund - Direct Plan - Growth",
+                            "isin": "INF879O01027",
+                            "open": "0.000",
+                            "close": "100.000",
+                            "valuation": {
+                                "date": "2023-12-31",
+                                "nav": "110.0000",
+                                "value": "11000.00",
+                            },
+                            "transactions": [
+                                {
+                                    "date": "2022-06-15",
+                                    "description": "Purchase",
+                                    "amount": "4500.00",
+                                    "units": "50.000",
+                                    "nav": "90.0000",
+                                    "balance": "50.000",
+                                    "type": "PURCHASE",
+                                },
+                                {
+                                    "date": "2023-06-15",
+                                    "description": "Purchase - SIP",
+                                    "amount": "5000.00",
+                                    "units": "50.000",
+                                    "nav": "100.0000",
+                                    "balance": "100.000",
+                                    "type": "PURCHASE_SIP",
+                                },
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+        orig_read = cas_pdf.casparser.read_cas_pdf
+        monkeypatch.setattr(cas_pdf.casparser, "read_cas_pdf", lambda *a, **kw: fake_cams_dict)
+        cams_bytes = b"%PDF-1.4\n%fake-cams\n"
+        prev_cams = preview_import(conn, cams_bytes, "cams_2022_2023.pdf")
+        assert prev_cams.source_kind == "cas_cams"
+        assert prev_cams.parser_version == "cas-v3"
+        cams_imp_id = commit_import(conn, cfg, prev_cams, cams_bytes).import_file_id
+        monkeypatch.setattr(cas_pdf.casparser, "read_cas_pdf", orig_read)
+
+        # 2. Import MFCentral 2024 chunk (opening 100.000 + 50.000 SIP = 150.000) -> no double count
+        pdf_2024 = _chunk_2024_pdf()
+        prev_mfc = preview_import(conn, pdf_2024, "mfcentral_2024.pdf")
+        mfc_imp_id = commit_import(conn, cfg, prev_mfc, pdf_2024).import_file_id
+
+        ledger = load_ledger(conn, as_of=date(2024, 12, 31))
+        holdings = compute_holdings(ledger, replay_lots(ledger))
+        assert len(holdings) == 1
+        assert holdings[0].units == Decimal("150.000")
+        assert all(r.status == "match" for r in compute_reconcile(ledger))
+
+        # Undo CAMS -> MFCentral 2024 opening lot seamlessly takes over 100 units (total stays 150!)
+        reverse_import(conn, cams_imp_id)
+        ledger_no_cams = load_ledger(conn, as_of=date(2024, 12, 31))
+        assert compute_holdings(ledger_no_cams, replay_lots(ledger_no_cams))[0].units == Decimal("150.000")
+
+        # Undo MFCentral -> clean
+        reverse_import(conn, mfc_imp_id)
+
+        # 3. Cross-source conflict on same trade date with differing amounts (CAMS vs MFCentral):
+        #    test skip / keep_both / replace / undo.
+        monkeypatch.setattr(cas_pdf.casparser, "read_cas_pdf", lambda *a, **kw: fake_cams_dict)
+        prev_cams2 = preview_import(conn, cams_bytes, "cams_conflict.pdf")
+        commit_import(conn, cfg, prev_cams2, cams_bytes)
+        monkeypatch.setattr(cas_pdf.casparser, "read_cas_pdf", orig_read)
+
+        # MFCentral 2023 chunk with a slightly different amount on 15-Jun-2023 (5005 vs 5000) -> conflict!
+        conflict_sc = SyntheticScheme(
+            amc="PPFAS Mutual Fund",
+            folio="10293847/01",
+            header_lines=["Parag Parikh Flexi Cap Fund - Direct Plan - Growth ISIN: INF879O01027"],
+            opening="50.000",
+            txns=[
+                SyntheticTxn(
+                    date="15-Jun-2023",
+                    description="Purchase - SIP",
+                    amount="5,005.00",
+                    units="50.000",
+                    nav="100.1000",
+                    balance="100.000",
+                )
+            ],
+            closing="100.000",
+            nav_date="31-Dec-2023",
+            nav_value="110.0000",
+            val_date="31-Dec-2023",
+            val_value="11,000.00",
+        )
+        pdf_conflict = build_mfcentral_detailed_pdf(
+            [conflict_sc], period_from="01-Jan-2023", period_to="31-Dec-2023"
+        )
+        prev_conf = preview_import(conn, pdf_conflict, "mfcentral_conflict.pdf")
+        assert prev_conf.conflict_count >= 1
+        conflict_indices = [e.row_index for e in prev_conf.diff_events if e.status == "conflict"]
+
+        # Skip
+        id_skip = commit_import(
+            conn,
+            cfg,
+            prev_conf,
+            pdf_conflict,
+            conflict_resolutions={idx: "skip" for idx in conflict_indices},
+        ).import_file_id
+        reverse_import(conn, id_skip)
+
+        # Keep both
+        prev_conf2 = preview_import(conn, pdf_conflict, "mfcentral_conflict_keep.pdf")
+        c_idxs2 = [e.row_index for e in prev_conf2.diff_events if e.status == "conflict"]
+        id_keep = commit_import(
+            conn,
+            cfg,
+            prev_conf2,
+            pdf_conflict,
+            conflict_resolutions={idx: "keep_both" for idx in c_idxs2},
+        ).import_file_id
+        active_buys = [
+            e
+            for e in load_ledger(conn, as_of=date(2024, 12, 31)).events
+            if e.event_type == "BUY" and e.trade_date == date(2023, 6, 15)
+        ]
+        assert len(active_buys) == 2
+        reverse_import(conn, id_keep)
+
+        # Replace
+        prev_conf3 = preview_import(conn, pdf_conflict, "mfcentral_conflict_replace.pdf")
+        c_idxs3 = [e.row_index for e in prev_conf3.diff_events if e.status == "conflict"]
+        id_rep = commit_import(
+            conn,
+            cfg,
+            prev_conf3,
+            pdf_conflict,
+            conflict_resolutions={idx: "replace_existing" for idx in c_idxs3},
+        ).import_file_id
+        replaced_buys = [
+            e
+            for e in load_ledger(conn, as_of=date(2024, 12, 31)).events
+            if e.event_type == "BUY" and e.trade_date == date(2023, 6, 15)
+        ]
+        assert len(replaced_buys) == 1
+        assert replaced_buys[0].source_kind == "cas_mfcentral"
+        assert replaced_buys[0].amount == Decimal("5005.00")
+        reverse_import(conn, id_rep)
+    finally:
+        conn.close()
+
+
+def test_downstream_data_health_overview_risk_notes_tax_pack_staleness(tmp_path: Path) -> None:
+    cfg, conn = _setup(tmp_path)
+    try:
+        pdf_bytes = build_mfcentral_detailed_pdf([_basic_detailed_scheme()])
+        prev = preview_import(conn, pdf_bytes, "mfcentral_2024.pdf")
+        imp_id = commit_import(conn, cfg, prev, pdf_bytes).import_file_id
+
+        # Backdate import_files.imported_at by 60 days so staleness triggers cleanly.
+        conn.execute(
+            "UPDATE import_files SET imported_at = ? WHERE id = ?",
+            ("2024-11-01T06:00:00+00:00", imp_id),
+        )
+        conn.commit()
+
+        # 1. Settings staleness_cas_days applies to cas_mfcentral
+        limits_default = effective_staleness_days(conn, cfg)
+        assert limits_default["cas_mfcentral"] == 35
+        set_app_settings(conn, {"staleness_cas_days": "45"})
+        limits_updated = effective_staleness_days(conn, cfg)
+        assert limits_updated["cas_mfcentral"] == 45
+        assert limits_updated["cas_cams"] == 45
+
+        # 2. Labels in Data Health & Tax Pack
+        assert SOURCE_LABELS["cas_mfcentral"] == "MFCentral MF CAS"
+        assert TAX_PACK_SOURCE_LABELS["cas_mfcentral"] == "MFCentral MF CAS"
+
+        as_of = date(2025, 1, 15)
+        ledger = load_ledger(conn, as_of=as_of)
+
+        # 3. Data Health freshness includes cas_mfcentral with proper label
+        health = build_data_health(ledger, conn, cfg, today=as_of)
+        mfc_sources = [s for s in health["sources"] if s["source_kind"] == "cas_mfcentral"]
+        assert len(mfc_sources) == 1
+        assert mfc_sources[0]["source_label"] == "MFCentral MF CAS"
+        assert mfc_sources[0]["limit_days"] == 45
+        assert mfc_sources[0]["due"] is True
+
+        # 4. Overview freshness chip uses cas_mfcentral and "MFCentral CAS" (NOT hardcoded cas_cams!)
+        overview = compute_overview(
+            ledger, conn, cfg, pan=None, bucket="all", period="1Y", today=as_of
+        )
+        cas_chips = [c for c in overview.freshness_chips if c.source_kind == "cas_mfcentral"]
+        assert len(cas_chips) == 1
+        assert cas_chips[0].label == "MFCentral CAS"
+        assert cas_chips[0].stale is True
+
+        # 5. Risk notes reports stale MFCentral statement with human-readable label
+        notes = compute_risk_notes(
+            ledger,
+            cfg,
+            dismissed={},
+            pan_ids={},
+            staleness_days=limits_updated,
+        )
+        assert any("MFCentral mutual fund statement" in n.title for n in notes)
+    finally:
+        conn.close()

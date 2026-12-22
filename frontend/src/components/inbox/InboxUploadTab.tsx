@@ -73,7 +73,7 @@ export const InboxUploadTab: React.FC<{
           <form onSubmit={handlePreview} className="cv-card p-5 space-y-4">
             <div className="text-[13px] text-[var(--cv-ink-muted)] leading-relaxed">
               Drop one or multiple statements (e.g. yearly Zerodha Console CSV/XLSX exports,
-              CAMS/KFintech CAS PDFs, CDSL Easi transaction files or CSV, or Chavanni CSV). Preview
+              CAMS/KFintech/MFCentral CAS PDFs, CDSL Easi transaction files or CSV, or Chavanni CSV). Preview
               shows{" "}
               <span className="font-semibold text-[var(--cv-gain)]">+ New</span>,{" "}
               <span className="font-semibold text-[var(--cv-accent)]">≈ Settles broker trades</span>,{" "}
@@ -131,7 +131,7 @@ export const InboxUploadTab: React.FC<{
                     Drop statement files here or click to browse (single or multiple)
                   </span>
                   <span className="block text-[11px]">
-                    Supports: CAMS / KFintech MF CAS PDF · NSDL / CDSL Demat CAS PDF · Zerodha
+                    Supports: CAMS / KFintech / MFCentral MF CAS PDF · NSDL / CDSL Demat CAS PDF · Zerodha
                     Console CSV / XLSX · CDSL Easi transaction file or CSV · Chavanni CSV
                   </span>
                 </span>
@@ -201,7 +201,7 @@ export const InboxUploadTab: React.FC<{
                   className="mt-1 w-full px-2.5 py-1.5 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)] text-[13px]"
                 >
                   <option value="">Auto-detect</option>
-                  <option value="cas">CAS PDF (CAMS / KFintech / NSDL / CDSL)</option>
+                  <option value="cas">CAS PDF (CAMS / KFintech / MFCentral / NSDL / CDSL)</option>
                   <option value="zerodha_tradebook">Zerodha Tradebook CSV</option>
                   <option value="zerodha_xlsx">Zerodha Tradebook XLSX</option>
                   <option value={CDSL_TILDE_SOURCE_KIND}>CDSL Easi transaction file (tilde-delimited)</option>
@@ -258,7 +258,7 @@ export const InboxUploadTab: React.FC<{
             >
               <span className="inline-flex items-center gap-2 text-[13px] font-semibold">
                 <BookOpen className="w-4 h-4 text-[var(--cv-accent)]" />
-                <span>How to export statements from CAMS, Zerodha &amp; CDSL</span>
+                <span>How to export statements from CAMS, MFCentral, Zerodha &amp; CDSL</span>
               </span>
               {guideOpen ? (
                 <ChevronDown className="w-4 h-4 text-[var(--cv-ink-muted)]" />
@@ -270,13 +270,14 @@ export const InboxUploadTab: React.FC<{
               <div className="px-4 pb-4 pt-2 border-t border-[var(--cv-rule)] grid grid-cols-1 md:grid-cols-2 gap-3 text-[12px]">
                 <div className="p-3 rounded-[2px] bg-[var(--cv-surface)] border border-[var(--cv-rule)] space-y-1">
                   <div className="font-semibold text-[var(--cv-ink)]">
-                    CAMS / KFintech (Mutual Funds)
+                    CAMS / KFintech / MFCentral (Mutual Funds)
                   </div>
                   <p className="text-[var(--cv-ink-muted)] leading-relaxed">
                     Request a <strong>Detailed CAS PDF</strong> (not Summary) covering your full
-                    transaction history since inception: a Summary CAS has no dates or prices, so
-                    returns and tax cannot be worked out from it. Save your PDF password in
-                    Settings → Security &amp; Secrets for automatic unlocking.
+                    transaction history since inception (MFCentral supports Detailed CAS from
+                    1 Jan 2023+): a Summary CAS has no dates or prices, so returns and tax cannot
+                    be worked out from it. Save your PDF password in Settings → Security &amp;
+                    Secrets for automatic unlocking.
                   </p>
                 </div>
                 <div className="p-3 rounded-[2px] bg-[var(--cv-surface)] border border-[var(--cv-rule)] space-y-1">

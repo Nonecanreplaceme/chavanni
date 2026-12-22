@@ -50,7 +50,7 @@ export const ReconcilePage: React.FC<ReconcilePageProps> = ({
             Reconcile statements vs computed ledger
           </h1>
           <p className="text-[13px] text-[var(--cv-ink-muted)]">
-            Closing units on CAMS/KFintech and CDSL statements, against the units your transactions
+            Closing units on CAMS/KFintech/MFCentral and CDSL statements, against the units your transactions
             add up to on that date.
           </p>
         </div>
@@ -86,7 +86,7 @@ export const ReconcilePage: React.FC<ReconcilePageProps> = ({
             statement reported.
           </p>
           <p className="mt-2">
-            Import a CAMS/KFintech mutual fund statement or a CDSL depository statement in Inbox &amp;
+            Import a CAMS/KFintech/MFCentral mutual fund statement or a CDSL depository statement in Inbox &amp;
             Sync to start checking. Nothing has been checked yet, so no result is good or bad.
           </p>
         </EmptyState>
@@ -227,7 +227,7 @@ export const ReconcilePage: React.FC<ReconcilePageProps> = ({
                   <tr>
                     <td colSpan={9} className="text-center py-8 text-[var(--cv-ink-muted)]">
                       {rows.length === 0
-                        ? "No statements checked yet. Import a CAMS/KFintech mutual fund statement or a CDSL depository statement in Imports."
+                        ? "No statements checked yet. Import a CAMS/KFintech/MFCentral mutual fund statement or a CDSL depository statement in Imports."
                         : "No rows match this filter."}
                     </td>
                   </tr>

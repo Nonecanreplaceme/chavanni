@@ -975,7 +975,7 @@ def validate_linked_account_pans(
 
 
 REAL_STATEMENT_SOURCES = frozenset(
-    {"cas_cams", "cas_kfintech", "cas_cdsl", "cas_nsdl", "cdsl_dpc9"}
+    {"cas_cams", "cas_kfintech", "cas_mfcentral", "cas_cdsl", "cas_nsdl", "cdsl_dpc9"}
 )
 PLACEHOLDER_ACCOUNT_NAMES = frozenset(
     {"SOA-MF", "SOAMF", "DEMAT", "CDSL-DEMAT", "ZERODHA-PRIMARY", "MANUAL"}

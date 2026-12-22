@@ -345,7 +345,7 @@ export const SettingsSystemTab: React.FC<{
               >
                 {(
                   [
-                    ["staleness_cas_days", "CAS statements (CAMS & KFintech, days)"],
+                    ["staleness_cas_days", "CAS statements (CAMS, KFintech & MFCentral, days)"],
                     [
                       "staleness_broker_days",
                       "Broker & depository statements (Zerodha & CDSL, days)",

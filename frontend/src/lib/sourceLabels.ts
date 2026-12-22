@@ -3,6 +3,7 @@ export function sourceKindLabel(kind: string): string {
   const k = (kind || "").trim().toLowerCase();
   if (k.startsWith("cas_cams")) return "CAMS mutual fund statement";
   if (k.startsWith("cas_kfintech")) return "KFintech mutual fund statement";
+  if (k.startsWith("cas_mfcentral")) return "MFCentral mutual fund statement";
   if (k.startsWith("cas_nsdl")) return "NSDL demat statement";
   if (k.startsWith("cas_cdsl")) return "CDSL demat statement";
   if (k.startsWith("zerodha")) return "Zerodha tradebook";

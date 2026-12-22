@@ -53,7 +53,7 @@ ALLOWED_SETTING_KEYS = frozenset(DEFAULT_SETTINGS.keys())
 # Live Settings keys that override one or more config.toml staleness_days keys. A saved
 # Settings value wins over config.toml; when none is saved, config.toml wins over defaults.
 STALENESS_SETTING_CONFIG_KEYS: dict[str, tuple[str, ...]] = {
-    "staleness_cas_days": ("cas_cams", "cas_kfintech"),
+    "staleness_cas_days": ("cas_cams", "cas_kfintech", "cas_mfcentral"),
     "staleness_broker_days": ("zerodha_tradebook", "cdsl_dpc9"),
     "staleness_nav_days": ("amfi_nav",),
     "staleness_bhavcopy_days": ("nse_bhavcopy",),
