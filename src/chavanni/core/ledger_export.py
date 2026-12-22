@@ -71,6 +71,7 @@ from chavanni.core.ledger.user_actions import (
 from chavanni.core.settings import ALLOWED_SETTING_KEYS, normalize_setting_value
 
 MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
+COMPATIBLE_ARCHIVE_SCHEMA_VERSIONS: frozenset[int] = frozenset({1, SCHEMA_VERSION})
 EXPORT_MARKER_PREFIX = "imported_ledger_export:"
 _ARCHIVE_EVENT_TYPES = ALLOWED_EVENT_TYPES | {"REVERSAL"}
 _ARCHIVE_INSTRUMENT_KINDS = ALLOWED_KINDS | {"benchmark"}
@@ -568,7 +569,7 @@ def _parse_manifest(zf: zipfile.ZipFile) -> tuple[int, str, str, int, int]:
             f"The ledger archive was written for schema version {schema_version}, which is newer "
             f"than this version of Chavanni supports ({SCHEMA_VERSION}). Nothing was saved."
         )
-    if schema_version != SCHEMA_VERSION:
+    if schema_version not in COMPATIBLE_ARCHIVE_SCHEMA_VERSIONS:
         raise IngestionError(
             f"The ledger archive was written for schema version {schema_version}; this version "
             f"reads schema version {SCHEMA_VERSION}. Export it again with this version. Nothing was saved."

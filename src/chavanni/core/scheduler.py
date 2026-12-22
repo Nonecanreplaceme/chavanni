@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import calendar
 import json
+import logging
 import signal
 import sqlite3
 import sys
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -17,6 +19,8 @@ from chavanni.core.clock import IST
 from chavanni.core.config import Config
 from chavanni.core.db.connect import connect_rw
 from chavanni.core.jobs import run_job
+
+log = logging.getLogger("chavanni.scheduler")
 
 
 @dataclass(frozen=True, slots=True)
@@ -360,16 +364,33 @@ def update_job_schedule(
     raise RuntimeError(f"Schedule missing after update for '{job_name}'.")
 
 
-def _run_one(config: Config, job_name: str, runner: Callable[[Config, str], object]) -> None:
+def _emit(msg: str, *, emit_stdout: bool, is_error: bool = False) -> None:
+    if is_error:
+        log.warning("%s", msg)
+        if emit_stdout:
+            print(msg, file=sys.stderr, flush=True)
+    else:
+        log.info("%s", msg)
+        if emit_stdout:
+            print(msg, file=sys.stdout, flush=True)
+
+
+def _run_one(
+    config: Config,
+    job_name: str,
+    runner: Callable[[Config, str], object],
+    *,
+    emit_stdout: bool = True,
+) -> None:
     try:
         res = runner(config, job_name)
         status = getattr(res, "status", "?")
-        print(f"[scheduler] job={job_name} status={status}", file=sys.stdout, flush=True)
+        _emit(f"[scheduler] job={job_name} status={status}", emit_stdout=emit_stdout)
     except Exception as exc:
-        print(
+        _emit(
             f"[scheduler] job={job_name} error={type(exc).__name__}: {exc}",
-            file=sys.stderr,
-            flush=True,
+            emit_stdout=emit_stdout,
+            is_error=True,
         )
 
 
@@ -411,15 +432,51 @@ class SchedulerLoop:
         *,
         runner: Callable[[Config, str], object] | None = None,
         spawn: Callable[[str, Callable[[], None]], None] | None = None,
+        stop_event: threading.Event | None = None,
+        emit_stdout: bool = True,
     ) -> None:
         self.config = config
         self._runner = runner or run_job
-        self._spawn = spawn or _spawn_thread
+        self._custom_spawn = spawn
+        self._stop_event = stop_event
+        self._emit_stdout = emit_stdout
+        self._threads_lock = threading.Lock()
+        self._threads: set[threading.Thread] = set()
         self._last_tick: datetime | None = None
         self._triggered: dict[str, datetime] = {}
         # Per-job time a startup catch-up run finished, and jobs currently queued/running.
         self._job_done_at: dict[str, datetime] = {}
         self._active_jobs: set[str] = set()
+
+    def _spawn(self, name: str, fn: Callable[[], None]) -> None:
+        if self._custom_spawn is not None:
+            self._custom_spawn(name, fn)
+            return
+
+        def _wrapped() -> None:
+            try:
+                fn()
+            finally:
+                with self._threads_lock:
+                    self._threads.discard(threading.current_thread())
+
+        t = threading.Thread(target=_wrapped, name=name, daemon=True)
+        with self._threads_lock:
+            self._threads.add(t)
+        t.start()
+
+    def wait_for_active_jobs(self, timeout: float = 15.0) -> bool:
+        """Wait for all tracked worker threads using one shared monotonic deadline."""
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            with self._threads_lock:
+                alive = [t for t in self._threads if t.is_alive()]
+            if not alive:
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            alive[0].join(timeout=remaining)
 
     def due_jobs(self, conn: sqlite3.Connection, now: datetime) -> list[tuple[str, datetime]]:
         from chavanni.core.settings import get_app_settings
@@ -435,10 +492,10 @@ class SchedulerLoop:
             try:
                 prev = prev_run_ist(cron_expr, now)
             except ValueError as exc:
-                print(
+                _emit(
                     f"[scheduler] invalid cron for {spec.job_name} ({cron_expr!r}): {exc}",
-                    file=sys.stderr,
-                    flush=True,
+                    emit_stdout=self._emit_stdout,
+                    is_error=True,
                 )
                 continue
             if prev is None or self._triggered.get(spec.job_name) == prev:
@@ -481,23 +538,37 @@ class SchedulerLoop:
             return names
         if first:
             self._active_jobs.update(names)
-            print(f"[scheduler] catching up missed runs: {', '.join(names)}", file=sys.stdout, flush=True)
+            _emit(
+                f"[scheduler] catching up missed runs: {', '.join(names)}",
+                emit_stdout=self._emit_stdout,
+            )
 
             def _catch_up() -> None:
-                for job_name, scheduled in due:
-                    try:
-                        check_conn = connect_rw(self.config.db_path)
+                try:
+                    for job_name, scheduled in due:
+                        if self._stop_event is not None and self._stop_event.is_set():
+                            break
                         try:
-                            ok_at = _last_ok_starts(check_conn).get(job_name)
+                            check_conn = connect_rw(self.config.db_path)
+                            try:
+                                ok_at = _last_ok_starts(check_conn).get(job_name)
+                            finally:
+                                check_conn.close()
+                            if ok_at is not None and ok_at >= scheduled:
+                                # Another process or a manual run already covered this due time.
+                                continue
+                            _run_one(
+                                self.config,
+                                job_name,
+                                self._runner,
+                                emit_stdout=self._emit_stdout,
+                            )
                         finally:
-                            check_conn.close()
-                        if ok_at is not None and ok_at >= scheduled:
-                            # Another process or a manual run already covered this due time.
-                            continue
-                        _run_one(self.config, job_name, self._runner)
-                    finally:
-                        finished = clock.now_ist().astimezone(IST)
-                        self._job_done_at[job_name] = max(finished, now_ist)
+                            finished = clock.now_ist().astimezone(IST)
+                            self._job_done_at[job_name] = max(finished, now_ist)
+                            self._active_jobs.discard(job_name)
+                finally:
+                    for job_name, _ in due:
                         self._active_jobs.discard(job_name)
 
             self._spawn("sched-catch-up", _catch_up)
@@ -507,7 +578,12 @@ class SchedulerLoop:
 
                 def _run(jn: str = job_name) -> None:
                     try:
-                        _run_one(self.config, jn, self._runner)
+                        _run_one(
+                            self.config,
+                            jn,
+                            self._runner,
+                            emit_stdout=self._emit_stdout,
+                        )
                     finally:
                         self._active_jobs.discard(jn)
 
@@ -546,6 +622,8 @@ def run_scheduler_loop(
     *,
     poll_seconds: float = 20.0,
     stop_event: threading.Event | None = None,
+    shutdown_timeout: float = 15.0,
+    emit_stdout: bool = True,
 ) -> None:
     """Poll DB schedules in IST and execute due jobs until stopped."""
     from chavanni.core.config import Config
@@ -568,17 +646,22 @@ def run_scheduler_loop(
         clear_interrupted_job_runs(cleanup_conn, config)
     finally:
         cleanup_conn.close()
-    loop = SchedulerLoop(config)
-    print(f"[scheduler] started (poll={poll_seconds:.1f}s, tz=Asia/Kolkata)", file=sys.stdout, flush=True)
+    loop = SchedulerLoop(config, stop_event=ev, emit_stdout=emit_stdout)
+    _emit(
+        f"[scheduler] started (poll={poll_seconds:.1f}s, tz=Asia/Kolkata)",
+        emit_stdout=emit_stdout,
+    )
 
     while not ev.is_set():
         try:
             loop.tick()
         except Exception as exc:
-            print(
+            _emit(
                 f"[scheduler] tick error: {type(exc).__name__}: {exc}",
-                file=sys.stderr,
-                flush=True,
+                emit_stdout=emit_stdout,
+                is_error=True,
             )
 
         ev.wait(timeout=max(1.0, poll_seconds))
+
+    loop.wait_for_active_jobs(timeout=shutdown_timeout)

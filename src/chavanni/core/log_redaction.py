@@ -22,6 +22,7 @@ import unicodedata
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from pathlib import Path
 from typing import Any
 
 # A PAN in any case. The compact form is matched anywhere, also glued to other letters or digits
@@ -45,6 +46,9 @@ _CONTEXT_PRAN = re.compile(
 # An MCP Bearer token: `chv_` plus URL-safe base64 characters.
 _MCP_TOKEN = re.compile(r"chv_[A-Za-z0-9_-]+")
 TOKEN_MASK = "chv_***"
+# A one-time local start sign-in code: `chvs_` plus URL-safe base64 characters.
+_START_SIGNIN_CODE = re.compile(r"\bchvs_[A-Za-z0-9_-]{8,}\b")
+START_SIGNIN_MASK = "chvs_***"
 _PRAN_CHARS = frozenset(string.ascii_letters + string.digits + " .-")
 _KNOWN_PRANS: set[str] = set()
 
@@ -356,7 +360,7 @@ def redact_text_keep_example(text: str) -> str:
 
 
 def redact_secrets(text: str) -> str:
-    """Replace MCP Bearer tokens (`chv_...`) with `chv_***`, also when percent-encoded.
+    """Replace MCP Bearer tokens (`chv_...`) and start sign-in codes (`chvs_...`), also when percent-encoded.
 
     A client may encode any character of a token, including the `-` and `_` inside it (`%2D`,
     `%5F`) or the prefix, so the raw text and each full percent-decoding round (up to four) are
@@ -368,8 +372,15 @@ def redact_secrets(text: str) -> str:
     # encoded). Only skip the expensive decoding passes when there is no `%` and no `c`/`C` at all.
     if "%" not in text and "c" not in text and "C" not in text:
         return text
-    return _mask_spans(
+    out = _mask_spans(
         text, _MCP_TOKEN, TOKEN_MASK, need_decode=True, allowed_decode_chars=_TOKEN_CHARS
+    )
+    return _mask_spans(
+        out,
+        _START_SIGNIN_CODE,
+        START_SIGNIN_MASK,
+        need_decode=True,
+        allowed_decode_chars=_TOKEN_CHARS,
     )
 
 
@@ -591,7 +602,11 @@ _FILTER_NAME = "chavanni_pan_redact"
 
 
 class _LocalhostStartupFilter(logging.Filter):
-    """Show a loopback or wildcard bind address as localhost in uvicorn's startup URL."""
+    """Show a loopback or wildcard bind address as a friendly host in uvicorn's startup URL."""
+
+    def __init__(self, host: str = "localhost") -> None:
+        super().__init__()
+        self._host = host
 
     def filter(self, record: logging.LogRecord) -> bool:
         if (
@@ -602,8 +617,8 @@ class _LocalhostStartupFilter(logging.Filter):
         ):
             scheme, host, port = record.args
             if host in ("127.0.0.1", "0.0.0.0", "::1", "::"):
-                record.args = (scheme, "localhost", port)
-                # uvicorn brackets IPv6 hosts ("%s://[%s]:%d"); localhost needs no brackets.
+                record.args = (scheme, self._host, port)
+                # uvicorn brackets IPv6 hosts ("%s://[%s]:%d"); hostnames need no brackets.
                 record.msg = record.msg.replace("[%s]", "%s")
                 color = getattr(record, "color_message", None)
                 if isinstance(color, str):
@@ -611,11 +626,18 @@ class _LocalhostStartupFilter(logging.Filter):
         return True
 
 
-def uvicorn_log_config(*, localhost_startup_url: bool = False) -> dict[str, Any]:
+def uvicorn_log_config(
+    *,
+    localhost_startup_url: bool = False,
+    startup_url_host: str | None = None,
+    log_file: Path | None = None,
+) -> dict[str, Any]:
     """uvicorn's default log config with the PAN filter on every handler, plus a root handler.
 
-    With `localhost_startup_url`, uvicorn's startup line says `http://localhost:<port>` instead
-    of the loopback or wildcard bind address (which cannot be used for passkeys).
+    With `localhost_startup_url` or `startup_url_host`, uvicorn's startup line displays the
+    configured host (default `"localhost"`) instead of the loopback or wildcard bind address.
+    When `log_file` is provided, a UTF-8 `FileHandler` with private 0600 permissions and the
+    redaction filter is attached to uvicorn loggers, `root`, and `chavanni.scheduler`.
     """
     from uvicorn.config import LOGGING_CONFIG
 
@@ -628,18 +650,58 @@ def uvicorn_log_config(*, localhost_startup_url: bool = False) -> dict[str, Any]
         "chavanni_root",
         {"formatter": "default", "class": "logging.StreamHandler", "stream": "ext://sys.stderr"},
     )
-    if localhost_startup_url:
+    display_host = (
+        startup_url_host
+        if startup_url_host is not None
+        else ("localhost" if localhost_startup_url else None)
+    )
+    if display_host is not None:
         config["filters"]["chavanni_localhost_startup"] = {
-            "()": "chavanni.core.log_redaction._LocalhostStartupFilter"
+            "()": "chavanni.core.log_redaction._LocalhostStartupFilter",
+            "host": display_host,
         }
+    if log_file is not None:
+        from chavanni.core.permissions import ensure_private_dir, open_private_lock_file
+
+        ensure_private_dir(log_file.parent)
+        with open_private_lock_file(log_file, "a"):
+            pass
+        handlers["chavanni_file"] = {
+            "formatter": "default",
+            "class": "logging.FileHandler",
+            "filename": str(log_file),
+            "encoding": "utf-8",
+        }
+
     for handler in handlers.values():
         names = list(handler.get("filters", []))
         if _FILTER_NAME not in names:
             names.append(_FILTER_NAME)
-        if localhost_startup_url and "chavanni_localhost_startup" not in names:
+        if display_host is not None and "chavanni_localhost_startup" not in names:
             names.append("chavanni_localhost_startup")
         handler["filters"] = names
+
+    root_handlers = ["chavanni_root"]
+    if log_file is not None:
+        root_handlers.append("chavanni_file")
+        loggers = config.setdefault("loggers", {})
+        for logger_name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+            entry = loggers.setdefault(logger_name, {"level": "INFO"})
+            if logger_name == "uvicorn.error" and "handlers" not in entry:
+                entry["handlers"] = ["default", "chavanni_file"]
+                entry["propagate"] = False
+            else:
+                logger_handlers = list(entry.get("handlers", []))
+                if "chavanni_file" not in logger_handlers:
+                    logger_handlers.append("chavanni_file")
+                entry["handlers"] = logger_handlers
+        loggers["chavanni.scheduler"] = {
+            "handlers": ["chavanni_root", "chavanni_file"],
+            "level": "INFO",
+            "propagate": False,
+        }
+
     # Application loggers (`chavanni.*`, `httpx`, …) propagate to root; send warnings and above
     # through the same filter instead of Python's unfiltered last-resort handler.
-    config["root"] = {"handlers": ["chavanni_root"], "level": "WARNING"}
+    config["root"] = {"handlers": root_handlers, "level": "WARNING"}
     return config

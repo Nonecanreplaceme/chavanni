@@ -109,6 +109,8 @@ class AuthStatusResponse(BaseModel):
         default=None,
         description="Why passkey registration and sign-in are unavailable on this host, if they are.",
     )
+    launch_mode: Literal["start", "web"] = "web"
+    has_legacy_passkeys: bool = False
 
 
 class RecoveryLoginRequest(BaseModel):
@@ -2820,6 +2822,8 @@ class PasskeyDto(BaseModel):
     label: str
     created_at: str
     last_used_at: str | None
+    rp_id: str | None = None
+    matches_current_host: bool = True
 
 
 class SecretSetRequest(BaseModel):
