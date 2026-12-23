@@ -335,7 +335,11 @@ def _evaluate(
                 'Use "Match the columns yourself" to say whether these rows are trades or '
                 "left out."
             )
-    status_columns = list(status_result.columns)
+    # A column the recipe or the saved mapping gives status words for is one, whatever its heading.
+    status_columns = sorted(
+        {*status_result.columns}
+        | {idx for idx, heading in enumerate(columns) if supplied_status_raw.get(heading)}
+    )
     strict_scan = {
         idx for idx, field_name in enumerate(fields) if field_name not in ("ignore", "name")
     }

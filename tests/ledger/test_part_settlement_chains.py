@@ -406,6 +406,32 @@ def test_old_share_below_one_share_joins_the_brokers_part(tmp_path: Path):
     w.conn.close()
 
 
+@pytest.mark.parametrize(
+    "days",
+    [
+        ((1, 10), (1, 13)),  # the day of the purchase and its settlement day
+        ((1, 11), (1, 13)),  # the weekend and the settlement day
+        ((1, 10), (1, 11)),
+    ],
+)
+@pytest.mark.parametrize("order", [(0, 1, 2, 3), (3, 2, 1, 0), (2, 0, 1, 3)])
+@pytest.mark.parametrize("buy", range(2, 8))
+def test_two_statements_while_a_purchase_settles(tmp_path: Path, buy, order, days):
+    """Both statements already list the shares bought on Friday 10 Jan; the 28 Feb one proves it.
+
+    The number bought changes the rows' keys, which decided which statement was read as the first.
+    """
+    w, ledger, rep = _family(
+        tmp_path,
+        buy=buy,
+        statements=[(days[0], buy), (days[1], buy), ((2, 28), buy)],
+        actions=[],
+        order=order,
+    )
+    _check(ledger, rep, buy=buy, total=buy, at_broker=buy)
+    w.conn.close()
+
+
 def test_earlier_day_uses_what_the_later_statement_proved(tmp_path: Path):
     """On 25 Jan the holding was already 20, not 32 until the 31 Jan statement."""
     w, ledger, rep = _family(

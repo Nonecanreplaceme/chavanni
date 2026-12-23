@@ -235,9 +235,12 @@ def _find_existing_instrument(
         if row:
             return row
     if inst.ticker:
+        # A ticker stays when a split or merger changes the ISIN, so a share stored with another
+        # ISIN isn't the file's: its units would be read as units of after the split.
         row = conn.execute(
-            "SELECT * FROM instruments WHERE ticker = ? AND kind = ? ORDER BY id LIMIT 1",
-            (inst.ticker, inst.kind),
+            "SELECT * FROM instruments WHERE ticker = ? AND kind = ? "
+            "AND (? = 0 OR coalesce(trim(isin), '') = '') ORDER BY id LIMIT 1",
+            (inst.ticker, inst.kind, 1 if inst.isin else 0),
         ).fetchone()
         if row:
             return row

@@ -23,6 +23,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - Credits between a person's own demats: "Skip" is no longer suggested after an earlier debit with contradictory words, and the question says when **Add** keeps the recorded cost.
 - Large broker tradebooks preview much faster: a 100,000-row file takes less than half the time.
 - A purchase that was only partly settled on one demat statement is no longer counted twice after several bonuses and splits with rounded-down shares, after a merger, or when some shares were sold before the next statement. Sales, purchase dates and bonus shares are worked out from the shares really held.
+- A trade in a file with a share's old ISIN is no longer recorded under the new ISIN when both have the same ticker. The units and value were wrong after a split. Undo and import such a file again to correct it.
 - **Overview → Recent activity** shows `—` instead of made-up units for dividends, SGB interest and EPF, PPF and fixed-deposit entries.
 - Editing a transaction whose cost and purchase date are known no longer says the amount will not be marked as known, and the sidebar no longer shows a fixed "Saved here · 20 Dec" date.
 
