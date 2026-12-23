@@ -75,7 +75,9 @@ def run_once(
                 reasons = dkim_res.signature_failures or (dkim_res.reason,)
                 if "dkim_dns_error" in reasons and "dkim_dns_error" not in errors:
                     errors.append("dkim_dns_error")
-                if not (dkim_res.passed or dkim_res.review_only or config.submit_on_dkim_failure):
+                if dkim_res.reason == "ambiguous_mime_headers" or not (
+                    dkim_res.passed or dkim_res.review_only or config.submit_on_dkim_failure
+                ):
                     skipped_dkim_failed += len(msg.attachments)
                     dkim_skip_reasons.update(reasons)
                     continue

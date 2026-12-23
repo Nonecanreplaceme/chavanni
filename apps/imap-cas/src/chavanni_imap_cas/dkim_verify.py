@@ -198,6 +198,14 @@ def verify_message_dkim(
     msg = email.message_from_bytes(raw_bytes, policy=email.policy.compat32)
     content_types = msg.get_all("Content-Type") or []
     mime_versions = msg.get_all("MIME-Version") or []
+    if len(content_types) > 1 or len(mime_versions) > 1:
+        return DkimVerificationResult(
+            passed=False,
+            from_address=from_addr,
+            from_domain=from_domain,
+            signing_domain=None,
+            reason="ambiguous_mime_headers",
+        )
 
     try:
         verifier = dkim.DKIM(raw_bytes)
@@ -266,9 +274,6 @@ def verify_message_dkim(
         unsigned_content_type = bool(content_types) and b"content-type" not in signed_headers
         unsigned_mime_version = bool(mime_versions) and b"mime-version" not in signed_headers
         incomplete_mime_signature = unsigned_content_type or unsigned_mime_version
-        if incomplete_mime_signature and (len(content_types) > 1 or len(mime_versions) > 1):
-            failures.append("ambiguous_mime_headers")
-            continue
 
         # Cryptographically verify THIS exact signature index.
         try:
@@ -293,6 +298,7 @@ def verify_message_dkim(
             reason="ok",
         )
 
+    signature_failures = tuple(dict.fromkeys(failures))
     if review_signing_domain is not None:
         return DkimVerificationResult(
             passed=False,
@@ -300,6 +306,7 @@ def verify_message_dkim(
             from_domain=from_domain,
             signing_domain=review_signing_domain,
             reason="mime_headers_not_signed",
+            signature_failures=signature_failures,
             review_only=True,
         )
 
@@ -309,5 +316,5 @@ def verify_message_dkim(
         from_domain=from_domain,
         signing_domain=None,
         reason=failures[-1],
-        signature_failures=tuple(dict.fromkeys(failures)),
+        signature_failures=signature_failures,
     )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -224,6 +225,60 @@ def test_runner_submits_verified_mail_with_unsigned_mime_headers_for_review_only
         assert pdf in body
     else:
         assert not submitted_bodies
+
+
+def test_runner_reports_dns_error_for_a_pdf_queued_for_review() -> None:
+    priv, txt = _generate_rsa_pair()
+    raw = _build_mime_email("donotreply@camsonline.com")
+    second = _sign_email(raw, priv_pem=priv, domain=b"camsonline.com", selector=b"s2")
+    signed = _sign_email(
+        second, priv_pem=priv, domain=b"camsonline.com", include_headers=[b"from", b"subject"]
+    )
+
+    def lookup(name: bytes, timeout: float = 5.0) -> bytes | None:
+        if name == b"s2._domainkey.camsonline.com.":
+            raise DkimDnsLookupError("Synthetic DNS timeout")
+        assert name == b"s1._domainkey.camsonline.com."
+        return txt
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/ext/submit/file":
+            assert b'name="email_dkim_passed"\r\n\r\nfalse\r\n' in request.read()
+            return httpx.Response(200, json={"submission_id": 1, "state": "queued"})
+        assert request.url.path == "/api/ext/app-runs"
+        report = json.loads(request.read())
+        assert report["stats"]["submitted"] == 1
+        assert report["errors"] == ["dkim_dns_error"]
+        return httpx.Response(200, json={"recorded": True})
+
+    result = run_once(
+        _cfg(),
+        imap_factory=lambda *a, **kw: FakeImapClient({"1": signed}),
+        dnsfunc=lookup,
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert result.submitted == 1
+    assert result.skipped_dkim_failed == 0
+    assert result.errors == ("dkim_dns_error",)
+
+
+def test_runner_rejects_ambiguous_mime_with_dkim_failure_submissions_enabled() -> None:
+    raw = b"MIME-Version: 1.0\r\n" + _build_mime_email("donotreply@camsonline.com")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/ext/app-runs"
+        return httpx.Response(200, json={"recorded": True})
+
+    result = run_once(
+        replace(_cfg(), submit_on_dkim_failure=True),
+        imap_factory=lambda *a, **kw: FakeImapClient({"1": raw}),
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert result.attachments_found == 1
+    assert result.submitted == 0
+    assert result.skipped_dkim_failed == 1
 
 
 def test_runner_preserves_dns_error_and_reports_dkim_rejections(

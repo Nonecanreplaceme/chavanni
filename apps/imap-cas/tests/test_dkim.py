@@ -155,6 +155,29 @@ def test_gmail_dual_dkim_passes_do_not_override_validation(
     assert result.reason == expected_reason
 
 
+@pytest.mark.parametrize(
+    "duplicate_header",
+    [b"Content-Type: text/plain\r\n", b"MIME-Version: 1.0\r\n"],
+    ids=["content-type", "mime-version"],
+)
+def test_rejects_duplicate_mime_headers_even_with_a_signed_mime_header_list(
+    duplicate_header: bytes,
+) -> None:
+    priv, txt = _generate_rsa_pair()
+    raw = duplicate_header + _build_mime_email("donotreply@camsonline.com")
+    signed = _sign_email(raw, priv_pem=priv, domain=b"camsonline.com")
+
+    result = verify_message_dkim(
+        signed,
+        allowed_senders=("@camsonline.com",),
+        dnsfunc=lambda name, timeout=5.0: txt if name == b"s1._domainkey.camsonline.com." else None,
+    )
+
+    assert not result.passed
+    assert not result.review_only
+    assert result.reason == "ambiguous_mime_headers"
+
+
 def test_exact_domain_rule_does_not_authorize_subdomains_unless_explicit() -> None:
     priv, txt = _generate_rsa_pair()
     raw = _build_mime_email("alerts@mail.camsonline.com")
