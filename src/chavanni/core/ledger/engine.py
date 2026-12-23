@@ -1343,7 +1343,13 @@ def _units_at_day_end(
     ledger: Ledger, instrument_id: int, day: date
 ) -> tuple[dict[int, Decimal], set[int]]:
     """Units of one share in every account at the end of `day`, and which accounts are brokers."""
-    rep, _ = _replay_core(ledger, day, None, carry_moves=False)
+    links = account_links(ledger)
+    part_settled = _part_settled_units(
+        ledger, links, day, instruments=connected_shares(ledger, {instrument_id})
+    )
+    rep, _ = _replay_core(
+        ledger, day, None, carry_moves=False, links=links, part_settled=part_settled
+    )
     held: dict[int, Decimal] = defaultdict(Decimal)
     for lot in rep.open_lots:
         if lot.instrument_id == instrument_id:
@@ -1775,6 +1781,47 @@ class _PendingBonus:
     den: Decimal
 
 
+def _credited_with_brokers(
+    scaled: Decimal, den: Decimal, instrument_kind: str, broker_fraction: Decimal
+) -> tuple[Decimal, Decimal, Decimal]:
+    """(exact, credited, dropped) units of one account for `scaled / den` new units.
+
+    The company rounds a demat's whole holding, with what its brokers bought. `broker_fraction` is
+    what their part of it leaves out: together with this account's part it can make one more share.
+    """
+    credited, dropped = _bonus_amounts(scaled, den, instrument_kind)
+    exact = credited + dropped
+    if broker_fraction > ZERO:
+        credited = _bonus_amounts(scaled + broker_fraction * den, den, instrument_kind)[0]
+        dropped = max(ZERO, exact - credited)
+    return exact, credited, dropped
+
+
+def _round_pending_with_brokers(
+    awaiting_credit: dict[tuple[int, int], _PendingBonus],
+    rounded_with: Mapping[int, Sequence[int]],
+    instrument_kind: str,
+    effects: list[BonusEffect],
+) -> None:
+    """Round every bonus still due to a demat again, together with its brokers' parts."""
+    for (action_id, aid), pending in list(awaiting_credit.items()):
+        parts = [awaiting_credit.get((action_id, bid)) for bid in rounded_with.get(aid, ())]
+        fraction = sum(
+            (_bonus_amounts(p.scaled, p.den, instrument_kind)[1] for p in parts if p is not None),
+            ZERO,
+        )
+        exact, credited, dropped = _credited_with_brokers(
+            pending.scaled, pending.den, instrument_kind, fraction
+        )
+        if credited == pending.effect.credited_units:
+            continue
+        effect = replace(
+            pending.effect, exact_units=exact, credited_units=credited, dropped_units=dropped
+        )
+        effects[effects.index(pending.effect)] = effect
+        awaiting_credit[(action_id, aid)] = _PendingBonus(effect, pending.scaled, pending.den)
+
+
 def _rescale_pending(
     awaiting_credit: dict[tuple[int, int], _PendingBonus],
     account_id: int,
@@ -1809,7 +1856,11 @@ def _rescale_pending(
 
 
 def _bonus_effect(
-    lots: deque[OpenLot], ca: CorporateAction, account_id: int, instrument_kind: str
+    lots: deque[OpenLot],
+    ca: CorporateAction,
+    account_id: int,
+    instrument_kind: str,
+    broker_fraction: Decimal = ZERO,
 ) -> BonusEffect | None:
     """What a bonus gives one account, worked out from its lots held before the ex-date.
 
@@ -1819,16 +1870,18 @@ def _bonus_effect(
     if ca.ratio_den <= ZERO or ca.ratio_num <= ZERO:
         return None
     held = sum((lot.remaining_units for lot in lots if lot.acq_date < ca.ex_date), ZERO)
-    if held <= ZERO:
+    if held <= ZERO and broker_fraction < ONE:
         return None
-    credited, dropped = _bonus_amounts(held * ca.ratio_num, ca.ratio_den, instrument_kind)
+    exact, credited, dropped = _credited_with_brokers(
+        held * ca.ratio_num, ca.ratio_den, instrument_kind, broker_fraction
+    )
     has_allotment = ca.allotment_date is not None
     return BonusEffect(
         action_id=ca.id,
         account_id=account_id,
         instrument_id=ca.instrument_id,
         units_held=held,
-        exact_units=credited + dropped,
+        exact_units=exact,
         credited_units=credited,
         dropped_units=dropped,
         credited_on=ca.allotment_date if ca.allotment_date is not None else ca.ex_date,
@@ -2032,7 +2085,10 @@ def _share_out_units(eligible: Sequence[OpenLot], credited: Decimal) -> dict[int
 
 
 def _share_units_for_account(
-    lots: Sequence[OpenLot], ca: CorporateAction, target_kind: str
+    lots: Sequence[OpenLot],
+    ca: CorporateAction,
+    target_kind: str,
+    broker_fraction: Decimal = ZERO,
 ) -> tuple[Decimal, Decimal | None]:
     """(units credited to the account, fraction left out as cash, not counted)."""
     total_old = sum((lot.remaining_units for lot in lots), ZERO)
@@ -2042,7 +2098,9 @@ def _share_units_for_account(
         ctx.prec = 60
         scaled = total_old * ca.ratio_num
     if target_kind in BONUS_WHOLE_UNIT_KINDS:
-        credited, dropped = _bonus_amounts(scaled, ca.ratio_den, target_kind)
+        _exact, credited, dropped = _credited_with_brokers(
+            scaled, ca.ratio_den, target_kind, broker_fraction
+        )
         return credited, (dropped if dropped > ZERO else None)
     with localcontext() as ctx:
         ctx.prec = 60
@@ -2074,6 +2132,7 @@ def _apply_share_transition(
     share_effects: list[ShareActionEffect] | None,
     next_corporate_lot_id: list[int] | None,
     closed_matches: list[ClosedLotMatch] | None = None,
+    broker_fraction: Decimal = ZERO,
 ) -> None:
     """Move lots to the resulting company of a share merger, or create them for a demerger.
 
@@ -2107,7 +2166,7 @@ def _apply_share_transition(
             return
         units_before = sum((lot.remaining_units for lot in eligible), ZERO)
         cost_before = sum((lot.cost_with_fees for lot in eligible), ZERO)
-        credited, dropped = _share_units_for_account(eligible, ca, target_kind)
+        credited, dropped = _share_units_for_account(eligible, ca, target_kind, broker_fraction)
         fraction_note = _fraction_note(dropped, "merger") if dropped else None
         if credited <= ZERO:
             # Less than one new share: close the old lots at the effective date with an unknown
@@ -2217,7 +2276,6 @@ def _apply_share_transition(
                     fmv_source if not before_reference else target_source
                 ),
                 transfer_rule_ids=rules,
-                share_action_ids=(*lot.share_action_ids, int(ca.id)),
                 fifo_key=_lot_fifo_key(lot),
                 fraction_note=fraction_note,
             )
@@ -2257,7 +2315,7 @@ def _apply_share_transition(
         return
     units_before = sum((lot.remaining_units for lot in eligible), ZERO)
     cost_before = sum((lot.cost_with_fees for lot in eligible), ZERO)
-    credited, dropped = _share_units_for_account(eligible, ca, target_kind)
+    credited, dropped = _share_units_for_account(eligible, ca, target_kind, broker_fraction)
     fraction_note = _fraction_note(dropped, "demerger") if dropped else None
     if credited <= ZERO:
         # Less than one new share: the parent keeps the whole cost; the action says so.
@@ -2371,7 +2429,6 @@ def _apply_share_transition(
             fmv_2018_carried=child_carried,
             fmv_2018_source_instrument_id=child_source,
             transfer_rule_ids=child_rules,
-            share_action_ids=(*lot.share_action_ids, int(ca.id)),
             queue_date=ca.ex_date,
             fifo_key=_lot_fifo_key(lot),
             fraction_note=fraction_note,
@@ -2414,6 +2471,7 @@ def _convert_pending_bonus_on_merger(
     produced_lots: dict[tuple[int, int], list[tuple[date, OpenLot, int, int]]] | None,
     next_corporate_lot_id: list[int] | None,
     cutoff: date | None,
+    broker_fractions: Mapping[int, Decimal],
 ) -> None:
     """Move a bonus still due on the old company across a merger (review note 8).
 
@@ -2430,8 +2488,11 @@ def _convert_pending_bonus_on_merger(
         effect = pending.effect
         if int(effect.instrument_id) != int(source_instrument_id):
             continue
-        converted, dropped = _bonus_amounts(
-            effect.credited_units * ca.ratio_num, ca.ratio_den, target_kind
+        exact, converted, dropped = _credited_with_brokers(
+            effect.credited_units * ca.ratio_num,
+            ca.ratio_den,
+            target_kind,
+            broker_fractions.get(effect.action_id, ZERO),
         )
         awaiting_credit.pop(key, None)
         adjustment = effect.bonus_stripping_adjustment
@@ -2444,7 +2505,7 @@ def _convert_pending_bonus_on_merger(
                 if ca.ratio_den > ZERO
                 else effect.units_held
             ),
-            exact_units=converted + dropped,
+            exact_units=exact,
             credited_units=converted,
             dropped_units=dropped,
             bonus_stripping_adjustment=(adjustment if cost_known else ZERO),
@@ -2488,6 +2549,33 @@ def _convert_pending_bonus_on_merger(
         )
 
 
+def _merger_fractions(
+    ca: CorporateAction,
+    broker_ids: Sequence[int],
+    lots_by_acc: Mapping[int, deque[OpenLot]],
+    awaiting_credit: Mapping[tuple[int, int], _PendingBonus],
+    ledger: Ledger,
+) -> tuple[Decimal, dict[int, Decimal]]:
+    """What a merger or demerger leaves out of the brokers' shares, and of each bonus still due."""
+    target = ledger.instruments.get(ca.new_instrument_id)
+    kind = target.effective_kind if target is not None else "equity"
+    held = ZERO
+    due: dict[int, Decimal] = defaultdict(lambda: ZERO)
+    for bid in broker_ids:
+        lots = [
+            lot
+            for lot in lots_by_acc[bid]
+            if lot.remaining_units > ZERO and lot.acq_date < ca.ex_date
+        ]
+        held += _share_units_for_account(lots, ca, kind)[1] or ZERO
+        for (action_id, aid), pending in awaiting_credit.items():
+            if aid == bid:
+                due[action_id] += _bonus_amounts(
+                    pending.effect.credited_units * ca.ratio_num, ca.ratio_den, kind
+                )[1]
+    return held, due
+
+
 def _run_action_step(
     step: _ActionStep,
     account_ids: Sequence[int],
@@ -2505,15 +2593,25 @@ def _run_action_step(
     split_credit_units: dict[tuple[int, int], Decimal] | None = None,
     closed_matches: list[ClosedLotMatch] | None = None,
     cutoff: date | None = None,
+    rounded_with: Mapping[int, Sequence[int]] | None = None,
 ) -> None:
-    """Run one step of a corporate action on every account of the instrument."""
+    """Run one step of a corporate action on every account of the instrument.
+
+    `rounded_with` gives the demats whose shares are rounded together with these brokers' shares.
+    """
     ca = step.action
+    rounded_with = rounded_with or {}
     if (
         ca.action_kind in SHARE_CORPORATE_ACTION_KINDS
         and source_instrument_id is not None
         and not (ca.action_kind == "DEMERGER" and ca.new_instrument_id is None)
     ):
+        fractions = {
+            aid: _merger_fractions(ca, broker_ids, lots_by_acc, awaiting_credit, ledger)
+            for aid, broker_ids in rounded_with.items()
+        }
         for aid in account_ids:
+            broker_fraction, due_fractions = fractions.get(aid, (ZERO, {}))
             if ca.action_kind == "MERGER" and ca.new_instrument_id is not None and ledger is not None:
                 _convert_pending_bonus_on_merger(
                     account_id=aid,
@@ -2532,6 +2630,7 @@ def _run_action_step(
                     produced_lots=produced_lots,
                     next_corporate_lot_id=next_corporate_lot_id,
                     cutoff=cutoff,
+                    broker_fractions=due_fractions,
                 )
             _apply_share_transition(
                 lots_by_acc[aid],
@@ -2544,6 +2643,7 @@ def _run_action_step(
                 share_effects,
                 next_corporate_lot_id,
                 closed_matches,
+                broker_fraction,
             )
         return
     resolution = (ledger.link_resolution or ledger.memo.get("_link_resolution")) if ledger is not None else None
@@ -2600,7 +2700,17 @@ def _run_action_step(
                     ),
                 )
         else:
-            effect = _bonus_effect(lots_by_acc[aid], ca, aid, instrument_kind)
+            broker_parts = [
+                _bonus_effect(lots_by_acc[bid], ca, bid, instrument_kind)
+                for bid in rounded_with.get(aid, ())
+            ]
+            effect = _bonus_effect(
+                lots_by_acc[aid],
+                ca,
+                aid,
+                instrument_kind,
+                sum((part.dropped_units for part in broker_parts if part is not None), ZERO),
+            )
             if effect is None:
                 continue
             effects.append(effect)
@@ -2625,6 +2735,8 @@ def _run_action_step(
                         else None
                     ),
                 )
+    if rounded_with and ca.action_kind == "SPLIT":
+        _round_pending_with_brokers(awaiting_credit, rounded_with, instrument_kind, effects)
 
 
 def _run_action_step_guarded(
@@ -3807,575 +3919,281 @@ def _had_unsettled_purchase(
     return False
 
 
-def _actions_by_id(ledger: Ledger) -> dict[int, CorporateAction]:
-    return {ca.id: ca for group in ledger.corporate_actions.values() for ca in group}
-
-
 @dataclass(frozen=True, slots=True)
-class _CreditStep:
-    """A bonus or share action credited to one demat in whole shares, which a release rounds again.
+class _DematBalance:
+    """One statement balance of a demat, and what the replay held when it came."""
 
-    `via` are the later mergers/demergers the units held came through to today's share, `credit_via`
-    those of the units credited. The scales turn one such unit into today's units.
-    """
-
-    action: CorporateAction
-    effect: BonusEffect | ShareActionEffect
-    via: tuple[int, ...]
-    credit_via: tuple[int, ...]
-    held: Decimal
-    exact: Decimal
-    credited: Decimal
-    held_scale: Decimal
-    credited_scale: Decimal
-    kind: str
-    # What the same action left out at the brokers linked to the demat: one holding for the company.
-    broker_fraction: Decimal
-
-    @property
-    def is_bonus(self) -> bool:
-        return isinstance(self.effect, BonusEffect)
-
-
-@dataclass(slots=True)
-class _HeldPart:
-    """One lot while a release is worked out; `lot` is None for a share only the release credits."""
-
-    lot: OpenLot | None
-    acq_date: date
-    via: tuple[int, ...]
-    now: Decimal
-    new: Decimal
-    cost_kept: Decimal = ONE
-
-
-@dataclass(slots=True)
-class _Release:
-    parts: list[_HeldPart]
-    # What each step would have held, given exactly and credited without the released units.
-    changes: list[tuple[_CreditStep, Decimal, Decimal, Decimal]]
-
-    @property
-    def units(self) -> Decimal:
-        return sum((part.new for part in self.parts), ZERO)
-
-    @property
-    def loses_cost(self) -> bool:
-        """Whether a merger rounded again would leave no share to carry a known cost."""
-        return any(
-            part.lot is not None
-            and part.lot.cost_known
-            and part.new <= ZERO
-            and part.lot.cost_with_fees * part.cost_kept > ZERO
-            for part in self.parts
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class _HoldingLeg:
-    """The time units of today's share spent as one company's share: until when, and their scale."""
-
+    row_id: int
+    account_id: int
     instrument_id: int
-    until: date
-    onward: Decimal
+    day: date
+    stated: Decimal
+    own: Decimal
+    at_brokers: Decimal
+    # Units the row added that no other row explains.
+    added: Decimal
+
+    @property
+    def too_many(self) -> bool:
+        return self.own + self.at_brokers > self.stated + _PART_SETTLED_TOLERANCE
+
+    @property
+    def exact(self) -> bool:
+        return abs(self.own + self.at_brokers - self.stated) <= _PART_SETTLED_TOLERANCE
 
 
-# Splits and mergers can leave repeating fractions: how far a release may be from the statement.
-_RELEASE_TOLERANCE = Decimal("1E-9")
+# Splits and mergers can leave repeating fractions: how far a balance may be from the statement.
+_PART_SETTLED_TOLERANCE = Decimal("1E-9")
+_ALL_UNITS = Decimal("Infinity")
 
 
-def _split_factor(ledger: Ledger, leg: _HoldingLeg, after: date) -> Decimal:
-    """Today's units per unit of the leg's share held at the end of `after`."""
-    factor = leg.onward
-    for ca in ledger.corporate_actions.get(leg.instrument_id, ()):
-        if (
-            ca.action_kind == "SPLIT"
-            and after < ca.ex_date <= leg.until
-            and ca.ratio_num > ZERO
-            and ca.ratio_den > ZERO
-        ):
-            factor = factor * ca.ratio_num / ca.ratio_den
-    return factor
+def _statement_day(ev: LedgerEvent) -> date:
+    """The date printed on the statement, also when its row is replayed on another day."""
+    raw = ev.detail.get("_statement_date") if isinstance(ev.detail, dict) else None
+    if raw:
+        try:
+            return date.fromisoformat(str(raw))
+        except ValueError:
+            pass
+    return ev.trade_date
 
 
-def _credit_steps(
-    ledger: Ledger,
-    aid: int,
-    instrument_id: int,
-    day: date,
-    broker_ids: Collection[int],
-    awaiting_credit: Mapping[tuple[int, int], _PendingBonus],
-    effects: Sequence[BonusEffect],
-    share_effects: Sequence[ShareActionEffect],
-) -> tuple[list[_CreditStep], dict[tuple[int, ...], _HoldingLeg]]:
-    """Every rounded credit behind today's units of one demat, oldest first, and their legs."""
-    actions = _actions_by_id(ledger)
-    fractions: dict[tuple[bool, int], Decimal] = defaultdict(lambda: ZERO)
-    for effect in (*effects, *share_effects):
-        if effect.account_id in broker_ids:
-            fractions[isinstance(effect, BonusEffect), effect.action_id] += effect.dropped_units
-
-    def kind_of(iid: int) -> str:
-        inst = ledger.instruments.get(iid)
-        return inst.effective_kind if inst is not None else "equity"
-
-    steps: list[_CreditStep] = []
-    legs: dict[tuple[int, ...], _HoldingLeg] = {(): _HoldingLeg(int(instrument_id), day, ONE)}
-    todo: list[tuple[int, ...]] = [()]
-    while todo:
-        via = todo.pop()
-        leg = legs[via]
-        for effect in effects:
-            ca = actions.get(effect.action_id)
-            if (
-                effect.account_id != aid
-                or ca is None
-                or int(ca.instrument_id) != leg.instrument_id
-                or ca.ex_date > leg.until
-                or (effect.action_id, aid) in awaiting_credit
-                or effect.units_held <= ZERO
-            ):
-                continue
-            held_scale = _split_factor(ledger, leg, ca.ex_date)
-            credit_via = via
-            if int(effect.instrument_id) != leg.instrument_id:
-                # Still due when a merger came: its figures were turned into the new company's.
-                credit_via = via[1:]
-                if not via or int(effect.instrument_id) != legs[credit_via].instrument_id:
-                    continue
-                merger = actions[via[0]]
-                held_scale = held_scale * merger.ratio_den / merger.ratio_num
-            steps.append(
-                _CreditStep(
-                    action=ca,
-                    effect=effect,
-                    via=via,
-                    credit_via=credit_via,
-                    held=effect.units_held,
-                    exact=effect.exact_units,
-                    credited=effect.credited_units,
-                    held_scale=held_scale,
-                    credited_scale=_split_factor(
-                        ledger, legs[credit_via], effect.credited_on
-                    ),
-                    kind=kind_of(int(effect.instrument_id)),
-                    broker_fraction=fractions[True, effect.action_id],
-                )
-            )
-        for effect in share_effects:
-            ca = actions.get(effect.action_id)
-            if (
-                effect.account_id != aid
-                or ca is None
-                or int(effect.new_instrument_id) != leg.instrument_id
-                or effect.ex_date > leg.until
-                or effect.units_before <= ZERO
-                or effect.units_after <= ZERO
-            ):
-                continue
-            credited_scale = _split_factor(ledger, leg, effect.ex_date)
-            held_scale = credited_scale * effect.units_after / effect.units_before
-            steps.append(
-                _CreditStep(
-                    action=ca,
-                    effect=effect,
-                    via=via,
-                    credit_via=via,
-                    held=effect.units_before,
-                    exact=effect.units_before * ca.ratio_num / ca.ratio_den,
-                    credited=effect.units_after,
-                    held_scale=held_scale,
-                    credited_scale=credited_scale,
-                    kind=kind_of(int(effect.new_instrument_id)),
-                    broker_fraction=fractions[False, effect.action_id],
-                )
-            )
-            source = (int(ca.id), *via)
-            legs[source] = _HoldingLeg(
-                int(effect.source_instrument_id), effect.ex_date, held_scale
-            )
-            todo.append(source)
-    # On one day a share's bonus comes before the merger that takes it away.
-    steps.sort(key=lambda step: (step.action.ex_date, not step.is_bonus, step.action.id))
-    return steps, legs
-
-
-def _took_part(
-    actions: Mapping[int, CorporateAction], part: _HeldPart, step: _CreditStep
-) -> bool:
-    """Whether a lot's units were held, as the step's share, when its action counted them."""
-    if not step.is_bonus:
-        path = (int(step.action.id), *step.via)
-        return part.via[max(0, len(part.via) - len(path)) :] == path
-    earlier = len(part.via) - len(step.via)
-    if part.acq_date >= step.action.ex_date or earlier < 0 or part.via[earlier:] != step.via:
-        return False
-    return earlier == 0 or actions[part.via[earlier - 1]].ex_date < step.action.ex_date
-
-
-def _without_units(
-    actions: Mapping[int, CorporateAction],
-    lots: Iterable[OpenLot],
-    steps: Sequence[_CreditStep],
-    takes: Mapping[int, Decimal],
-) -> _Release:
-    """The demat as it would be if the units in `takes` (by `id` of the lot) had never been added.
-
-    The company rounds the demat's own units and its brokers' units together. So each later bonus and
-    merger is rounded again, with the fraction the brokers' part left out, and what an earlier one
-    gives more or less changes what the next ones give.
-    """
-    parts: list[_HeldPart] = []
-    for lot in lots:
-        now = lot.remaining_units
-        if now <= ZERO:
-            continue
-        new = now - takes.get(id(lot), ZERO)
-        parts.append(_HeldPart(lot, lot.acq_date, lot.share_action_ids, now, new, new / now))
-    release = _Release(parts, [])
-    for step in steps:
-        took = [part for part in parts if _took_part(actions, part, step)]
-        gone = sum((part.now - part.new for part in took), ZERO)
-        if gone == ZERO:
-            continue
-        held = max(ZERO, step.held - gone / step.held_scale)
-        exact = step.exact * held / step.held
-        credited = _bonus_amounts(exact + step.broker_fraction, ONE, step.kind)[0]
-        if held <= _RELEASE_TOLERANCE:
-            held = exact = credited = ZERO
-        release.changes.append((step, held, exact, credited))
-        if step.is_bonus:
-            fewer = (step.credited - credited) * step.credited_scale
-            bonus = next(
-                (
-                    part
-                    for part in parts
-                    if part.lot is not None
-                    and part.lot.event_type == "BONUS"
-                    and part.lot.bonus_action_id == step.action.id
-                    and part.via == step.credit_via
-                ),
-                None,
-            )
-            if bonus is not None:
-                bonus.new = max(ZERO, bonus.now - fewer)
-                bonus.cost_kept = min(ONE, bonus.new / bonus.now)
-            elif step.credited <= ZERO and fewer < ZERO:
-                parts.append(
-                    _HeldPart(None, step.effect.credited_on, step.credit_via, ZERO, -fewer)
-                )
-        else:
-            in_proportion = step.credited * held / step.held
-            if in_proportion > ZERO:
-                for part in took:
-                    part.new = part.new * credited / in_proportion
-    return release
-
-
-def _without_sold_stand_ins(
-    release: _Release,
-    provisional: Sequence[tuple[OpenLot, Decimal]],
-    steps: Sequence[_CreditStep],
-    left: Decimal,
-) -> _Release | None:
-    """Take `left` more units from the bonus shares, or None when they can't stand in for them.
-
-    A sale can have used up units of a provisional lot: what was really sold then is a share still
-    here. Only that many units can go, and no more than one share of each bonus.
-    """
-    sold = sum((max(ZERO, lot.original_units - lot.remaining_units) for lot, _ in provisional), ZERO)
-    if left > sold + _RELEASE_TOLERANCE:
-        return None
-    for step in reversed(steps):
-        for part in release.parts:
-            if (
-                step.is_bonus
-                and part.lot is not None
-                and part.lot.bonus_action_id == step.action.id
-                and part.via == step.credit_via
-            ):
-                take = min(left, part.new, step.credited_scale)
-                part.new -= take
-                part.cost_kept = min(ONE, part.new / part.now)
-                left -= take
-    return release if left <= _RELEASE_TOLERANCE else None
-
-
-def _plan_release(
-    actions: Mapping[int, CorporateAction],
-    lots: Sequence[OpenLot],
-    provisional: Sequence[tuple[OpenLot, Decimal]],
-    steps: Sequence[_CreditStep],
-    amount: Decimal,
-) -> _Release | None:
-    """The release that leaves the demat `amount` units smaller, or None when none does exactly.
-
-    `provisional` are the lots that may go, each with today's units per share the statement showed.
-    The newest go first, in whole shares as the statement showed them.
-    """
-    newest_first = sorted(
-        provisional,
-        key=lambda item: (item[0].recorded_on or item[0].acq_date, item[0].lot_id),
-        reverse=True,
-    )
-    shares: list[tuple[OpenLot, Decimal, int]] = []
-    for lot, size in newest_first:
-        count = lot.remaining_units / size
-        nearest = count.to_integral_value(rounding=ROUND_HALF_UP)
-        if abs(count - nearest) > _RELEASE_TOLERANCE:
-            nearest = count.to_integral_value(rounding=ROUND_CEILING)
-        shares.append((lot, size, int(nearest)))
-    target = _units_in_lots(lots) - amount
-
-    def without(count: Decimal) -> _Release:
-        takes: dict[int, Decimal] = {}
-        for lot, size, most in shares:
-            if count <= ZERO:
-                break
-            takes[id(lot)] = (
-                lot.remaining_units if count >= most else min(lot.remaining_units, count * size)
-            )
-            count -= most
-        return _without_units(actions, lots, steps, takes)
-
-    # More units released never leave more: find the first count that leaves few enough.
-    low, high = 0, sum(most for _lot, _size, most in shares)
-    best = without(Decimal(high))
-    if best.units > target + _RELEASE_TOLERANCE:
-        return _without_sold_stand_ins(best, provisional, steps, best.units - target)
-    if target == ZERO and not best.loses_cost:
-        # The demat has nothing of its own: no unit is left for a merger to round down to nothing.
-        return best
-    while high - low > 1:
-        middle = (low + high) // 2
-        found = without(Decimal(middle))
-        if found.units > target + _RELEASE_TOLERANCE:
-            low = middle
-        else:
-            high, best = middle, found
-    if abs(best.units - target) <= _RELEASE_TOLERANCE:
-        return None if best.loses_cost else best
-    # A fund's units, or part of a split share: the count in between that fits.
-    above = without(Decimal(low)).units
-    between = low + (above - target) / (above - best.units)
-    best = without(between)
-    fits = abs(best.units - target) <= _RELEASE_TOLERANCE and not best.loses_cost
-    return best if fits else None
-
-
-def _apply_release(
-    lots_by_acc: dict[int, deque[OpenLot]], aid: int, release: _Release, target: Decimal
-) -> Decimal:
-    """Leave each lot the units it has without the release; returns the demat's units then.
-
-    Released units take their cost along, and a merger that is rounded again keeps the whole cost.
-    The demat can have less than `target`: a share that no lot can hold is added by the statement.
-    """
-    for part in release.parts:
-        if part.new != part.now:
-            whole = part.new.to_integral_value(rounding=ROUND_HALF_UP)
-            part.new = (
-                whole
-                if abs(part.new - whole) < _UNIT_PART
-                else part.new.quantize(_UNIT_PART, rounding=ROUND_HALF_UP)
-            )
-    left = target - sum((part.new for part in release.parts if part.lot is None), ZERO)
-    held = [part for part in release.parts if part.lot is not None and part.new > ZERO]
-    if held:
-        # The dust of repeating fractions goes to one lot, so the demat is exactly right.
-        largest = max(held, key=lambda part: part.new)
-        dust = left - sum((part.new for part in held), ZERO)
-        if dust != ZERO:
-            largest.new += dust
-    for part in release.parts:
-        lot = part.lot
-        if lot is None or part.new == part.now:
-            continue
-        lot.remaining_units = part.new
-        lot.original_units = max(lot.original_units, part.new)
-        if part.cost_kept < ONE:
-            lot.remaining_cost *= part.cost_kept
-            lot.remaining_fees *= part.cost_kept
-            lot.bonus_stripping_adjustment *= part.cost_kept
-    lots_by_acc[aid] = deque(lot for lot in lots_by_acc[aid] if lot.remaining_units > ZERO)
-    return _units_in_lots(lots_by_acc[aid])
-
-
-def _record_release(
-    actions: Mapping[int, CorporateAction],
-    release: _Release,
-    released_cost: Mapping[int, Decimal],
-    effects: list[BonusEffect],
-    share_effects: list[ShareActionEffect],
-) -> None:
-    """Released units never earned a bonus or a merger's shares: correct what is recorded."""
-    for step, held, exact, credited in release.changes:
-        if any(actions[action_id].action_kind == "DEMERGER" for action_id in step.via):
-            # The company that split off its part has its own units, statements and release.
-            continue
-        dropped = max(ZERO, exact - credited)
-        if isinstance(step.effect, BonusEffect):
-            index = effects.index(step.effect)
-            if held <= ZERO or (step.credited > ZERO and credited <= ZERO):
-                del effects[index]
-                continue
-            if step.credited <= ZERO:
-                # A share the brokers' fractions complete is added by the statement, not here.
-                credited, dropped = ZERO, exact
-            effects[index] = replace(
-                step.effect,
-                units_held=held,
-                exact_units=exact,
-                credited_units=credited,
-                dropped_units=dropped,
-            )
-            continue
-        index = share_effects.index(step.effect)
-        if held <= ZERO:
-            del share_effects[index]
-            continue
-        cost = sum(
-            (
-                released_cost.get(id(part.lot), ZERO)
-                for part in release.parts
-                if _took_part(actions, part, step)
-            ),
-            ZERO,
-        )
-        word = "merger" if step.effect.action_kind == "MERGER" else "demerger"
-        share_effects[index] = replace(
-            step.effect,
-            units_before=held,
-            units_after=credited,
-            cost_before=max(ZERO, step.effect.cost_before - cost),
-            cost_after=max(ZERO, step.effect.cost_after - cost),
-            dropped_units=dropped,
-            fraction_note=_fraction_note(dropped, word) if dropped > ZERO else None,
-        )
-
-
-def _reduce_pending_bonuses(
-    ledger: Ledger,
-    aid: int,
-    instrument_id: int,
-    release: _Release,
-    awaiting_credit: dict[tuple[int, int], _PendingBonus],
-    effects: list[BonusEffect],
-) -> None:
-    """A bonus still due is worked out again without the released units."""
-    actions = _actions_by_id(ledger)
-    for key, pending in list(awaiting_credit.items()):
-        action = actions.get(key[0])
-        if key[1] != aid or action is None or action.ratio_den <= ZERO:
-            continue
-        gone = sum(
-            (
-                part.now - part.new
-                for part in release.parts
-                if part.acq_date < action.ex_date
-            ),
-            ZERO,
-        )
-        if gone <= ZERO:
-            continue
-        index = effects.index(pending.effect)
-        scaled = pending.scaled - gone * action.ratio_num * (pending.den / action.ratio_den)
-        if scaled <= ZERO:
-            del awaiting_credit[key]
-            del effects[index]
-            continue
-        kind = ledger.instruments[instrument_id].kind
-        credited, dropped = _bonus_amounts(scaled, pending.den, kind)
-        effects[index] = replace(
-            pending.effect,
-            units_held=pending.effect.units_held * scaled / pending.scaled,
-            exact_units=credited + dropped,
-            credited_units=credited,
-            dropped_units=dropped,
-        )
-        awaiting_credit[key] = _PendingBonus(effects[index], scaled, pending.den)
-
-
-def _statement_opening_rows(ledger: Ledger) -> dict[int, tuple[date, int]]:
-    """The date and share of every statement balance row, by its id."""
-    found = ledger.memo.get("statement_opening_rows")
-    if found is None:
-        found = {
-            ev.id: (ev.trade_date, ledger_instrument_id(ledger, ev.instrument_id))
-            for ev in ledger.events
-            if _is_statement_opening(ev)
-        }
-        ledger.memo["statement_opening_rows"] = found
+def _brokers_by_demat(ledger: Ledger, links: AccountLinks) -> dict[int, list[int]]:
+    """The broker accounts known to settle in each demat."""
+    found: dict[int, list[int]] = defaultdict(list)
+    for aid in sorted(ledger.accounts):
+        if _account_role(ledger.accounts[aid]) == "broker":
+            demat = _broker_link_target(links, aid)[1]
+            if demat is not None:
+                found[demat].append(aid)
     return found
 
 
-def _release_part_settled_units(
-    ledger: Ledger,
-    instrument_id: int,
-    day: date,
-    lots_by_acc: dict[int, deque[OpenLot]],
-    own: dict[int, Decimal],
-    qmap: Mapping[int, Decimal],
-    broker_units: Mapping[int, Decimal],
-    broker_ids_by_aid: Mapping[int, Collection[int]],
-    statement_dates: Mapping[int, date],
-    awaiting_credit: dict[tuple[int, int], _PendingBonus],
-    effects: list[BonusEffect],
-    share_effects: list[ShareActionEffect],
-) -> None:
-    """Release earlier statement units that a linked broker purchase is now proven to explain.
+def _provisional_rows(
+    ledger: Ledger, links: AccountLinks, cutoff: date, instruments: Collection[int] | None
+) -> dict[int, LedgerEvent]:
+    """Demat statement rows of a day when a purchase at the demat's broker was still settling.
 
-    Nothing is released when the statement is smaller than the broker units, or when recorded
-    buys are part of the excess; only provisional statement-added lots can go, with the units they
-    earned since. A lot a merger brought here is judged by the statement and the purchases of the
-    company it was then.
+    Some of the units such a row adds can be that purchase's own.
     """
-    for aid in qmap:
-        broker_ids = broker_ids_by_aid.get(aid, ())
-        target = qmap[aid] - broker_units.get(aid, ZERO)
-        if not broker_ids or target < ZERO or own[aid] <= target:
+    openings = [
+        ev
+        for ev in ledger.events
+        if _is_statement_opening(ev)
+        and ev.trade_date <= cutoff
+        and (instruments is None or ev.instrument_id in instruments)
+        and ev.account_id in ledger.accounts
+        and _account_role(ledger.accounts[ev.account_id]) == "demat"
+    ]
+    if not openings:
+        return {}
+    brokers = _brokers_by_demat(ledger, links)
+    return {
+        ev.id: ev
+        for ev in openings
+        if ev.account_id in brokers
+        and _had_unsettled_purchase(
+            ledger, ev.instrument_id, brokers[ev.account_id], _statement_day(ev)
+        )
+    }
+
+
+def _shares_before(ledger: Ledger, instrument_id: int) -> set[int]:
+    """This share and every share whose units a merger or demerger turned into it."""
+    found = {instrument_id}
+    todo = [instrument_id]
+    while todo:
+        target = todo.pop()
+        for iid, actions in ledger.corporate_actions.items():
+            if iid not in found and any(
+                ca.action_kind in SHARE_CORPORATE_ACTION_KINDS and ca.new_instrument_id == target
+                for ca in actions
+            ):
+                found.add(iid)
+                todo.append(iid)
+    return found
+
+
+def _part_settled_units(
+    ledger: Ledger,
+    links: AccountLinks,
+    cutoff: date,
+    *,
+    instruments: Collection[int] | None = None,
+) -> dict[int, Decimal]:
+    """Units of each statement row that were the linked broker's own purchase, by row id.
+
+    A statement can list part of a purchase that is still settling, so its row adds units that the
+    purchase brings again. A later statement proves how many: without them the replay gives its
+    balance exactly. A row is left alone when no number of its units does that.
+
+    The replay leaves these units out from the row's own day. So everything after it (bonuses,
+    mergers, sales) is worked out from the units really held, and never corrected afterwards.
+    """
+    provisional = _provisional_rows(ledger, links, cutoff, instruments)
+    if not provisional:
+        return {}
+    shares = frozenset(connected_shares(ledger, {ev.instrument_id for ev in provisional.values()}))
+    every = _scope_ledger_for_shares(ledger, shares)
+    balances = _demat_balances(every, links, cutoff, {})
+    doubtful = {b.instrument_id for b in balances if not b.exact}
+    found: dict[int, Decimal] = {}
+    done: set[int] = set()
+    for iid in sorted(doubtful):
+        if iid in done:
             continue
-        candidates: list[OpenLot] = []
-        for lot in lots_by_acc[aid]:
-            if lot.remaining_units <= ZERO or lot.event_type != "OPENING_LOT":
-                continue
-            added = (
-                _statement_opening_rows(ledger).get(int(lot.origin_event_id or 0))
-                if lot.share_action_ids
-                else (statement_dates.get(lot.lot_id), instrument_id)
+        group = frozenset(connected_shares(ledger, {iid}))
+        done |= group
+        rows = {eid: ev for eid, ev in provisional.items() if ev.instrument_id in group}
+        if rows:
+            scoped = _scope_ledger_for_shares(every, group)
+            of_group = [b for b in balances if b.instrument_id in group]
+            found.update(_part_settled_of_shares(scoped, links, cutoff, rows, of_group))
+    return found
+
+
+def _demat_balances(
+    ledger: Ledger, links: AccountLinks, cutoff: date, part_settled: Mapping[int, Decimal]
+) -> list[_DematBalance]:
+    balances: list[_DematBalance] = []
+    _replay_passes(
+        ledger, cutoff, None, links=links, part_settled=part_settled, balances=balances
+    )
+    balances.sort(key=lambda b: (b.day, b.row_id))
+    return balances
+
+
+def _part_settled_of_shares(
+    ledger: Ledger,
+    links: AccountLinks,
+    cutoff: date,
+    rows: Mapping[int, LedgerEvent],
+    balances: list[_DematBalance],
+) -> dict[int, Decimal]:
+    """`_part_settled_units` for one share, or shares joined by mergers: oldest statement first."""
+    part_settled: dict[int, Decimal] = {}
+    unexplained: set[int] = set()
+    while True:
+        wrong = next((b for b in balances if not b.exact and b.row_id not in unexplained), None)
+        if wrong is None:
+            return part_settled
+        sources = _shares_before(ledger, wrong.instrument_id)
+        # The newest rows first: an older balance is more likely to be settled units. A row that
+        # added nothing counts too: without the older units it would add them itself.
+        candidates = [
+            b
+            for b in reversed(balances)
+            if b.row_id in rows
+            and b.day < wrong.day
+            and b.account_id == wrong.account_id
+            and b.instrument_id in sources
+        ]
+        found = _fit_part_settled(ledger, links, cutoff, part_settled, balances, wrong, candidates)
+        if found is None:
+            unexplained.add(wrong.row_id)
+        else:
+            part_settled, balances = found
+
+
+def _rounds_shares(ledger: Ledger, first: _DematBalance, last: _DematBalance) -> bool:
+    """Whether a bonus, merger or demerger between two statements gave out whole shares."""
+    return any(
+        ca.action_kind != "SPLIT" and first.day <= ca.ex_date <= last.day
+        for iid in _shares_before(ledger, last.instrument_id)
+        for ca in ledger.corporate_actions.get(iid, ())
+    )
+
+
+def _fit_part_settled(
+    ledger: Ledger,
+    links: AccountLinks,
+    cutoff: date,
+    part_settled: Mapping[int, Decimal],
+    balances: Sequence[_DematBalance],
+    wrong: _DematBalance,
+    candidates: Sequence[_DematBalance],
+) -> tuple[dict[int, Decimal], list[_DematBalance]] | None:
+    """The fewest more units to leave out so that `wrong` is exact, with the balances then.
+
+    Rows with nothing left out still say that the demat and its brokers are one holding, which can
+    round a bonus or a merger to another share.
+    """
+    if not any(b.added > ZERO for b in candidates):
+        return None
+    rounds = _rounds_shares(ledger, candidates[-1], wrong)
+    if not (rounds or wrong.too_many):
+        return None
+    candidate_ids = {b.row_id for b in candidates}
+    added_before = {b.row_id: b.added for b in balances}
+    tried: dict[Decimal, tuple[dict[int, Decimal], list[_DematBalance], _DematBalance]] = {}
+
+    def without(units: Decimal) -> _DematBalance:
+        if units not in tried:
+            trial = {**dict.fromkeys(candidate_ids, ZERO), **part_settled}
+            left = units
+            for row in candidates:
+                if left <= ZERO:
+                    break
+                trial[row.row_id] = _ALL_UNITS if left >= row.added else trial[row.row_id] + left
+                left -= row.added
+            after = _demat_balances(ledger, links, cutoff, trial)
+            tried[units] = (
+                trial, after, next(b for b in after if b.row_id == wrong.row_id)
             )
-            if added is None or added[0] is None:
-                continue
-            if _had_unsettled_purchase(ledger, added[1], broker_ids, added[0]):
-                candidates.append(lot)
-        if not candidates:
-            continue
-        actions = _actions_by_id(ledger)
-        steps, legs = _credit_steps(
-            ledger, aid, instrument_id, day, broker_ids, awaiting_credit, effects, share_effects
-        )
-        lots = list(lots_by_acc[aid])
-        release = _plan_release(
-            actions,
-            lots,
-            [
-                (lot, _split_factor(ledger, legs[lot.share_action_ids], lot.recorded_on or lot.acq_date))
-                for lot in candidates
-                if lot.share_action_ids in legs
-            ],
-            steps,
-            own[aid] - target,
-        )
-        if release is None:
-            continue
-        released_cost = {
-            id(part.lot): part.lot.cost_with_fees * (ONE - part.cost_kept)
-            for part in release.parts
-            if part.lot is not None
-        }
-        _reduce_pending_bonuses(ledger, aid, instrument_id, release, awaiting_credit, effects)
-        _record_release(actions, release, released_cost, effects, share_effects)
-        own[aid] = _apply_release(lots_by_acc, aid, release, target)
+        return tried[units][2]
+
+    def fitting(units: Decimal) -> tuple[dict[int, Decimal], list[_DematBalance]] | None:
+        if not without(units).exact:
+            return None
+        trial, after, _balance = tried[units]
+        for b in after:
+            if (
+                b.day < wrong.day
+                and b.row_id not in candidate_ids
+                and b.added > added_before.get(b.row_id, ZERO) + _PART_SETTLED_TOLERANCE
+            ):
+                # An earlier statement showed these units: it would only add them again.
+                return None
+        return trial, after
+
+    if not rounds and (fit := fitting(wrong.own + wrong.at_brokers - wrong.stated)) is not None:
+        # Every unit counts as one, or as a fixed number after splits: one number fits.
+        return fit
+    none = without(ZERO) if rounds else wrong
+    if not none.too_many:
+        return fitting(ZERO)
+    # Leaving more out never leaves more held: look for the first whole number that is enough.
+    low = ZERO
+    high = sum((b.added for b in candidates), ZERO).to_integral_value(rounding=ROUND_CEILING)
+    most = without(high)
+    if most.too_many:
+        return None
+    held_low = none.own + none.at_brokers
+    held_high = most.own + most.at_brokers
+    guess = True
+    while high - low > ONE:
+        middle = (low + high) / 2
+        if guess and held_low > held_high:
+            # Mostly a straight line, so a guess on it is close; every other step halves.
+            middle = low + (high - low) * (held_low - wrong.stated) / (held_low - held_high)
+        guess = not guess
+        middle = min(high - ONE, max(low + ONE, middle.to_integral_value(rounding=ROUND_HALF_UP)))
+        balance = without(middle)
+        if balance.too_many:
+            low, held_low = middle, balance.own + balance.at_brokers
+        else:
+            high, held_high = middle, balance.own + balance.at_brokers
+    fit = fitting(high)
+    if fit is None and held_low > wrong.stated > held_high:
+        # A fund's units, or part of a split share: a number in between.
+        return fitting(low + (high - low) * (held_low - wrong.stated) / (held_low - held_high))
+    # A merger can round several numbers to the same holding: then a whole row is the purchase's.
+    whole_rows = ZERO
+    for row in candidates:
+        whole_rows += row.added
+        if whole_rows > high:
+            return fitting(whole_rows) or fit
+    return fit
 
 
 def _empty_linked_demats(
@@ -4423,10 +4241,11 @@ def _solve_demat_balances(
     account_rank: dict[int, int],
     next_lot_id: list[int],
     links: AccountLinks,
-    awaiting_credit: dict[tuple[int, int], _PendingBonus],
-    effects: list[BonusEffect],
-    share_effects: list[ShareActionEffect],
     statement_dates: Mapping[int, date] | None = None,
+    *,
+    part_settled: Mapping[int, Decimal] | None = None,
+    rounded_with: Mapping[int, Sequence[int]] | None = None,
+    balances: list[_DematBalance] | None = None,
 ) -> dict[int, tuple[Decimal, Decimal, Decimal]]:
     """Work out every demat statement balance on one day together."""
     decisions: dict[int, tuple[Decimal, Decimal, Decimal]] = {}
@@ -4494,23 +4313,10 @@ def _solve_demat_balances(
             ZERO,
         )
         available_broker = max(ZERO, total_broker - assigned_outside)
-        _release_part_settled_units(
-            ledger,
-            instrument_id,
-            day_events[0].trade_date,
-            lots_by_acc,
-            own,
-            qmap,
-            {
-                aid: sum((_units_in_lots(lots_by_acc[bid]) for bid in bids), ZERO)
-                for aid, bids in linked_bids_by_aid.items()
-            },
-            linked_bids_by_aid,
-            statement_day_map,
-            awaiting_credit,
-            effects,
-            share_effects,
-        )
+        at_brokers = {
+            aid: sum((_units_in_lots(lots_by_acc[bid]) for bid in bids), ZERO)
+            for aid, bids in linked_bids_by_aid.items()
+        }
         needs = {aid: max(ZERO, qmap[aid] - own[aid]) for aid in s_aids}
         surplus = {aid: max(ZERO, own[aid] - qmap[aid]) for aid in s_aids}
         for aid in s_aids:
@@ -4529,20 +4335,7 @@ def _solve_demat_balances(
             },
             broker_assigned.away,
         )
-        _release_part_settled_units(
-            ledger,
-            instrument_id,
-            day_events[0].trade_date,
-            lots_by_acc,
-            own,
-            qmap,
-            known_broker,
-            linked_bids_by_aid,
-            statement_day_map,
-            awaiting_credit,
-            effects,
-            share_effects,
-        )
+        at_brokers = {aid: known_broker.get(aid, ZERO) for aid in s_aids}
         needs = {aid: max(ZERO, qmap[aid] - own[aid]) for aid in s_aids}
         surplus = {aid: max(ZERO, own[aid] - qmap[aid]) for aid in s_aids}
         unknown_assigned_outside = sum(
@@ -4583,6 +4376,24 @@ def _solve_demat_balances(
             needs[aid] -= moved
         best_ev, q, _ordered = primary[aid]
         added = needs[aid]
+        if part_settled:
+            # Units of a purchase that was still settling: the purchase itself brings them.
+            added -= min(added, part_settled.get(best_ev.id, ZERO))
+            if aid in (rounded_with or {}) and added <= _PART_SETTLED_TOLERANCE:
+                added = ZERO
+        if balances is not None:
+            balances.append(
+                _DematBalance(
+                    row_id=best_ev.id,
+                    account_id=aid,
+                    instrument_id=instrument_id,
+                    day=statement_day_map.get(best_ev.id, best_ev.trade_date),
+                    stated=q,
+                    own=own[aid],
+                    at_brokers=at_brokers[aid],
+                    added=added,
+                )
+            )
         decisions[best_ev.id] = (added, q - added, q)
         broker_assigned.set(
             aid, broker_used.get(aid, ZERO), broker_used_unknown.get(aid, ZERO)
@@ -5545,9 +5356,24 @@ def _replay_core(
     nps_fallback_used: list[bool] | None = None,
     forced_unknown: Mapping[tuple[int, int, int | None, int], tuple[Decimal, int, str]] | None = None,
     links: object | None = None,
+    part_settled: Mapping[int, Decimal] | None = None,
+    balances: list[_DematBalance] | None = None,
 ) -> tuple[ReplayResult, dict[tuple[int, int], list[Checkpoint]]]:
+    """One pass over the ledger.
+
+    `part_settled` are the units of statement rows to leave out (`_part_settled_units`); each demat
+    statement balance is added to `balances` when given.
+    """
     if links is None:
         links = account_links(ledger)
+    brokers_of_demat = _brokers_by_demat(ledger, links) if part_settled else {}
+    # (demat, share) where the units held are known to be the demat's and its brokers' together.
+    held_together = {
+        (ev.account_id, iid)
+        for ev in (ledger.events if part_settled else ())
+        if ev.id in part_settled
+        for iid in connected_shares(ledger, {ev.instrument_id})
+    }
     cps = checkpoints or []
     n_cps = len(cps)
     cps_set = set(cps)
@@ -6320,12 +6146,18 @@ def _replay_core(
         ]
 
         own_action_ids = {ca.id for ca in actions}
+        # Only a merger or demerger brings another share's bonus lots here.
         other_bonus_actions = [
             ca
-            for inst_actions in ledger.corporate_actions.values()
-            for ca in inst_actions
+            for iid in sorted(connected_credit_instruments)
+            for ca in ledger.corporate_actions.get(iid, ())
             if ca.action_kind == "BONUS" and ca.id not in own_action_ids
         ]
+        rounded_with = {
+            aid: [bid for bid in brokers_of_demat.get(aid, ()) if bid in all_account_ids]
+            for aid in all_account_ids
+            if (aid, instrument_id) in held_together
+        }
 
         ca_idx = 0
         lots_by_acc: dict[int, deque[OpenLot]] = {aid: deque() for aid in all_account_ids}
@@ -6512,18 +6344,7 @@ def _replay_core(
         for stmt_ev in events_all:
             if not _is_statement_opening(stmt_ev):
                 continue
-            stmt_day = stmt_ev.trade_date
-            raw_stmt_day = (
-                stmt_ev.detail.get("_statement_date")
-                if isinstance(stmt_ev.detail, dict)
-                else None
-            )
-            if raw_stmt_day:
-                try:
-                    stmt_day = date.fromisoformat(str(raw_stmt_day))
-                except ValueError:
-                    pass
-            statement_original_dates[stmt_ev.id] = stmt_day
+            statement_original_dates[stmt_ev.id] = _statement_day(stmt_ev)
         split_credit_units: dict[tuple[int, int], Decimal] = {}
         # What sale_order.py needs to say which lots a sale used (issue #129).
         held_so_far: set[int] = set()
@@ -6584,6 +6405,7 @@ def _replay_core(
             _instrument_id: int = instrument_id,
             _split_credit_units: dict[tuple[int, int], Decimal] = split_credit_units,
             _assigned: _BrokerAssignments = broker_assigned,
+            _rounded_with: Mapping[int, Sequence[int]] = rounded_with,
         ) -> None:
             before = (
                 _linked_broker_units(ledger, _lots_by_acc, links)
@@ -6606,6 +6428,7 @@ def _replay_core(
                 split_credit_units=_split_credit_units,
                 closed_matches=closed_matches,
                 cutoff=cutoff,
+                rounded_with=_rounded_with,
             )
             if before:
                 # A split or bonus changes the units that left a demat like all the others.
@@ -6679,10 +6502,10 @@ def _replay_core(
                             account_rank,
                             next_lot_id,
                             links,
-                            awaiting_credit,
-                            corporate_action_effects,
-                            share_action_effects,
                             statement_original_dates,
+                            part_settled=part_settled,
+                            rounded_with=rounded_with,
+                            balances=balances,
                         )
                     )
                     demat_solved = True
@@ -6701,10 +6524,10 @@ def _replay_core(
                                 account_rank,
                                 next_lot_id,
                                 links,
-                                awaiting_credit,
-                                corporate_action_effects,
-                                share_action_effects,
                                 statement_original_dates,
+                                part_settled=part_settled,
+                                rounded_with=rounded_with,
+                                balances=balances,
                             )
                         )
                     if ev.id not in day_opening_decisions:
@@ -7584,6 +7407,7 @@ def _replay_core(
                 share_effects=share_action_effects,
                 next_corporate_lot_id=next_corporate_lot_id,
                 closed_matches=closed_matches,
+                rounded_with=rounded_with,
             )
             ca_idx += 1
         _slices_for_closed_rows()
@@ -7719,6 +7543,40 @@ def _replay_with_links(
     opening_adjustments: dict[int, tuple[Decimal, Decimal]] | None = None,
     carry_moves: bool = True,
 ) -> tuple[ReplayResult, dict[tuple[int, int], list[Checkpoint]]]:
+    """Replay without the statement units that a purchase still settling brings itself.
+
+    What the whole ledger proves about a statement row also holds on an earlier `cutoff`.
+    """
+    until = max(cutoff, ledger.as_of)
+    key = ("part_settled_units", until)
+    own_links = links is account_links(ledger)
+    part_settled = ledger.memo.get(key) if own_links else None
+    if part_settled is None:
+        part_settled = _part_settled_units(ledger, links, until)
+        if own_links:
+            ledger.memo[key] = part_settled
+    return _replay_passes(
+        ledger,
+        cutoff,
+        checkpoints,
+        links=links,
+        opening_adjustments=opening_adjustments,
+        carry_moves=carry_moves,
+        part_settled=part_settled,
+    )
+
+
+def _replay_passes(
+    ledger: Ledger,
+    cutoff: date,
+    checkpoints: list[date] | None,
+    *,
+    links: AccountLinks,
+    opening_adjustments: dict[int, tuple[Decimal, Decimal]] | None = None,
+    carry_moves: bool = True,
+    part_settled: Mapping[int, Decimal],
+    balances: list[_DematBalance] | None = None,
+) -> tuple[ReplayResult, dict[tuple[int, int], list[Checkpoint]]]:
     """Replay with statement cut points resolved against settlement and holidays."""
     plan = _build_statement_cut_plan(ledger, cutoff, links)
     schedule = dict(plan.schedule)
@@ -7735,6 +7593,8 @@ def _replay_with_links(
             ] = {}
             fresh: dict[int, tuple[CarriedSlice, ...]] = {}
             fallback_used = [False]
+            if balances is not None:
+                balances.clear()
             rep, cp = _replay_core(
                 ledger,
                 cutoff,
@@ -7749,6 +7609,8 @@ def _replay_with_links(
                 nps_slice_sink=fresh,
                 nps_fallback_used=fallback_used,
                 links=links,
+                part_settled=part_settled,
+                balances=balances,
             )
             if not fallback_used[0]:
                 break
@@ -7769,7 +7631,7 @@ def _replay_with_links(
         for iid, actions in ledger.corporate_actions.items()
         if any(ca.action_kind == "BONUS" for ca in actions)
     }
-    if bonus_instruments:
+    if bonus_instruments and balances is None:
         forced: dict[tuple[int, int, int | None, int], tuple[Decimal, int, str]] = {}
         for m in rep.closed_matches:
             if (
@@ -7799,6 +7661,7 @@ def _replay_with_links(
                 preset_nps_slices=preset,
                 forced_unknown=forced,
                 links=links,
+                part_settled=part_settled,
             )
     if opening_adjustments is not None:
         opening_adjustments.clear()

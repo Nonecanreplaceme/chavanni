@@ -9,6 +9,7 @@ the random families work out theirs the way a company does: one rounding of the 
 from __future__ import annotations
 
 import random
+from datetime import date
 from decimal import Decimal as D
 from itertools import permutations
 from pathlib import Path
@@ -17,7 +18,7 @@ import pytest
 
 from chavanni.core.ledger.account_links import set_account_link
 from chavanni.core.ledger.corporate_actions import create_action, parse_draft
-from chavanni.core.ledger.engine import compute_reconcile
+from chavanni.core.ledger.engine import compute_reconcile, replay_checkpoints, replay_lots
 from tests.ledger.test_demat_statement_balances import (
     _add_demat,
     _import,
@@ -34,7 +35,7 @@ OLD = ("INE000A01011", "OLD Ltd")
 NEW = ("INE000B01019", "NEW Ltd")
 
 
-def _family(path: Path, *, buy: int, statements, actions, order=None, sale=None):
+def _family(path: Path, *, buy: int, statements, actions, order=None, sale=None, also_bought=None):
     """Import the purchase and the statements, then record the actions; `MERGER` leads to NEW Ltd.
 
     A statement after the merger lists NEW Ltd. Dates are (month, day) of 2025.
@@ -48,6 +49,8 @@ def _family(path: Path, *, buy: int, statements, actions, order=None, sale=None)
         return NEW if merged_on is not None and day >= (1, merged_on) else OLD
 
     trades = [("BUY", (1, 10), buy)] + ([("SELL", (1, sale[0]), sale[1])] if sale else [])
+    if also_bought:
+        trades.append(("BUY", (1, also_bought[0]), also_bought[1]))
     rows = []
     for side, day, units in trades:
         isin, name = share_on(day)
@@ -65,7 +68,7 @@ def _family(path: Path, *, buy: int, statements, actions, order=None, sale=None)
         _import(w, *files[i])
     accounts = {r[0]: int(r[1]) for r in w.conn.execute("SELECT external_id, id FROM accounts")}
     set_account_link(w.conn, accounts["Broker"], accounts[DEMAT])
-    for kind, day, num, den in actions:
+    for kind, day, num, den, *allotted in actions:
         target = {"new_isin": NEW[0], "new_instrument_id": ids[NEW]} if kind == "MERGER" else {}
         merged = merged_on is not None and day > merged_on
         create_action(
@@ -76,20 +79,22 @@ def _family(path: Path, *, buy: int, statements, actions, order=None, sale=None)
                 ex_date=f"2025-01-{day}",
                 ratio_num=str(num),
                 ratio_den=str(den),
+                allotment_date=allotted[0] if allotted else None,
                 **target,
             ),
         )
     return w, *_ledger(w)
 
 
-def _check(ledger, rep, *, buy: int, total: int, at_broker: int | None = None) -> None:
+def _check(ledger, rep, *, total: int, buy: int | None = None, at_broker: int | None = None) -> None:
     assert _total_units(ledger, rep) == D(total)
     if at_broker is not None:
         assert _lot_units(ledger, rep, "Broker") == D(at_broker)
         # What is left in the demat is the holding from before: no part-settled unit stays.
         assert _lot_units(ledger, rep, DEMAT) == D(total - at_broker)
-    known = sum((lot.remaining_cost for lot in rep.open_lots if lot.cost_known), D("0"))
-    assert abs(known - D(100 * buy)) < D("1e-9")
+    if buy is not None:
+        known = sum((lot.remaining_cost for lot in rep.open_lots if lot.cost_known), D("0"))
+        assert abs(known - D(100 * buy)) < D("1e-9")
     assert all(row.status == "match" for row in compute_reconcile(ledger)), compute_reconcile(ledger)
 
 
@@ -161,10 +166,27 @@ def test_merger_page_leaves_out_released_units(tmp_path: Path):
     w.conn.close()
 
 
-def test_sale_before_the_second_statement(tmp_path: Path):
+def _held(rep) -> list[tuple]:
+    """(type, bought on, units, cost or None) of every open lot, oldest first."""
+    return sorted(
+        (lot.acq_date.isoformat(), lot.event_type, lot.remaining_units,
+         lot.remaining_cost if lot.cost_known else None)
+        for lot in rep.open_lots
+    )
+
+
+def _sold(rep) -> list[tuple]:
+    return sorted(
+        (m.acq_date.isoformat(), m.lot_event_type, m.units, m.cost_amount if m.cost_known else None)
+        for m in rep.closed_matches
+    )
+
+
+def test_sale_uses_the_shares_really_held(tmp_path: Path):
     """2 old + 11 bought earn 5 (2:5) = 18; 14 sold leave 4.
 
-    First in, first out sells one unit of the 11 Jan balance, so a bonus share stands in for it.
+    First in, first out: the 2 old ones, the 11 bought and one bonus share. The 7 bought shares
+    on the 11 Jan statement are the same 11, so none of them is sold as a share of its own.
     """
     w, ledger, rep = _family(
         tmp_path,
@@ -173,8 +195,151 @@ def test_sale_before_the_second_statement(tmp_path: Path):
         actions=[("BONUS", 17, 2, 5)],
         sale=(21, 14),
     )
-    assert _total_units(ledger, rep) == D(4)
-    assert all(row.status == "match" for row in compute_reconcile(ledger)), compute_reconcile(ledger)
+    _check(ledger, rep, total=4)
+    assert _sold(rep) == [
+        ("2025-01-01", "OPENING_LOT", D(2), None),
+        ("2025-01-10", "BUY", D(11), D(1100)),
+        ("2025-01-17", "BONUS", D(1), D(0)),
+    ]
+    assert {(day, kind) for day, kind, _units, _cost in _held(rep)} == {("2025-01-17", "BONUS")}
+    # The 2 old shares have no known cost, so a bonus-stripping loss on their sale isn't known.
+    assert all("bonus-stripping loss" in lot.quality_note for lot in rep.open_lots)
+    assert sum(e.credited_units for e in rep.corporate_action_effects) == D(5)
+    w.conn.close()
+
+
+def test_sale_after_a_merger(tmp_path: Path):
+    """13 old shares become 8 (2:3, 8.67 down); one is sold, so 7 stay."""
+    w, ledger, rep = _family(
+        tmp_path,
+        buy=10,
+        statements=[((1, 1), 3), ((1, 11), 5), ((1, 31), 7)],
+        actions=[("MERGER", 20, 2, 3)],
+        sale=(25, 1),
+    )
+    _check(ledger, rep, total=7)
+    # The oldest go first: half of the 2 new shares that the 3 old ones became.
+    assert _sold(rep) == [("2025-01-01", "OPENING_LOT", D(1), None)]
+    assert _held(rep) == [
+        ("2025-01-01", "OPENING_LOT", D(1), None),
+        ("2025-01-10", "BUY", D(6), D(1000)),
+    ]
+    w.conn.close()
+
+
+def test_every_unit_sold_before_the_second_statement(tmp_path: Path):
+    """2 bought earn 4 (2:1) = 6; 5 sold leave 1, though the part-settled unit was sold first."""
+    w, ledger, rep = _family(
+        tmp_path,
+        buy=2,
+        statements=[((1, 11), 1), ((1, 31), 1)],
+        actions=[("BONUS", 24, 2, 1)],
+        sale=(27, 5),
+    )
+    _check(ledger, rep, total=1)
+    assert _sold(rep) == [
+        ("2025-01-10", "BUY", D(2), D(200)),
+        ("2025-01-24", "BONUS", D(3), D(0)),
+    ]
+    assert _held(rep) == [("2025-01-24", "BONUS", D(1), D(0))]
+    w.conn.close()
+
+
+def test_a_missing_sale_is_not_hidden_by_an_earlier_release(tmp_path: Path):
+    """The 28 of 31 Jan proves 4 old shares: (4 + 10) x 2. A later 25 needs a sale we don't have.
+
+    Even with nothing but the 3 shares of 1 Jan there would be 26, so 25 is a real difference.
+    """
+    w, ledger, rep = _family(
+        tmp_path,
+        buy=10,
+        statements=[((1, 1), 3), ((1, 11), 8), ((1, 31), 28), ((2, 28), 25)],
+        actions=[("BONUS", 20, 1, 1)],
+    )
+    assert _total_units(ledger, rep) == D(28)
+    assert [row.status for row in compute_reconcile(ledger)] == ["mismatch"]
+    assert sum(units for _day, kind, units, _cost in _held(rep) if kind == "BONUS") == D(14)
+    w.conn.close()
+
+
+@pytest.mark.parametrize("allotted", [None, "2025-01-22"])
+def test_share_completed_by_the_brokers_fraction_is_a_bonus_share(tmp_path: Path, allotted):
+    """1 old + 3 bought earn 1 (1:4): 0.25 in the demat and 0.75 at the broker make one share.
+
+    It is a bonus share of the bonus's own day that cost nothing, not a new unit of 31 Jan.
+    """
+    w, ledger, rep = _family(
+        tmp_path,
+        buy=3,
+        statements=[((1, 1), 1), ((1, 11), 3), ((1, 31), 5)],
+        actions=[("BONUS", 17, 1, 4, allotted)],
+    )
+    _check(ledger, rep, total=5, at_broker=3)
+    assert _held(rep) == [
+        ("2025-01-01", "OPENING_LOT", D(1), None),
+        ("2025-01-10", "BUY", D(3), D(300)),
+        (allotted or "2025-01-17", "BONUS", D(1), D(0)),
+    ]
+    accounts = {aid: acc.external_id for aid, acc in ledger.accounts.items()}
+    assert {
+        accounts[e.account_id]: (e.units_held, e.exact_units, e.credited_units)
+        for e in rep.corporate_action_effects
+    } == {"Broker": (D(3), D("0.75"), D(0)), DEMAT: (D(1), D("0.25"), D(1))}
+    w.conn.close()
+
+
+def test_merger_rounding_that_hides_the_repeated_unit(tmp_path: Path):
+    """7 old + 2 bought: 9 become 5 (3:5), earn 2 (2:5) = 7, and 3 (1:2) = 10.
+
+    With the unit counted twice the demat alone also has 4 after the merger, so only the bonus
+    shares are missing. They belong to the two bonuses.
+    """
+    w, ledger, rep = _family(
+        tmp_path,
+        buy=2,
+        statements=[((1, 11), 8), ((1, 31), 10)],
+        actions=[("MERGER", 19, 3, 5), ("BONUS", 23, 2, 5), ("BONUS", 26, 1, 2)],
+    )
+    _check(ledger, rep, total=10)
+    assert [(day, kind, units) for day, kind, units, _cost in _held(rep)] == [
+        ("2025-01-10", "BUY", D(1)),
+        ("2025-01-11", "OPENING_LOT", D(4)),
+        ("2025-01-23", "BONUS", D(2)),
+        ("2025-01-26", "BONUS", D(3)),
+    ]
+    w.conn.close()
+
+
+def test_second_purchase_settling_in_between(tmp_path: Path):
+    """10 bought, 3 of them settled on 11 Jan; 4 more bought, 2 of them settled on 21 Jan.
+
+    The 21 Jan balance of 12 is explained by the first 10 and 2 of the second 4: all 14 are the
+    broker's, and neither statement adds a unit.
+    """
+    w, ledger, rep = _family(
+        tmp_path,
+        buy=10,
+        statements=[((1, 11), 3), ((1, 21), 12), ((1, 31), 14)],
+        actions=[],
+        also_bought=(20, 4),
+    )
+    _check(ledger, rep, total=14, at_broker=14, buy=14)
+    w.conn.close()
+
+
+def test_earlier_day_uses_what_the_later_statement_proved(tmp_path: Path):
+    """On 25 Jan the holding was already 20, not 32 until the 31 Jan statement."""
+    w, ledger, rep = _family(
+        tmp_path,
+        buy=10,
+        statements=[((1, 11), 6), ((1, 31), 20)],
+        actions=[("BONUS", 20, 1, 1)],
+    )
+    _check(ledger, rep, total=20, at_broker=20)
+    day = date(2025, 1, 25)
+    assert _total_units(ledger, replay_lots(ledger, day)) == D(20)
+    points = replay_checkpoints(ledger, [day, date(2025, 2, 1)])
+    assert [sum(p[i][0] for p in points.values()) for i in range(2)] == [D(20), D(20)]
     w.conn.close()
 
 
@@ -185,32 +350,71 @@ _RATIOS = {
 }
 
 
+def _facts(rep) -> tuple:
+    """Everything the tax and portfolio pages read: lots, sales and credited bonus shares."""
+    return (
+        sorted((lot.account_id, *row) for lot, row in zip(rep.open_lots, map(_lot_row, rep.open_lots), strict=True)),
+        sorted((m.sell_date, m.acq_date, m.lot_event_type, m.units, m.cost_known, m.cost_amount if m.cost_known else D(0)) for m in rep.closed_matches),
+        sorted((e.action_id, e.account_id, e.units_held, e.credited_units) for e in rep.corporate_action_effects),
+    )
+
+
+def _lot_row(lot) -> tuple:
+    return (
+        lot.acq_date, lot.event_type, lot.remaining_units, lot.cost_known,
+        lot.remaining_cost if lot.cost_known else D(0),
+    )
+
+
 @pytest.mark.parametrize("merger", [False, True])
 @pytest.mark.parametrize("chunk", range(4))
 def test_random_chains(tmp_path: Path, chunk: int, merger: bool):
+    compared = 0
     for number in range(8):
         rng = random.Random(f"{chunk}-{number}-{merger}")
-        old, buy = rng.randint(0, 7), rng.randint(1, 12)
+        old, buy = rng.randint(0, 7), rng.randint(2, 12)
         part = rng.randint(1, buy)
-        days = sorted(rng.sample(range(13, 31), 3))
+        days = sorted(rng.sample(range(13, 31), 4))
+        sale_day = days.pop(rng.randrange(4)) if rng.random() < 0.5 else None
         merged = rng.randrange(3) if merger else None
-        total, at_broker, actions = old + buy, buy, []
-        for i, day in enumerate(days):
-            kind = "MERGER" if i == merged else rng.choice(["BONUS", "BONUS", "SPLIT"])
+        total, at_broker, actions, sale = old + buy, buy, [], None
+        for day in sorted([*days, *([sale_day] if sale_day else [])]):
+            if day == sale_day:
+                if at_broker > 1:
+                    sale = (day, rng.randint(1, at_broker - 1))
+                    total, at_broker = total - sale[1], at_broker - sale[1]
+                continue
+            kind = "MERGER" if len(actions) == merged else rng.choice(["BONUS", "BONUS", "SPLIT"])
             num, den = rng.choice(_RATIOS[kind])
             actions.append((kind, day, num, den))
             kept = 1 if kind == "BONUS" else 0
             total = kept * total + total * num // den
             at_broker = kept * at_broker + at_broker * num // den
+        if not total:
+            continue
         first = [((1, 1), old)] if old else []
         folder = tmp_path / str(number)
         folder.mkdir()
         w, ledger, rep = _family(
             folder,
             buy=buy,
-            statements=[*first, ((1, 11), old + part), *([((1, 31), total)] if total else [])],
+            statements=[*first, ((1, 11), old + part), ((1, 31), total)],
             actions=actions,
+            sale=sale,
         )
-        if total:
-            _check(ledger, rep, buy=buy, total=total)
+        _check(ledger, rep, total=total)
+        # Nothing is a new unit of the last statement: each share is a purchase or a bonus.
+        assert all(lot.acq_date < date(2025, 1, 12) for lot in rep.open_lots if lot.event_type != "BONUS")
         w.conn.close()
+        if merger:
+            continue
+        # The same family, had the 11 Jan statement come before the purchase settled at all.
+        (folder / "plain").mkdir()
+        w, plain_ledger, plain = _family(
+            folder / "plain", buy=buy, statements=first, actions=actions, sale=sale
+        )
+        if _total_units(plain_ledger, plain) == D(total):
+            compared += 1
+            assert _facts(rep) == _facts(plain)
+        w.conn.close()
+    assert merger or compared >= 3

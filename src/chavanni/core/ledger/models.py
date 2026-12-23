@@ -589,8 +589,6 @@ class OpenLot:
     # tax rules that carried its cost/date (own-account transfer, scheme merger, gift/inheritance).
     origin_event_id: int | None = None
     transfer_rule_ids: tuple[str, ...] = ()
-    # The share mergers/demergers that brought the lot to this company, oldest first.
-    share_action_ids: tuple[int, ...] = ()
     # True when a charge carried unknown cost onto this otherwise-known lot; the lot's own event
     # has its cost and date, so editing that event would not fix this unknown (issue #138).
     cost_unknown_from_charge: bool = False
