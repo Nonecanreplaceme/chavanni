@@ -1860,6 +1860,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/second-backup/encryption": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Second Backup Encryption
+         * @description Encrypt later copies in the second backup folder with this passphrase, or change it.
+         */
+        put: operations["put_second_backup_encryption_api_settings_second_backup_encryption_put"];
+        post?: never;
+        /**
+         * Delete Second Backup Encryption
+         * @description Write unencrypted copies again; encrypted copies stay.
+         */
+        delete: operations["delete_second_backup_encryption_api_settings_second_backup_encryption_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/second-backup/plain-copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Second Backup Plain Copies
+         * @description Delete this installation's unencrypted copies from the second backup folder.
+         */
+        delete: operations["delete_second_backup_plain_copies_api_settings_second_backup_plain_copies_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/statements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Statements
+         * @description Delete the saved original statement files. Holdings and transactions do not change.
+         */
+        delete: operations["delete_statements_api_settings_statements_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backup/full": {
         parameters: {
             query?: never;
@@ -4445,6 +4509,11 @@ export interface components {
              * @default false
              */
             confirm_shortfall: boolean;
+        };
+        /** DeletedFilesResponse */
+        DeletedFilesResponse: {
+            /** Deleted */
+            deleted: number;
         };
         /**
          * DepositoryGroupDto
@@ -9042,6 +9111,28 @@ export interface components {
             last_attempt_status?: string | null;
             /** Same Device */
             same_device?: boolean | null;
+            /**
+             * Encrypted
+             * @description New copies are encrypted with a passphrase.
+             * @default false
+             */
+            encrypted: boolean;
+            /**
+             * Encryption Error
+             * @description Why no encrypted copy can be made until the passphrase is entered.
+             */
+            encryption_error?: string | null;
+            /**
+             * Latest Encrypted
+             * @default false
+             */
+            latest_encrypted: boolean;
+            /**
+             * Plain Copies
+             * @description Unencrypted copies made by this installation are in the folder.
+             * @default false
+             */
+            plain_copies: boolean;
         };
         /** SecretSetRequest */
         SecretSetRequest: {
@@ -9115,6 +9206,12 @@ export interface components {
              * @default 0
              */
             raw_statements_size_bytes: number;
+            /**
+             * Resolved Inbox Files Count
+             * @description Files of approved or rejected Inbox items still in the database.
+             * @default 0
+             */
+            resolved_inbox_files_count: number;
             second_backup?: components["schemas"]["SecondBackupFolderDto"] | null;
             corporate_action_coverage?: components["schemas"]["CorporateActionCoverageDto"] | null;
         };
@@ -13634,6 +13731,86 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    put_second_backup_encryption_api_settings_second_backup_encryption_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondBackupFolderDto"];
+                };
+            };
+        };
+    };
+    delete_second_backup_encryption_api_settings_second_backup_encryption_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondBackupFolderDto"];
+                };
+            };
+        };
+    };
+    delete_second_backup_plain_copies_api_settings_second_backup_plain_copies_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedFilesResponse"];
+                };
+            };
+        };
+    };
+    delete_statements_api_settings_statements_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedFilesResponse"];
                 };
             };
         };

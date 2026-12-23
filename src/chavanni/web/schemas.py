@@ -1421,6 +1421,14 @@ class SecondBackupFolderDto(BaseModel):
     last_attempt_at: str | None = None
     last_attempt_status: str | None = None
     same_device: bool | None = None
+    encrypted: bool = Field(default=False, description="New copies are encrypted with a passphrase.")
+    encryption_error: str | None = Field(
+        default=None, description="Why no encrypted copy can be made until the passphrase is entered."
+    )
+    latest_encrypted: bool = False
+    plain_copies: bool = Field(
+        default=False, description="Unencrypted copies made by this installation are in the folder."
+    )
 
 
 class DataHealthBackupDto(BaseModel):
@@ -3825,8 +3833,15 @@ class SettingsSummaryResponse(BaseModel):
     imports_path: str = ""
     raw_statements_count: int = 0
     raw_statements_size_bytes: int = 0
+    resolved_inbox_files_count: int = Field(
+        default=0, description="Files of approved or rejected Inbox items still in the database."
+    )
     second_backup: SecondBackupFolderDto | None = None
     corporate_action_coverage: CorporateActionCoverageDto | None = None
+
+
+class DeletedFilesResponse(BaseModel):
+    deleted: int
 
 
 class PreferencesUpdateRequest(BaseModel):

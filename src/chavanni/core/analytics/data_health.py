@@ -30,7 +30,14 @@ from chavanni.core.account_labels import account_label as format_account_label
 from chavanni.core.analytics.income import compute_income
 from chavanni.core.analytics.lookthrough import compute_look_through
 from chavanni.core.analytics.returns import returns_left_out
+from chavanni.core.backup_encryption import (
+    PASSPHRASE_SECRET,
+    encryption_state,
+    has_plain_copies,
+)
 from chavanni.core.backup_folders import (
+    ENCRYPTED_COPY_EXTENSION,
+    is_own_second_copy,
     marker_problem,
     read_second_copy_metadata,
 )
@@ -76,7 +83,7 @@ from chavanni.core.ledger.quality import (
 )
 from chavanni.core.ledger.settlement import find_possible_double_counts
 from chavanni.core.log_redaction import redact_text
-from chavanni.core.secrets import mask_pan
+from chavanni.core.secrets import mask_pan, master_key_path
 from chavanni.core.settings import (
     effective_staleness_days,
     get_app_settings,
@@ -535,13 +542,17 @@ def _feed_facts(
 
 
 def _backup_candidates(
-    backups_dir: Path, kinds: tuple[str, ...] = ("daily", "monthly")
+    backups_dir: Path,
+    kinds: tuple[str, ...] = ("daily", "monthly"),
+    suffixes: tuple[str, ...] = (".db",),
 ) -> list[dict[str, Any]]:
     """Every backup file with its date, size and modification time, newest first."""
     out: list[dict[str, Any]] = []
     for kind in kinds:
         try:
-            paths = list((backups_dir / kind).glob("chavanni-*.db"))
+            paths = [
+                p for p in (backups_dir / kind).glob("chavanni-*") if p.name.endswith(suffixes)
+            ]
         except OSError:
             continue  # missing or unreadable folder: no backup can be read from it
         for path in paths:
@@ -621,6 +632,11 @@ def backup_state_stamp(conn: sqlite3.Connection, cfg: Config) -> bytes:
         h.update(b"writable\x00" if os.access(second, os.W_OK) else b"readonly\x00")
         _stamp_path(h, second / ".chavanni-backup-folder", content=True)
         folders.extend((second / "daily", second / "monthly"))
+        secret = conn.execute(
+            "SELECT updated_at FROM secrets WHERE name = ?", (PASSPHRASE_SECRET,)
+        ).fetchone()
+        h.update(repr(tuple(secret) if secret is not None else None).encode("utf-8"))
+        _stamp_path(h, master_key_path(cfg))
     for folder in folders:
         _stamp_path(h, folder)
         try:
@@ -647,8 +663,14 @@ def _backup_file_is_good(path: Path) -> bool:
     if cached is not None:
         return cached
     try:
-        restore_mod.check_backup_file(path)
-        ok = True
+        if path.name.endswith(ENCRYPTED_COPY_EXTENSION):
+            # It was decrypted and checked when it was written; the recorded hash shows it is
+            # still that file, without needing the passphrase.
+            info = read_second_copy_metadata(path)
+            ok = info is not None and is_own_second_copy(path, info["installation_id"])
+        else:
+            restore_mod.check_backup_file(path)
+            ok = True
     except Exception as exc:
         if isinstance(exc, OSError) or isinstance(exc.__cause__, OSError):
             return False  # the check could not run (a full temp folder, say): try again next time
@@ -664,7 +686,7 @@ def _backup_file_is_good(path: Path) -> bool:
 def _second_backup_candidates(folder: Path, install_id: str) -> list[dict[str, Any]]:
     """This installation's own copies in the second folder (checked by copy metadata)."""
     out: list[dict[str, Any]] = []
-    for candidate in _backup_candidates(folder, ("daily", "monthly")):
+    for candidate in _backup_candidates(folder, suffixes=(".db", ENCRYPTED_COPY_EXTENSION)):
         path = candidate["path"]
         info = read_second_copy_metadata(path)
         if info is None or info["installation_id"] != install_id:
@@ -722,10 +744,19 @@ def second_backup_status(
         "last_attempt_at": None,
         "last_attempt_status": None,
         "same_device": None,
+        "encrypted": False,
+        "encryption_error": None,
+        "latest_encrypted": False,
+        "plain_copies": False,
     }
-    if cfg.sample_mode or not configured:
+    if cfg.sample_mode:
+        return out
+    if not configured:
+        out["encrypted"] = encryption_state(conn, cfg, None).enabled
         return out
     folder = Path(configured)
+    encryption = encryption_state(conn, cfg, folder)
+    out["encrypted"] = encryption.enabled
     out["configured_path"] = str(folder)
     run_rows = conn.execute(
         """
@@ -766,6 +797,8 @@ def second_backup_status(
         return out
 
     out["available"] = True
+    out["encryption_error"] = encryption.problem
+    out["plain_copies"] = has_plain_copies(folder, cfg)
     try:
         out["same_device"] = folder.stat().st_dev == cfg.data_dir.stat().st_dev
     except OSError:
@@ -783,9 +816,13 @@ def second_backup_status(
                 "modified_at": latest["modified_at"],
                 "age_days": age,
                 "stale": age > BACKUP_MAX_AGE_DAYS,
+                "latest_encrypted": str(latest["name"]).endswith(ENCRYPTED_COPY_EXTENSION),
             }
         )
-    if out["last_attempt_status"] == "failed":
+    if encryption.problem is not None:
+        out["status"] = "failed"
+        out["error"] = encryption.problem
+    elif out["last_attempt_status"] == "failed":
         out["status"] = "failed"
         if not out["error"]:
             out["error"] = "The last backup run could not write to the second backup folder."

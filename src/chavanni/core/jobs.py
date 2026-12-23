@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from chavanni.core.backup_encryption import encryption_state, write_encrypted_copies
 from chavanni.core.backup_folders import (
     SECOND_DAILY_RE,
     SECOND_MONTHLY_RE,
@@ -21,7 +22,7 @@ from chavanni.core.backup_folders import (
 )
 from chavanni.core.clock import today_ist
 from chavanni.core.config import Config
-from chavanni.core.db.backup import BackupError, write_checked_backup
+from chavanni.core.db.backup import write_checked_backup
 from chavanni.core.db.connect import connect_rw, write_tx
 from chavanni.core.feeds.amfi import sync_amfi_nav
 from chavanni.core.feeds.benchmark import sync_nifty_benchmark
@@ -113,28 +114,34 @@ def backup_database(conn: sqlite3.Connection, config: Config) -> dict[str, objec
                     "subfolder of them. Choose a separate folder or drive."
                 )
             ensure_second_folder_ready(folder, config)
-            daily_second = write_second_copy(
-                conn,
-                folder,
-                config,
-                install_id,
-                "daily",
-                today.isoformat(),
-                write_checked_backup,
-            )
-            # The folder can vanish between the daily and monthly copy: check its marker again.
-            ensure_second_folder_ready(folder, config)
-            monthly_second = write_second_copy(
-                conn,
-                folder,
-                config,
-                install_id,
-                "monthly",
-                today.strftime("%Y-%m"),
-                write_checked_backup,
-            )
-            prune_own_copies(folder / "daily", SECOND_DAILY_RE, 14, install_id)
-            prune_own_copies(folder / "monthly", SECOND_MONTHLY_RE, 12, install_id)
+            encryption = encryption_state(conn, config, folder)
+            if encryption.enabled:
+                daily_second, monthly_second = write_encrypted_copies(
+                    conn, folder, config, encryption, today
+                )
+            else:
+                daily_second = write_second_copy(
+                    conn,
+                    folder,
+                    config,
+                    install_id,
+                    "daily",
+                    today.isoformat(),
+                    write_checked_backup,
+                )
+                # The folder can vanish between the daily and monthly copy: check its marker again.
+                ensure_second_folder_ready(folder, config)
+                monthly_second = write_second_copy(
+                    conn,
+                    folder,
+                    config,
+                    install_id,
+                    "monthly",
+                    today.strftime("%Y-%m"),
+                    write_checked_backup,
+                )
+                prune_own_copies(folder / "daily", SECOND_DAILY_RE, 14, install_id)
+                prune_own_copies(folder / "monthly", SECOND_MONTHLY_RE, 12, install_id)
             try:
                 st = daily_second.stat()
                 modified = datetime.fromtimestamp(st.st_mtime, tz=UTC).isoformat()
@@ -153,7 +160,7 @@ def backup_database(conn: sqlite3.Connection, config: Config) -> dict[str, objec
                     "modified_at": modified,
                 }
             )
-        except (SecondBackupError, OSError, BackupError, sqlite3.Error) as exc:
+        except Exception as exc:  # noqa: BLE001 - the local backup is done and must still count
             message = redact_text(str(exc) or type(exc).__name__)
             second_summary = {
                 "path": str(folder),

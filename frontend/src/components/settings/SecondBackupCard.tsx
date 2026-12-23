@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import type { components } from "../../api/schema";
 import { ApiError } from "../../lib/api";
 import { formatDayMonth, formatIst } from "../../lib/istDate";
+import { SecondBackupEncryption } from "./SecondBackupEncryption";
 
 type SettingsSummaryResponse = components["schemas"]["SettingsSummaryResponse"];
 type PreferencesUpdateResponse = components["schemas"]["PreferencesUpdateResponse"];
@@ -13,11 +14,13 @@ export interface SecondBackupCardProps {
     prefs: Record<string, string>,
     confirmBackupSecondDir?: boolean
   ) => Promise<PreferencesUpdateResponse>;
+  onChanged: () => Promise<void>;
 }
 
 export const SecondBackupCard: React.FC<SecondBackupCardProps> = ({
   summary,
   onUpdatePreferences,
+  onChanged,
 }) => {
   const saved = summary?.preferences?.backup_second_dir ?? "";
   const status = summary?.second_backup ?? null;
@@ -174,6 +177,9 @@ export const SecondBackupCard: React.FC<SecondBackupCardProps> = ({
               <span className="font-semibold">{formatDayMonth(status.last_good_date)}</span>
               {status.kind ? ` · ${status.kind}` : ""}
               {status.file ? ` · ${status.file}` : ""}
+              {status.latest_encrypted && status.size_bytes
+                ? ` · encrypted, ${(status.size_bytes / (1024 * 1024)).toFixed(1)} MB`
+                : ""}
               {status.age_days !== null && status.age_days !== undefined
                 ? ` · ${status.age_days} day${status.age_days === 1 ? "" : "s"} old`
                 : ""}
@@ -200,6 +206,9 @@ export const SecondBackupCard: React.FC<SecondBackupCardProps> = ({
             </div>
           )}
         </div>
+      )}
+      {status && (status.status !== "not_configured" || status.encrypted) && (
+        <SecondBackupEncryption status={status} onChanged={onChanged} />
       )}
     </div>
   );

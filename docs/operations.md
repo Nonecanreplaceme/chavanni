@@ -100,7 +100,7 @@ Backups live under `<data_dir>/backups/`:
 | Folder | Written by | Kept |
 | --- | --- | --- |
 | `daily/`, `monthly/` | `chavanni run backup` or scheduler | 14 daily, 12 monthly |
-| optional second folder (`backup_second_dir`) | same backup job, copied after the local copy | 14 daily, 12 monthly; only files this installation wrote are pruned |
+| optional second folder (`backup_second_dir`) | same backup job, copied after the local copy | 14 daily, 12 monthly, or 7 daily, 3 monthly when encrypted; only files this installation wrote are pruned |
 | `pre-migration/` | `chavanni migrate` or a service upgrading schema | all |
 | `pre-upgrade/` | desktop app starting on a newer version | all |
 | `pre-restore/` | a restore, in the app or with `chavanni restore` | all |
@@ -154,9 +154,34 @@ Set it in **Settings → Sync & Backups** (or `backup_second_dir` with `confirm_
 
 A `.chavanni-backup-folder` marker carrying this installation's id is written **only once** when you save and confirm the folder. Afterwards a missing marker is always a failure, so an unmounted drive cannot silently receive copies. Re-save and confirm to mark a new drive. The data folder, config folder, `backups/`, and folders inside them are refused; same-drive or missing folders save with a visible warning. Another installation's folder is refused unless you explicitly choose **Use this folder for this installation**; its copies are untouched. If the folder is unavailable, unmarked, full, or read-only, the local backup still succeeds and Settings/Quality show the warning and latest good copy.
 
-### Raw statements
+In Docker Compose the folder must be mounted into **both** services, outside `/data` and `/config`. Put this in `docker-compose.override.yml` next to `docker-compose.yml`, then enter `/second-backup` in Settings:
 
-Raw files are kept unencrypted (owner-only `0600`) under `<data_dir>/imports/`, named by SHA-256. They are never deleted automatically. Settings shows path, count, and size. They are included in encrypted full backups but not in the plain ledger CSV export.
+```yaml
+services:
+  web:
+    volumes: ["/path/on/the/host:/second-backup"]
+  scheduler:
+    volumes: ["/path/on/the/host:/second-backup"]
+```
+
+#### Encrypting the second folder
+
+Set a passphrase under **Second backup folder** in Settings, especially for a cloud drive or a disk that leaves your home. From the next backup on, each copy there is an [encrypted full backup](#encrypted-full-backup-and-recovery) (`chavanni-<date>.chavanni-backup`): it holds the database, master key, config, and saved statements, and restores on a new computer with only the passphrase.
+
+- **Save the passphrase somewhere other than this computer.** Without it nobody can open the copies. If you are not sure you have it right, set it again: later copies use the new one, earlier copies keep the old one.
+- The app keeps the passphrase in its encrypted secrets so that scheduled backups can run. If it can't be read, for example after restoring an older database, backups to this folder **stop and ask for it** instead of writing readable copies. The local backup still runs.
+- Unencrypted copies already in the folder stay until you choose **Delete unencrypted copies**, which is offered once a good encrypted copy exists. A cloud drive may keep deleted files in its trash.
+- Each daily copy is a new full file, so a cloud drive uploads all of it every day. Settings shows its size. Uploading a file to restore it in Settings is limited to 512 MB; use `chavanni restore` for a larger one.
+- Versions of Chavanni without this feature refuse the folder while encryption is on.
+- Two computers must not back up to the same folder. After moving to a new computer, stop using the old one or give it another folder.
+
+Backups on this computer are not encrypted, and neither is the live database, because the key would sit beside them. Use disk encryption (FileVault, BitLocker, or LUKS) to protect them.
+
+### Original statements
+
+Files you import are kept unencrypted (owner-only `0600`) under `<data_dir>/imports/`, named by SHA-256. They are never deleted automatically. They are included in encrypted full backups but not in the plain ledger CSV export.
+
+Under **Original statements** in Settings you can turn off **Keep original statement files after import**, and delete the files already saved. Holdings, transactions, and undo do not need them. Without its file an import can't be re-read until you upload the file again, and a rejected or undone Inbox item can't be reopened. A file that a connected app sends to the Inbox is stored until you approve or reject the item. Backups made earlier may still contain deleted files. The choice applies to this installation and is not part of a ledger export.
 
 ### Encrypted full backup and recovery
 

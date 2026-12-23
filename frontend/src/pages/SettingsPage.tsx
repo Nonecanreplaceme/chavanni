@@ -422,6 +422,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           onRunJob={onRunJob}
           onRestoreIgnoredInstrument={onRestoreIgnoredInstrument}
           onRunBackup={onRunBackup}
+          onRefresh={onRefresh}
           onResetNotes={onResetNotes}
           onRestored={onRestored}
           setErrMsg={setErrMsg}

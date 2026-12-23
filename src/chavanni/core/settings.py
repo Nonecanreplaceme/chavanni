@@ -45,6 +45,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     # Off by default: the Protean CRA terms do not clearly permit a networked server to fetch it.
     "nps_nav_feed_enabled": "false",
     "backup_second_dir": "",
+    # When "false", an imported file is read and then not kept.
+    "keep_statements_enabled": "true",
 }
 for _spec in SCHEDULED_JOBS:
     _en_k, _cron_k = scheduler_setting_keys(_spec)
@@ -52,6 +54,10 @@ for _spec in SCHEDULED_JOBS:
     DEFAULT_SETTINGS[_cron_k] = _spec.default_cron
 
 ALLOWED_SETTING_KEYS = frozenset(DEFAULT_SETTINGS.keys())
+# Choices about this computer: an archive import keeps the local value. They stay out of exports
+# too when an older version would refuse an archive holding a setting it does not know.
+UNEXPORTED_SETTING_KEYS = frozenset({"keep_statements_enabled"})
+LOCAL_SETTING_KEYS = UNEXPORTED_SETTING_KEYS | {"plugins_enabled"}
 
 # Live Settings keys that override one or more config.toml staleness_days keys. A saved
 # Settings value wins over config.toml; when none is saved, config.toml wins over defaults.

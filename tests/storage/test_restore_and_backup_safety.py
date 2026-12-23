@@ -340,10 +340,10 @@ def test_backup_size_limit_matches_make_and_restore_and_failed_verify_is_not_rep
     monkeypatch.setattr(fb, "MAX_TAR_PAYLOAD_BYTES", 200 * 1024 * 1024)
 
     # Verification failure before reporting success leaves no destination file.
-    def broken_verify(_data: bytes, _pass: str) -> None:
+    def broken_verify(_fh: object, _pass: str) -> None:
         raise fb.BackupError("backup failed its read-back check")
 
-    monkeypatch.setattr(fb, "verify_full_backup_bytes", broken_verify, raising=False)
+    monkeypatch.setattr(fb, "verify_full_backup", broken_verify)
     bad = tmp_path / "unverified.chavanni-backup"
     conn = connect_rw(cfg.db_path)
     try:
