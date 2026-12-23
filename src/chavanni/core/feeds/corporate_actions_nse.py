@@ -67,7 +67,8 @@ _CAP_RED_RE = re.compile(
 _ROUTINE_CLAUSE_RE = re.compile(
     r"^(?:"
     # NSE shortens these: "INTDIV - RS 3 PER SH", "INT DIV - RE 1", "SPLDIV-1.50/INTDIV-1.50".
-    r"(?:INT|INTERIM|FIN|FINAL|SPL|SPECIAL|ANN|ANNUAL)?[\s.-]*DIV(?:IDEND)?\b.*"
+    # A second number can belong to another action it shortened too.
+    r"(?:INT|INTERIM|FIN|FINAL|SPL|SPECIAL|ANN|ANNUAL)?[\s.-]*DIV(?:IDEND)?\b\D*(?:\d+(?:\.\d+)?)?\D*"
     r"|AGM\b.*"
     r"|EGM\b.*"
     r"|ANNUAL\s+GENERAL\s+MEETING\b.*"
@@ -83,7 +84,7 @@ _ROUTINE_CLAUSE_RE = re.compile(
     r")$",
     re.IGNORECASE,
 )
-_CLAUSE_SPLIT_RE = re.compile(r"\s*(?:/|;|,|\band\b|\+)\s*", re.IGNORECASE)
+_CLAUSE_SPLIT_RE = re.compile(r"\s*(?:/|;|,|&|\band\b|\+)\s*", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)

@@ -1193,6 +1193,16 @@ def all_ops_already_recorded(conn: sqlite3.Connection, ops: Sequence[Mapping[str
     return True
 
 
+def _recorded_since(conn: sqlite3.Connection, op: Mapping[str, Any]) -> str | None:
+    """Why `op` can't be approved, when its action was recorded after it was proposed."""
+    if not all_ops_already_recorded(conn, [op]):
+        return None
+    return (
+        f"Already recorded: {describe_operation(op)}, or the same action on a nearby date. "
+        "Reject this proposal. If it is a separate action, add it from the holding."
+    )
+
+
 def _build_draft_for_op(conn: sqlite3.Connection, op: Mapping[str, Any]) -> corp_actions.ActionDraft:
     inst_id = _resolve_op_instrument_id(conn, op)
     if inst_id is None:
@@ -1944,9 +1954,13 @@ def preview_change_set(
         conn.execute("BEGIN IMMEDIATE")
     conn.execute(f"SAVEPOINT {sp_name}")
     try:
+        # Checked before any of them is recorded, as one proposal can hold two alike.
+        recorded = [_recorded_since(conn, op) for op in ops]
         for idx, op in enumerate(ops):
             desc = describe_operation(op)
             try:
+                if recorded[idx]:
+                    raise corp_actions.CorporateActionConflict(recorded[idx])
                 draft = _build_draft_for_op(conn, op)
                 aid = corp_actions.create_action(conn, draft)
                 created_ids.append(aid)
@@ -2258,6 +2272,9 @@ def apply_change_set(
             "Informational corporate_action_notice items need full details and cannot be applied directly."
         )
     action_ids: list[int] = []
+    for op in ops:
+        if recorded := _recorded_since(conn, op):
+            raise corp_actions.CorporateActionConflict(recorded)
     for op in ops:
         draft = _build_draft_for_op(conn, op)
         aid = corp_actions.create_action(conn, draft)

@@ -259,6 +259,14 @@ def validate_rule_config(rule_id: str, raw_config: Mapping[str, Any]) -> dict[st
     raise AlertValidationError(f"Unknown alert rule '{rule_id}'.")
 
 
+def _plain_number(value: object) -> object:
+    """`2E+1`, as earlier versions saved 20, is 20."""
+    try:
+        return format(Decimal(str(value)), "f")
+    except (InvalidOperation, ValueError):
+        return value
+
+
 def list_alert_rules(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = conn.execute("SELECT * FROM alert_rules").fetchall()
     by_id = {str(r["rule_id"]): r for r in rows}
@@ -274,6 +282,9 @@ def list_alert_rules(conn: sqlite3.Connection) -> list[dict[str, Any]]:
                 cfg = {}
         except ValueError:
             cfg = {}
+        for key in ("min_headroom_inr", "max_pct"):
+            if key in cfg:
+                cfg[key] = _plain_number(cfg[key])
         out.append(
             {
                 "rule_id": rid,
@@ -765,6 +776,8 @@ def _eval_holding_concentration(
             )
             continue
 
+        # Alerts the owner dismissed are found by this key, so it keeps the form it always had.
+        limit_key = str(max_pct.normalize())
         for h in h_list:
             mv = h.market_value
             if mv is None or mv <= 0:
@@ -778,7 +791,7 @@ def _eval_holding_concentration(
                 out.append(
                     AlertInput(
                         source=BUILTIN_SOURCE,
-                        dedup_key=f"holding_concentration:{scope_key}:inst:{h.instrument_id}:gt{max_pct:f}",
+                        dedup_key=f"holding_concentration:{scope_key}:inst:{h.instrument_id}:gt{limit_key}",
                         rule_id="holding_concentration",
                         severity=severity,
                         title=f"Holding above {max_pct:f}% limit: {h_name}",

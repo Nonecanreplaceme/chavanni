@@ -249,6 +249,15 @@ def test_rule4_holding_concentration_and_unpriced_unknown(tmp_path):
             if a["rule_id"] == "holding_concentration" and a["state"] == "active"
         ]
         assert "20%" in alert["title"] and "20%" in alert["body"]
+
+        # Earlier versions saved 20 as 2E+1. It is shown as 20, and a dismissed alert stays so.
+        with write_tx(conn):
+            conn.execute(
+                "UPDATE alert_rules SET config_json = replace(config_json, '\"20\"', '\"2E+1\"')"
+            )
+        [rule] = [r for r in list_alert_rules(conn) if r["rule_id"] == "holding_concentration"]
+        assert rule["config"]["max_pct"] == "20"
+        assert alert["dedup_key"].endswith(":gt2E+1")
     finally:
         conn.close()
 

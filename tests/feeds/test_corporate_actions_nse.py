@@ -64,6 +64,8 @@ def test_parse_nse_ca_date_formats_and_errors() -> None:
         ("SPLDIV-1.50/INTDIV-1.50", False),
         ("DIV - RS 5/- PER SH", False),
         ("INTDIV - RS 3 PER SH/BONUS 1:1", True),
+        ("INTDIV - RS 3 PER SH & CNSLDATNRE1 TO RS10", True),
+        ("INTDIV - RS 3 PER SH CNSLDATNRE1 TO RS10", True),
         ("CNSLDATNRE1 TO RS10", True),
     ],
 )

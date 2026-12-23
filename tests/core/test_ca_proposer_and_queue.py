@@ -19,7 +19,11 @@ from chavanni.core.feeds.corporate_actions_sync import (
     sync_corporate_actions_data,
 )
 from chavanni.core.feeds.nse_bhavcopy import BhavcopyRow, record_nse_bhavcopy_membership
-from chavanni.core.ledger.corporate_actions import create_action, parse_draft
+from chavanni.core.ledger.corporate_actions import (
+    CorporateActionConflict,
+    create_action,
+    parse_draft,
+)
 from chavanni.core.ledger.engine import compute_holdings, compute_reconcile, load_ledger
 from chavanni.core.review_queue import (
     ReviewConflictError,
@@ -1409,6 +1413,33 @@ def test_a_bonus_recorded_by_its_credit_date_is_not_proposed_again(tmp_path: Pat
         _insert_feed(conn, ex_date="2026-12-17", raw_purpose="BONUS 2:1", **feed)
         run_corporate_action_proposer(conn, as_of=date(2026, 12, 24))
         assert len(_pending_titles(conn)) == 1
+    finally:
+        conn.close()
+
+
+def test_a_waiting_proposal_cannot_repeat_an_action_recorded_since(tmp_path: Path) -> None:
+    cfg, conn = _setup(tmp_path)
+    try:
+        _aid, iid = _add_holding(conn, isin="INE102B01014", symbol="CHOICEIN", trade_date="2026-12-01")
+        _insert_feed(
+            conn,
+            symbol="CHOICEIN",
+            isin="INE102B01014",
+            ex_date="2026-12-18",
+            raw_purpose="BONUS 1:1",
+            event_category="bonus",
+        )
+        run_corporate_action_proposer(conn, as_of=date(2026, 12, 24))
+        [item] = list_review_items(conn, state="pending")["items"]
+        _record(conn, iid, "BONUS", "2026-12-21")
+
+        preview = preview_review_item(conn, cfg, item["id"])
+        change = preview["change_set_preview"]
+        assert not change["can_apply"] and "Already recorded" in change["blocking_errors"][0]
+        with pytest.raises(CorporateActionConflict):
+            approve_review_item(conn, cfg, item["id"], preview_revision=preview["preview_revision"])
+        live = conn.execute("SELECT COUNT(*) FROM corporate_actions WHERE retired_at IS NULL").fetchone()
+        assert live[0] == 1
     finally:
         conn.close()
 
