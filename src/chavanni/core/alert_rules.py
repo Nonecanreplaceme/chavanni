@@ -199,7 +199,7 @@ def validate_rule_config(rule_id: str, raw_config: Mapping[str, Any]) -> dict[st
                     "Date window start must be on or before end within the Indian financial year (Apr–Mar)."
                 )
         return {
-            "min_headroom_inr": str(min_val.normalize()),
+            "min_headroom_inr": format(min_val.normalize(), "f"),
             "window_start_mmdd": start_mmdd,
             "window_end_mmdd": end_mmdd,
         }
@@ -251,7 +251,7 @@ def validate_rule_config(rule_id: str, raw_config: Mapping[str, Any]) -> dict[st
         scope = str(raw_config.get("scope", "family")).strip()
         if scope not in ("family", "per_pan"):
             raise AlertValidationError("scope must be 'family' or 'per_pan'.")
-        return {"max_pct": str(pct.normalize()), "scope": scope}
+        return {"max_pct": format(pct.normalize(), "f"), "scope": scope}
 
     if rule_id == "corporate_action_review":
         return {}
@@ -778,14 +778,14 @@ def _eval_holding_concentration(
                 out.append(
                     AlertInput(
                         source=BUILTIN_SOURCE,
-                        dedup_key=f"holding_concentration:{scope_key}:inst:{h.instrument_id}:gt{max_pct}",
+                        dedup_key=f"holding_concentration:{scope_key}:inst:{h.instrument_id}:gt{max_pct:f}",
                         rule_id="holding_concentration",
                         severity=severity,
-                        title=f"Holding above {max_pct}% limit: {h_name}",
+                        title=f"Holding above {max_pct:f}% limit: {h_name}",
                         body=(
                             f"{h_name} is {pct:.1f}% of {scope_label} "
                             f"(₹{_fmt_inr(mv)} of ₹{_fmt_inr(total_value)}), above your "
-                            f"{max_pct}% threshold."
+                            f"{max_pct:f}% threshold."
                         ),
                         link=link,
                         figure_unknown=False,

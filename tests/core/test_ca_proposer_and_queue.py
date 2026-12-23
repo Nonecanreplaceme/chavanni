@@ -1379,3 +1379,53 @@ def test_sync_corporate_actions_offline_runs_cached_proposer(tmp_path: Path) -> 
         assert conn.execute("SELECT COUNT(*) FROM review_items WHERE state = 'pending'").fetchone()[0] == 1
     finally:
         conn.close()
+
+
+def _pending_titles(conn) -> list[str]:
+    return [i["title"] for i in list_review_items(conn, state="pending")["items"]]
+
+
+def _record(conn, iid: int, kind: str, ex_date: str, ratio_num: str = "1", **more) -> None:
+    create_action(
+        conn,
+        parse_draft(
+            instrument_id=iid, action_kind=kind, ex_date=ex_date, ratio_num=ratio_num, ratio_den="1", **more
+        ),
+    )
+
+
+@pytest.mark.parametrize("recorded_on", ["2026-12-18", "2026-12-21"])
+def test_a_bonus_recorded_by_its_credit_date_is_not_proposed_again(tmp_path: Path, recorded_on: str) -> None:
+    """Approving it too would count the bonus twice."""
+    _cfg, conn = _setup(tmp_path)
+    try:
+        _aid, iid = _add_holding(conn, isin="INE102B01014", symbol="CHOICEIN", trade_date="2026-12-01")
+        feed = {"symbol": "CHOICEIN", "isin": "INE102B01014", "event_category": "bonus"}
+        _record(conn, iid, "BONUS", recorded_on)
+        _insert_feed(conn, ex_date="2026-12-18", raw_purpose="BONUS 1:1", **feed)
+        run_corporate_action_proposer(conn, as_of=date(2026, 12, 24))
+        assert _pending_titles(conn) == []
+        # Another ratio, or a bonus of another year, is not the recorded one.
+        _insert_feed(conn, ex_date="2026-12-17", raw_purpose="BONUS 2:1", **feed)
+        run_corporate_action_proposer(conn, as_of=date(2026, 12, 24))
+        assert len(_pending_titles(conn)) == 1
+    finally:
+        conn.close()
+
+
+def test_a_split_saved_on_the_old_isin_is_not_proposed_for_the_new_one(tmp_path: Path) -> None:
+    cfg, conn = _setup(tmp_path)
+    try:
+        _add_holding(conn, isin="INE323A01026", symbol="BOSCHLTD", trade_date="2026-12-01")
+        feed = {"symbol": "BOSCHLTD", "isin": "INE323A01026", "new_isin": "INE323A01034"}
+        _insert_feed(conn, raw_purpose="FVSPLT FRM RS 10 TO RS 2", event_category="split", **feed)
+        _insert_feed(conn, raw_purpose="BONUS 3:1", event_category="bonus", **feed)
+        run_corporate_action_proposer(conn, as_of=date(2026, 12, 24))
+        [item] = list_review_items(conn, state="pending")["items"]
+        preview = preview_review_item(conn, cfg, item["id"])
+        approve_review_item(conn, cfg, item["id"], preview_revision=preview["preview_revision"])
+
+        run_corporate_action_proposer(conn, as_of=date(2026, 12, 24))
+        assert _pending_titles(conn) == []
+    finally:
+        conn.close()

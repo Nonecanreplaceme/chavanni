@@ -1119,6 +1119,11 @@ def _resolve_op_instrument_id(conn: sqlite3.Connection, op: Mapping[str, Any]) -
     return None
 
 
+# People also enter a bonus or split by the day it was credited. A company never repeats one with
+# the same ratio this soon.
+_SAME_ACTION_DAYS = 45
+
+
 def all_ops_already_recorded(conn: sqlite3.Connection, ops: Sequence[Mapping[str, Any]]) -> bool:
     """Return True if every corporate action op in `ops` is already live in `corporate_actions`."""
     if not ops:
@@ -1129,18 +1134,19 @@ def all_ops_already_recorded(conn: sqlite3.Connection, ops: Sequence[Mapping[str
         inst_id = _resolve_op_instrument_id(conn, op)
         if inst_id is None:
             return False
-        canon_id = canonical_instrument_id(conn, inst_id)
+        # An action stays on the ISIN it was saved for, which can be an older one of this share.
+        group_ids = instrument_group_ids(conn, inst_id)
         kind = str(op.get("action_kind") or "").upper()
         ex_date = str(op.get("ex_date") or "")
         rows = conn.execute(
-            """
+            f"""
             SELECT * FROM corporate_actions
             WHERE retired_at IS NULL
               AND action_kind = ?
-              AND ex_date = ?
-              AND instrument_id IN (?, ?)
+              AND abs(julianday(ex_date) - julianday(?)) <= ?
+              AND instrument_id IN ({",".join("?" for _ in group_ids)})
             """,
-            (kind, ex_date, inst_id, canon_id),
+            (kind, ex_date, _SAME_ACTION_DAYS if kind in ("SPLIT", "BONUS") else 0, *group_ids),
         ).fetchall()
         matched = False
         for row in rows:
@@ -1154,10 +1160,6 @@ def all_ops_already_recorded(conn: sqlite3.Connection, ops: Sequence[Mapping[str
                     continue
                 if Decimal(str(row["ratio_den"])) != Decimal(str(op.get("ratio_den", "1"))):
                     continue
-            row_allot = str(row["allotment_date"] or "") or None
-            op_allot = str(op.get("allotment_date") or "") or None
-            if row_allot != op_allot:
-                continue
             detail = json.loads(row["detail"] or "{}")
             if kind in ("DEMERGER", "MERGER", "ISIN_CHANGE"):
                 target_isin = str(op.get("new_isin") or "").upper() or None
