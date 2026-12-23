@@ -137,7 +137,7 @@ export const InboxReviewTab: React.FC<{
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [staleMessage, setStaleMessage] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [done, setDone] = useState<{ verb: string; item: ReviewItemDetailDto } | null>(null);
   const [pdfPassword, setPdfPassword] = useState("");
   const [passwordRequired, setPasswordRequired] = useState(false);
   const detailReqSeqRef = useRef(0);
@@ -260,7 +260,7 @@ export const InboxReviewTab: React.FC<{
     setBusyAction("approve");
     setError(null);
     setStaleMessage(null);
-    setStatusMessage(null);
+    setDone(null);
     try {
       const updated = await apiJson<ReviewItemDetailDto>(`/api/review-items/${detail.id}/approve`, {
         method: "POST",
@@ -275,7 +275,7 @@ export const InboxReviewTab: React.FC<{
       setPreview(null);
       setPdfPassword("");
       setPasswordRequired(false);
-      setStatusMessage(`Approved "${appText(updated.title, updated.change_set_kind, privacy)}".`);
+      setDone({ verb: "Approved", item: updated });
       await loadList();
       await onMutated?.();
     } catch (err) {
@@ -297,7 +297,7 @@ export const InboxReviewTab: React.FC<{
     if (!detail) return;
     setBusyAction("reject");
     setError(null);
-    setStatusMessage(null);
+    setDone(null);
     try {
       const updated = await apiJson<ReviewItemDetailDto>(`/api/review-items/${detail.id}/reject`, {
         method: "POST",
@@ -306,7 +306,7 @@ export const InboxReviewTab: React.FC<{
       });
       setDetail(updated);
       setPreview(null);
-      setStatusMessage(`Rejected "${appText(updated.title, updated.change_set_kind, privacy)}".`);
+      setDone({ verb: "Rejected", item: updated });
       await loadList();
       await onMutated?.();
     } catch (err) {
@@ -320,13 +320,13 @@ export const InboxReviewTab: React.FC<{
     if (!detail) return;
     setBusyAction("reopen");
     setError(null);
-    setStatusMessage(null);
+    setDone(null);
     try {
       const updated = await apiJson<ReviewItemDetailDto>(`/api/review-items/${detail.id}/reopen`, {
         method: "POST",
       });
       setDetail(updated);
-      setStatusMessage(`Reopened "${appText(updated.title, updated.change_set_kind, privacy)}".`);
+      setDone({ verb: "Reopened", item: updated });
       await loadList();
       await loadDetailAndPreview(updated.id);
       await onMutated?.();
@@ -341,13 +341,13 @@ export const InboxReviewTab: React.FC<{
     if (!detail) return;
     setBusyAction("undo");
     setError(null);
-    setStatusMessage(null);
+    setDone(null);
     try {
       const updated = await apiJson<ReviewItemDetailDto>(`/api/review-items/${detail.id}/undo`, {
         method: "POST",
       });
       setDetail(updated);
-      setStatusMessage(`Undid "${appText(updated.title, updated.change_set_kind, privacy)}".`);
+      setDone({ verb: "Undid", item: updated });
       await loadList();
       await onMutated?.();
     } catch (err) {
@@ -465,12 +465,12 @@ export const InboxReviewTab: React.FC<{
           {error}
         </div>
       )}
-      {statusMessage && (
+      {done && (
         <div
           role="status"
           className="p-3 rounded-[2px] border border-[var(--cv-gain)]/40 bg-[var(--cv-gain-soft)] text-[var(--cv-gain)] text-[13px]"
         >
-          {statusMessage}
+          {done.verb} &quot;{appText(done.item.title, done.item.change_set_kind, privacy)}&quot;.
         </div>
       )}
 
