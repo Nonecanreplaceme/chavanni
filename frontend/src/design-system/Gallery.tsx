@@ -216,11 +216,10 @@ function Panel() {
             <Select
               value={fy}
               onValueChange={setFy}
-              options={[
-                { value: "2026", label: "FY 2026-27 (Apr–Mar)" },
-                { value: "2025", label: "FY 2025-26 (Apr–Mar)" },
-                { value: "2024", label: "FY 2024-25 (Apr–Mar)" },
-              ]}
+              options={[2026, 2025, 2024].map((year) => ({
+                value: String(year),
+                label: `FY ${year}-${(year + 1) % 100} (Apr–Mar)`,
+              }))}
             />
           </Field>
           <div className="flex flex-col gap-1">

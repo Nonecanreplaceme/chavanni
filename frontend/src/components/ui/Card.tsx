@@ -45,9 +45,18 @@ export function Card({ as = "div", className, children, ref, ...rest }: CardProp
       </Tag>
     );
   }
+  // The surface is what scrolls in a card with a wide table, so it takes the keyboard focus and name.
+  const scrolls = inner.some((name) => /(^|:)!?overflow-(x-|y-)?auto$/.test(name));
+  const { tabIndex, "aria-label": label, ...edge } = rest;
+  const focus = { tabIndex, "aria-label": label };
   return (
-    <Tag ref={ref} data-card="" className={cx("flex flex-col", kit ? kit.card.outer : "cv-card", outer)} {...rest}>
-      <div className={cx("min-w-0 flex-1 rounded-[inherit]", kit?.card.inner, inner, pad.length > 0 && (kit ? kit.card.pad : pad))}>{children}</div>
+    <Tag ref={ref} data-card="" className={cx("flex flex-col", kit ? kit.card.outer : "cv-card", outer)} {...edge} {...(!scrolls && focus)}>
+      <div
+        className={cx("min-w-0 flex-1 rounded-[inherit]", kit?.card.inner, inner, pad.length > 0 && (kit ? kit.card.pad : pad))}
+        {...(scrolls && focus)}
+      >
+        {children}
+      </div>
     </Tag>
   );
 }
