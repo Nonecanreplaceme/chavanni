@@ -128,6 +128,8 @@ export interface BatchItem {
   mapping?: Record<string, unknown> | null;
   /** The app state number this preview answer was made for; Commit needs it to match. */
   previewVersion?: number;
+  /** The format override used for this preview, so a changed override picks a new parser. */
+  lastSourceKind?: string;
   /** A visible note when a saved conflict or depository answer no longer fits a changed row. */
   answerNotice?: string | null;
   /** A plain note when an earlier file in the batch changed this file's preview. */

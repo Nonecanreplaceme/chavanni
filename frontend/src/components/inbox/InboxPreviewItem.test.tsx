@@ -52,6 +52,24 @@ function batchItem(reason: string): BatchItem {
 const noop = () => {};
 const setDiffFilter: React.Dispatch<React.SetStateAction<Record<string, DiffFilter>>> = () => {};
 
+describe("InboxPreviewItem commit locking", () => {
+  it("disables conflict resolution while a commit is running", () => {
+    render(
+      <InboxPreviewItem
+        item={batchItem("Equal old row")}
+        privacy={false}
+        setAnswers={noop}
+        setDiffFilter={setDiffFilter}
+        diffFilter={{}}
+        commitBusy
+      />
+    );
+    expect(
+      (screen.getByLabelText("Conflict resolution for row 0") as HTMLSelectElement).disabled
+    ).toBe(true);
+  });
+});
+
 describe("InboxPreviewItem privacy", () => {
   const reason =
     "Existing row has amount ₹1000.00 (₹0.01 per unit); compare with ₹39.78.";
