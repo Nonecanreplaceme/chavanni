@@ -262,7 +262,7 @@ export function createKit(o: KitOptions): Kit {
     if (!p.label) return <>{control({})}</>;
     return (
       <label className={join("inline-flex items-start gap-2", p.disabled ? "cursor-not-allowed" : "cursor-pointer", p.className)}>
-        {control({ "aria-labelledby": `${id}-name`, "aria-describedby": p.description ? `${id}-more` : undefined })}
+        {control({ "aria-labelledby": p["aria-label"] ? undefined : `${id}-name`, "aria-describedby": p.description ? `${id}-more` : undefined })}
         <span className="flex min-w-0 flex-col gap-0.5">
           <span id={`${id}-name`} className={o.text.label}>{p.label}</span>
           {p.description && <span id={`${id}-more`} className={o.text.hint}>{p.description}</span>}

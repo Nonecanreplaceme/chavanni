@@ -477,13 +477,12 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
           </div>
         )}
 
-        {formErr && (
-          <Callout tone="error">{formErr}</Callout>
-        )}
-
-        <Button type="submit" variant="primary" disabled={busy} className="w-full">
-          {busy ? "Saving…" : "Save transaction"}
-        </Button>
+        <div className="sticky -bottom-4 -mx-4 -mb-4 space-y-3 border-t border-rule bg-surface-raised px-4 py-3">
+          {formErr && <Callout tone="error">{formErr}</Callout>}
+          <Button type="submit" variant="primary" disabled={busy} className="w-full">
+            {busy ? "Saving…" : "Save transaction"}
+          </Button>
+        </div>
       </form>
     </RightPanel>
   );

@@ -23,12 +23,15 @@ export interface CheckboxProps extends SwitchProps {
 
 function Labelled({
   control,
+  named,
   label,
   description,
   disabled,
   className,
 }: {
   control: (names: { "aria-labelledby"?: string; "aria-describedby"?: string }) => ReactNode;
+  /** The control has its own aria-label, such as a switch whose visible text is only "On". That name wins. */
+  named?: boolean;
   label?: ReactNode;
   description?: ReactNode;
   disabled?: boolean;
@@ -39,7 +42,7 @@ function Labelled({
   return (
     <label className={cx("inline-flex items-start gap-2.5", disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer", className)}>
       <span className="mt-px">
-        {control({ "aria-labelledby": `${id}-name`, "aria-describedby": description ? `${id}-more` : undefined })}
+        {control({ "aria-labelledby": named ? undefined : `${id}-name`, "aria-describedby": description ? `${id}-more` : undefined })}
       </span>
       <span className="flex flex-col">
         <span id={`${id}-name`} className="text-base text-ink">{label}</span>
@@ -73,7 +76,7 @@ function OwnSwitch({ checked, onCheckedChange, disabled, label, description, cla
       />
     </BaseSwitch.Root>
   );
-  return <Labelled control={control} label={label} description={description} disabled={disabled} className={className} />;
+  return <Labelled control={control} named={Boolean(aria["aria-label"])} label={label} description={description} disabled={disabled} className={className} />;
 }
 
 /** One of several things to pick, or agreement to a statement. Takes effect when a form is saved. */
@@ -108,7 +111,7 @@ function OwnCheckbox({
       </BaseCheckbox.Indicator>
     </BaseCheckbox.Root>
   );
-  return <Labelled control={control} label={label} description={description} disabled={disabled} className={className} />;
+  return <Labelled control={control} named={Boolean(aria["aria-label"])} label={label} description={description} disabled={disabled} className={className} />;
 }
 
 export const Switch = themed("Switch", OwnSwitch);

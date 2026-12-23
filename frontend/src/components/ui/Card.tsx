@@ -13,7 +13,7 @@ export interface CardProps extends Omit<ComponentPropsWithoutRef<"div">, "onSubm
 
 /* Classes that place the card on the page. The rest arrange what is inside it. */
 const PLACE =
-  /^!?-?(m[trblxy]?-|w-|max-w-|min-w-|h-|col-|row-|order-|self-|justify-self-|flex-1$|flex-none$|shrink|grow|basis-|sticky$|relative$|absolute$|fixed$|top-|left-|right-|bottom-|z-|hidden$|block$|animate-|cursor-|motion-|border-|bg-|hover:|focus|scroll-m)/;
+  /^!?-?(m[trblxy]?-|w-|max-w-|min-w-|h-|col-|row-|order-|self-|justify-self-|flex-1$|flex-none$|shrink|grow|basis-|sticky$|relative$|absolute$|fixed$|top-|left-|right-|bottom-|z-|hidden$|block$|animate-|cursor-|motion-|border-|ring-|bg-|hover:|focus|scroll-m)/;
 const PAD = /^p[xytrbl]?-/;
 
 function split(className = "") {
