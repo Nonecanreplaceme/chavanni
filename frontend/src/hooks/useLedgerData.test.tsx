@@ -1668,4 +1668,62 @@ describe("useLedgerData epoch invalidation", () => {
     await waitFor(() => expect(result.current.lookThrough?.total_value).toBe("600000"));
     expect(result.current.loadedTabs.overlap).toBe(true);
   });
+
+  it("keeps active tab mounted across Try again after a failed scope switch", async () => {
+    let mfCalls = 0;
+    const retryMf = deferred<unknown>();
+    apiJsonMock.mockImplementation(async (url: string) => {
+      if (url === "/api/meta") return { current_fy: TEST_FY, pans: [], accounts: [] };
+      if (url.startsWith("/api/data-health")) return { scope: "Family", summary: { attention_count: 0 } };
+      if (url.startsWith("/api/holdings/summary")) return {};
+      if (url.startsWith("/api/holdings?") && url.includes("bucket=stocks")) {
+        return [holding(1, "Infosys")];
+      }
+      if (url.startsWith("/api/holdings?") && url.includes("bucket=mutual_funds")) {
+        mfCalls += 1;
+        if (mfCalls === 1) {
+          throw new Error("Simulated failure");
+        }
+        return retryMf.promise;
+      }
+      if (url.startsWith("/api/holdings")) return [];
+      if (url.startsWith("/api/lots")) return [];
+      if (url.startsWith("/api/events")) return [];
+      if (url.startsWith("/api/unmatched-sales")) return [];
+      if (url.startsWith("/api/overview")) return { net_worth: "100" };
+      if (url === "/api/data-mode") return { data_mode: "real", ledger_version: "v1" };
+      throw new Error(`Unhandled ${url}`);
+    });
+
+    const { result, rerender } = renderHook(
+      (props) => useLedgerData(props),
+      { initialProps: params({ tab: "holdings", selectedBucket: "stocks" }) }
+    );
+
+    await waitFor(() => expect(result.current.loadedTabs.holdings).toBe(true));
+
+    // Switch scope to MFs; first load fails.
+    rerender(params({ tab: "holdings", selectedBucket: "mutual_funds" }));
+    await waitFor(() => expect(result.current.tabError).toBe("Simulated failure"));
+    expect(result.current.loadedTabs.holdings).toBe(true);
+    expect(result.current.tabDataStaleForChoice).toBe(true);
+
+    // Click Try again (refreshData): Holdings must remain mounted (loadedTabs.holdings === true)
+    // while marked stale for the new scope so local sub-tab state (e.g. Open lots) is preserved.
+    act(() => {
+      void result.current.refreshData();
+    });
+    await waitFor(() => expect(mfCalls).toBe(2));
+    expect(result.current.loadedTabs.holdings).toBe(true);
+    expect(result.current.tabDataStaleForChoice).toBe(true);
+
+    await act(async () => {
+      retryMf.resolve([]);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(result.current.tabDataStaleForChoice).toBe(false));
+    expect(result.current.loadedTabs.holdings).toBe(true);
+    expect(result.current.tabError).toBeNull();
+  });
 });

@@ -1069,10 +1069,6 @@ export function useLedgerData({
     const activeKey = liveActiveKeyRef.current;
     const prevEpoch = epochRef.current;
     const prevEntry = activeKey ? cacheRef.current.get(activeKey) : undefined;
-    const loadedScopeMatches =
-      activeTab === "inbox" ||
-      activeTab === "settings" ||
-      loadedScopesRef.current[activeTab] === activeScope;
     const wasRetainedAtPrevEpoch = Boolean(
       retainedTabRef.current &&
         retainedTabRef.current.tab === activeTab &&
@@ -1081,8 +1077,13 @@ export function useLedgerData({
           activeTab === "settings" ||
           retainedTabRef.current.scope === activeScope)
     );
+    // Keep the currently active tab mounted across a refresh/retry when it already loaded at
+    // prevEpoch (even if its last loaded scope differs because a scope switch failed and the user
+    // clicked "Try again" — tabDataStaleForChoice still marks the old scope stale while preserving
+    // local page state like the Open lots sub-tab). Tabs only loaded at an older epoch (< prevEpoch)
+    // are never retained.
     const hadActiveData =
-      (loadedEpochsRef.current[activeTab] === prevEpoch && loadedScopeMatches) ||
+      loadedEpochsRef.current[activeTab] === prevEpoch ||
       Boolean(prevEntry && prevEntry.epoch === prevEpoch) ||
       wasRetainedAtPrevEpoch;
     // Only retain the tab that is both currently active and being refreshed from valid prevEpoch
