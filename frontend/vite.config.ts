@@ -2,6 +2,7 @@ import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { themeBoot } from "./theme-boot.plugin";
 
 const apiUrl = process.env.CHAVANNI_API_URL?.trim();
 const apiPort = process.env.CHAVANNI_API_PORT?.trim();
@@ -9,7 +10,7 @@ const apiTarget =
   apiUrl || (apiPort ? `http://127.0.0.1:${apiPort}` : "http://127.0.0.1:8765");
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), themeBoot()],
   build: {
     outDir: path.resolve(__dirname, "../src/chavanni/web/static"),
     emptyOutDir: true,

@@ -97,4 +97,4 @@ See [Tax rules](tax-rules.md) and [Tax examples](tax-examples.md).
 - **Connected apps & AI:** create, pause, and revoke scoped Bearer tokens (default 365-day expiry, optional PAN limits) for REST and MCP clients, configure opt-in CAS auto-apply, and copy local stdio client configuration.
 - **Extensions:** manage the built-in corporate-action proposer, bundled and custom broker recipes, and sandboxed WASM plugins.
 
-Appearance (light, dark, system) lives in the shell controls; see [Design language](design-language.md).
+**Appearance:** the Theme button in the top bar picks one of seven themes (Passbook, Graphite, Quartz, Glaze, Lime, Sodium, High contrast), and light, dark or system. The command palette has the same choices. The choice is kept in this browser; see [Design system](design-system.md#themes).

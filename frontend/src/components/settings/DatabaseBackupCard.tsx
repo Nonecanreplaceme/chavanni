@@ -1,8 +1,9 @@
-import { Check, Copy, RefreshCw, RotateCcw } from "lucide-react";
+import { Check, Copy, RefreshCw, RotateCcw } from "../ui/icons";
 import React, { useState } from "react";
 import type { components } from "../../api/schema";
 import { apiJson } from "../../lib/api";
 import { formatIst } from "../../lib/istDate";
+import { Button, Callout, Card } from "../ui";
 import { RestoreConfirmDialog } from "./RestoreConfirmDialog";
 
 type SettingsSummaryResponse = components["schemas"]["SettingsSummaryResponse"];
@@ -108,12 +109,14 @@ export const DatabaseBackupCard: React.FC<DatabaseBackupCardProps> = ({
   };
 
   return (
-    <div className="cv-card p-5 space-y-3 text-[13px]">
+    <Card className="p-5 space-y-3 text-base">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-[15px] font-semibold">Database &amp; Backups</h2>
-        <button
-          type="button"
+        <h2 className="text-lg font-semibold">Database &amp; Backups</h2>
+        <Button
+          variant="ghost"
+          size="sm"
           disabled={busy}
+          icon={<RefreshCw className={busy ? "animate-spin" : undefined} />}
           onClick={async () => {
             setBusy(true);
             setError(null);
@@ -127,33 +130,27 @@ export const DatabaseBackupCard: React.FC<DatabaseBackupCardProps> = ({
               setBusy(false);
             }
           }}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[12px] font-semibold hover:border-[var(--cv-accent)] disabled:opacity-50"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${busy ? "animate-spin" : ""}`} />
-          <span>Run backup now</span>
-        </button>
+          Run backup now
+        </Button>
       </div>
-      <div className="space-y-1 text-[12px] text-[var(--cv-ink-muted)]">
+      <div className="space-y-1 text-sm text-ink-muted">
         <div>
           Database file:{" "}
-          <span className="font-mono-code text-[var(--cv-ink)] break-all">{summary?.db_path}</span>
+          <span className="font-mono-code text-ink break-all">{summary?.db_path}</span>
         </div>
         <div>
           Database version {summary?.schema_version} · Size:{" "}
           {summary ? `${(summary.db_size_bytes / 1024).toFixed(1)} KB` : "—"}
         </div>
       </div>
-      {message && (
-        <div className="rounded-[2px] border border-[var(--cv-gain)]/45 bg-[var(--cv-gain-soft)] px-2.5 py-1.5 text-[12px] text-[var(--cv-gain)]">
-          {message}
-        </div>
-      )}
+      {message && <Callout tone="success">{message}</Callout>}
       {error && (
-        <div className="rounded-[2px] border border-[var(--cv-error)]/50 bg-[var(--cv-error-soft)] px-2.5 py-1.5 text-[12px] text-[var(--cv-error)] break-words">
+        <Callout tone="error" className="break-words">
           {error}
-        </div>
+        </Callout>
       )}
-      <div className="border border-[var(--cv-rule)] rounded-[2px] overflow-x-auto max-h-[260px]" tabIndex={0}>
+      <div className="border border-rule rounded-box overflow-x-auto max-h-[260px]" tabIndex={0}>
         <table className="cv-ledger-table min-w-[360px]">
           <thead>
             <tr>
@@ -166,44 +163,34 @@ export const DatabaseBackupCard: React.FC<DatabaseBackupCardProps> = ({
           <tbody>
             {backups.length === 0 ? (
               <tr>
-                <td colSpan={4} className="text-center py-4 text-[var(--cv-ink-muted)]">
+                <td colSpan={4} className="text-center py-4 text-ink-muted">
                   No backups created yet. Click &ldquo;Run backup now&rdquo; above.
                 </td>
               </tr>
             ) : (
               backups.map((b) => (
                 <tr key={`${b.kind}-${b.path ?? b.name}`}>
-                  <td className="font-mono-code text-[11.5px] break-all">
+                  <td className="font-mono-code text-sm break-all">
                     <div>
                       <span>{b.name}</span>
                       {b.verified === false && (
-                        <span className="ml-1.5 text-[10.5px] font-sans font-semibold text-[var(--cv-warning)]">
+                        <span className="ml-1.5 text-xs font-sans font-semibold text-warning">
                           unverified
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] font-sans text-[var(--cv-ink-muted)]">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-sans text-ink-muted">
                       <span className="whitespace-nowrap">{formatIst(b.modified_at)}</span>
                       {showCliCommands && b.restore_command && (
-                        <button
-                          type="button"
+                        <Button
+                          variant="link"
+                          size="sm"
                           onClick={() => copyValue("command", b.restore_command!)}
-                          className="inline-flex items-center gap-0.5 whitespace-nowrap text-[var(--cv-accent)] hover:underline"
                           title={b.restore_command}
+                          icon={copiedPath === b.restore_command ? <Check /> : <Copy />}
                         >
-                          {copiedState?.kind === "command" &&
-                          copiedState.value === b.restore_command ? (
-                            <Check className="w-3 h-3" />
-                          ) : (
-                            <Copy className="w-3 h-3" />
-                          )}
-                          <span>
-                            {copiedState?.kind === "command" &&
-                            copiedState.value === b.restore_command
-                              ? "Copied"
-                              : "Copy restore command"}
-                          </span>
-                        </button>
+                          {copiedState?.kind === "command" && copiedState.value === b.restore_command ? "Copied" : "Copy restore command"}
+                        </Button>
                       )}
                     </div>
                   </td>
@@ -212,43 +199,33 @@ export const DatabaseBackupCard: React.FC<DatabaseBackupCardProps> = ({
                   <td className="whitespace-nowrap">
                     <div className="inline-flex items-center gap-1.5">
                       {b.path && (
-                        <button
-                          type="button"
+                        <Button
+                          size="sm"
                           title={b.path}
                           aria-label={`Copy path for ${b.name}`}
                           onClick={() => copyValue("path", b.path!)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[11.5px] font-semibold hover:border-[var(--cv-accent)]"
+                          icon={copiedState?.kind === "path" && copiedState.value === b.path ? <Check /> : <Copy />}
                         >
-                          {copiedState?.kind === "path" && copiedState.value === b.path ? (
-                            <Check className="w-3 h-3 text-[var(--cv-gain)]" />
-                          ) : (
-                            <Copy className="w-3 h-3" />
-                          )}
-                          <span>
-                            {copiedState?.kind === "path" && copiedState.value === b.path
-                              ? "Copied"
-                              : "Copy path"}
-                          </span>
-                        </button>
+                          {copiedState?.kind === "path" && copiedState.value === b.path ? "Copied" : "Copy path"}
+                        </Button>
                       )}
-                      {b.verified !== false ? (
-                        <button
-                          type="button"
-                          disabled={sampleMode || restoreBusy}
-                          title={sampleMode ? "Not available in sample mode" : `Restore ${b.name}`}
-                          aria-label={`Restore ${b.name}`}
-                          onClick={() => {
-                            setRestoreError(null);
-                            setRestoreTarget(b);
-                          }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[11.5px] font-semibold hover:border-[var(--cv-accent)] disabled:opacity-50"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                          <span>Restore</span>
-                        </button>
-                      ) : !b.path ? (
-                        <span className="text-[11px] text-[var(--cv-ink-muted)]">—</span>
-                      ) : null}
+                    {b.verified !== false ? (
+                      <Button
+                        size="sm"
+                        icon={<RotateCcw />}
+                        disabled={sampleMode || restoreBusy}
+                        title={sampleMode ? "Not available in sample mode" : `Restore ${b.name}`}
+                        aria-label={`Restore ${b.name}`}
+                        onClick={() => {
+                          setRestoreError(null);
+                          setRestoreTarget(b);
+                        }}
+                      >
+                        Restore
+                      </Button>
+                    ) : !b.path ? (
+                      <span className="text-xs text-ink-muted">—</span>
+                    ) : null}
                     </div>
                   </td>
                 </tr>
@@ -258,16 +235,16 @@ export const DatabaseBackupCard: React.FC<DatabaseBackupCardProps> = ({
         </table>
       </div>
       {sampleMode && backups.length > 0 && (
-        <p className="text-[11.5px] text-[var(--cv-ink-muted)]">
+        <p className="text-sm text-ink-muted">
           In-app restore is disabled in sample mode. Leave sample mode to restore a real backup.
         </p>
       )}
-      <div className="space-y-1 text-[11.5px] text-[var(--cv-ink-muted)] leading-relaxed">
+      <div className="space-y-1 text-sm text-ink-muted leading-relaxed">
         {showCliCommands ? (
           <p>
-            Click <strong className="text-[var(--cv-ink)]">Restore</strong> on any verified copy
+            Click <strong className="text-ink">Restore</strong> on any verified copy
             above, or restore from a shell after stopping the app:{" "}
-            <span className="font-mono-code text-[var(--cv-ink)]">
+            <span className="font-mono-code text-ink">
               uv run chavanni restore &lt;file&gt;
             </span>
             . In Docker use{" "}
@@ -281,14 +258,14 @@ export const DatabaseBackupCard: React.FC<DatabaseBackupCardProps> = ({
           </p>
         ) : (
           <p>
-            Click <strong className="text-[var(--cv-ink)]">Restore</strong> on any verified copy
+            Click <strong className="text-ink">Restore</strong> on any verified copy
             above to roll back. Before replacing anything, Chavanni saves your current data under{" "}
             <span className="font-mono-code">backups/pre-restore/</span> so you can undo the
             restore if needed.
           </p>
         )}
-        <p className="rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface-sunken)] px-2.5 py-2">
-          <span className="font-semibold text-[var(--cv-ink)]">What each copy leaves out: </span>
+        <p className="rounded-box border border-rule bg-surface-sunken px-2.5 py-2">
+          <span className="font-semibold text-ink">What each copy leaves out: </span>
           daily, monthly and unencrypted second-folder copies are database copies only. They do not include
           the master key (so saved CAS passwords do not work from them),{" "}
           <span className="font-mono-code">config.toml</span> or the raw statements under{" "}
@@ -299,7 +276,7 @@ export const DatabaseBackupCard: React.FC<DatabaseBackupCardProps> = ({
           .filter((k) => (showCliCommands ? KIND_NOTES_WEB[k] : KIND_NOTES_START[k]))
           .map((k) => (
             <p key={k}>
-              <span className="font-semibold text-[var(--cv-ink)]">{KIND_LABELS[k]}: </span>
+              <span className="font-semibold text-ink">{KIND_LABELS[k]}: </span>
               {showCliCommands ? KIND_NOTES_WEB[k] : KIND_NOTES_START[k]}
             </p>
           ))}
@@ -330,6 +307,6 @@ export const DatabaseBackupCard: React.FC<DatabaseBackupCardProps> = ({
           setRestoreError(null);
         }}
       />
-    </div>
+    </Card>
   );
 };

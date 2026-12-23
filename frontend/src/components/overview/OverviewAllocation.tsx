@@ -6,8 +6,14 @@ import { loadECharts } from "../../charts/echartsLoader";
 import { LedgerChart } from "../../charts/LedgerChart";
 import { readChartTokens } from "../../charts/theme";
 import { Money } from "../money/Money";
-import { fmtCompactInr, overviewPalette } from "../../lib/overview";
+import { fmtCompactInr, chartSwatches } from "../../lib/overview";
 import { buildSectorBarOption } from "../../lib/overviewCharts";
+import { Button, Card, SegmentedControl } from "../ui";
+
+const BREAKDOWN_ITEMS = [
+  { value: "cap", label: "Market Cap" },
+  { value: "sector", label: "Top Sectors" },
+] as const;
 
 type OverviewResponse = components["schemas"]["OverviewResponse"];
 
@@ -98,7 +104,6 @@ export const OverviewAllocation: React.FC<{
     () => getMarketCapEmptyState(data, capMix, privacy),
     [data, capMix, privacy]
   );
-  const assetPalette = overviewPalette();
   const sectorBarOption = useMemo(
     () => buildSectorBarOption(sectorMix, privacy),
     [sectorMix, privacy]
@@ -146,6 +151,7 @@ export const OverviewAllocation: React.FC<{
         const tokens = readChartTokens();
         chart.setOption({
           color: tokens.palette,
+          textStyle: { fontFamily: tokens.font },
           tooltip: {
             trigger: "item",
             backgroundColor: tokens.surfaceRaised,
@@ -184,26 +190,26 @@ export const OverviewAllocation: React.FC<{
   return (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Asset Mix with Center Callout & Full Tabular Legend */}
-            <section className="cv-card p-4 flex flex-col justify-between">
+            <Card as="section" className="p-4 flex flex-col justify-between">
               <div className="flex items-center justify-between gap-2 mb-3">
                 <div>
-                  <h3 className="text-[13px] font-semibold tracking-tight">Asset Mix</h3>
-                  <p className="text-[11px] text-[var(--cv-ink-muted)]">
+                  <h3 className="text-base font-semibold tracking-tight">Asset Mix</h3>
+                  <p className="text-xs text-ink-muted">
                     Across {assetMix.length} asset {assetMix.length === 1 ? "class" : "classes"}
                   </p>
                 </div>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="sm"
                   aria-pressed={assetShowTable}
                   onClick={() => setAssetShowTable((v) => !v)}
-                  className="text-[11px] font-semibold px-2.5 py-1 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)] text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]"
                 >
                   {assetShowTable ? `Chart (${assetMix.length})` : "Show as table"}
-                </button>
+                </Button>
               </div>
 
               {assetShowTable ? (
-                <div className="overflow-auto max-h-[240px] border border-[var(--cv-rule)] rounded-[2px]" tabIndex={0}>
+                <div className="overflow-auto max-h-[240px] border border-rule rounded-box" tabIndex={0}>
                   <table className="cv-ledger-table cv-ledger-table-compact">
                     <thead>
                       <tr>
@@ -231,28 +237,27 @@ export const OverviewAllocation: React.FC<{
                     <div className="relative h-[164px] w-full flex items-center justify-center">
                       <div ref={donutRef} className="w-full h-full" />
                       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-2">
-                        <span className="text-[10px] uppercase tracking-wider text-[var(--cv-ink-muted)] font-semibold">
+                        <span className="text-2xs label-case tracking-wider text-ink-muted font-semibold">
                           Total
                         </span>
-                        <span className="text-[12px] font-semibold text-[var(--cv-ink)]">
+                        <span className="text-sm font-semibold text-ink">
                           {data.net_worth !== null ? fmtCompactInr(Number(data.net_worth), privacy) : "—"}
                         </span>
                       </div>
                     </div>
                     <div className="space-y-2 min-w-0">
                       {assetMix.map((s, idx) => (
-                        <div key={s.label} className="flex items-center justify-between gap-2 text-[12px] min-w-0">
+                        <div key={s.label} className="flex items-center justify-between gap-2 text-sm min-w-0">
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span
-                              className="w-2 h-2 rounded-full shrink-0"
-                              style={{ backgroundColor: assetPalette[idx % assetPalette.length] }}
+                              className={`w-2 h-2 rounded-full shrink-0 ${chartSwatches[idx % chartSwatches.length]}`}
                             />
-                            <span className="truncate text-[var(--cv-ink)]" title={s.label}>
+                            <span className="truncate text-ink" title={s.label}>
                               {s.label}
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="text-[var(--cv-ink-muted)] font-mono-code text-[11px] hidden min-[1520px]:inline">
+                            <span className="text-ink-muted font-mono-figure text-xs hidden min-[1520px]:inline">
                               {fmtCompactInr(Number(s.value), privacy)}
                             </span>
                             <span className="font-semibold w-10 text-right">{s.pct}%</span>
@@ -264,21 +269,17 @@ export const OverviewAllocation: React.FC<{
                   {assetChartError && (
                     <div
                       role="alert"
-                      className="mt-2 flex flex-wrap items-center justify-center gap-2 text-[12px] text-[var(--cv-ink-muted)]"
+                      className="mt-2 flex flex-wrap items-center justify-center gap-2 text-sm text-ink-muted"
                     >
                       <span>This chart could not be loaded.</span>
-                      <button
-                        type="button"
-                        onClick={() => window.location.reload()}
-                        className="px-3 py-1 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[12px] font-semibold text-[var(--cv-ink)]"
-                      >
+                      <Button size="sm" onClick={() => window.location.reload()}>
                         Reload page
-                      </button>
+                      </Button>
                     </div>
                   )}
                 </>
               )}
-            </section>
+            </Card>
 
             {/* Market Cap Proportional Strip OR Sector Horizontal Bars */}
             {breakdownMode === "sector" ? (
@@ -292,24 +293,13 @@ export const OverviewAllocation: React.FC<{
                 buildOption={sectorBarOption}
                 emptyMessage="No equity sector data in this scope yet. Run Sync feeds or MF Monthly Holdings to populate sectors."
                 headerExtra={
-                  <div className="inline-flex items-center border border-[var(--cv-rule)] rounded-[2px] bg-[var(--cv-surface)] p-0.5 text-[11px]">
-                    <button
-                      type="button"
-                      aria-pressed={false}
-                      onClick={() => setBreakdownMode("cap")}
-                      className="px-2 py-0.5 rounded-[2px] text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]"
-                    >
-                      Market Cap
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={true}
-                      onClick={() => setBreakdownMode("sector")}
-                      className="px-2 py-0.5 rounded-[2px] bg-[var(--cv-accent)] text-[var(--cv-accent-ink)] font-semibold"
-                    >
-                      Top Sectors
-                    </button>
-                  </div>
+                  <SegmentedControl
+                    label="Equity breakdown"
+                    size="sm"
+                    value={breakdownMode}
+                    onValueChange={setBreakdownMode}
+                    items={BREAKDOWN_ITEMS}
+                  />
                 }
                 tableHeaders={["Sector", "Value (₹)", "Share"]}
                 tableRows={sectorMix.map((s) => [
@@ -319,43 +309,32 @@ export const OverviewAllocation: React.FC<{
                 ])}
               />
             ) : (
-              <section className="cv-card p-4 flex flex-col justify-between">
+              <Card as="section" className="p-4 flex flex-col justify-between">
                 <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
                   <div>
-                    <h3 className="text-[13px] font-semibold tracking-tight">
+                    <h3 className="text-base font-semibold tracking-tight">
                       Equity Market Cap Mix
                     </h3>
-                    <p className="text-[11px] text-[var(--cv-ink-muted)]">
+                    <p className="text-xs text-ink-muted">
                       Direct stocks &amp; equity funds
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <div className="inline-flex items-center border border-[var(--cv-rule)] rounded-[2px] bg-[var(--cv-surface)] p-0.5 text-[11px]">
-                      <button
-                        type="button"
-                        aria-pressed={true}
-                        onClick={() => setBreakdownMode("cap")}
-                        className="px-2 py-0.5 rounded-[2px] bg-[var(--cv-accent)] text-[var(--cv-accent-ink)] font-semibold"
-                      >
-                        Market Cap
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={false}
-                        onClick={() => setBreakdownMode("sector")}
-                        className="px-2 py-0.5 rounded-[2px] text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]"
-                      >
-                        Top Sectors
-                      </button>
-                    </div>
-                    <button
-                      type="button"
+                    <SegmentedControl
+                      label="Equity breakdown"
+                      size="sm"
+                      value={breakdownMode}
+                      onValueChange={setBreakdownMode}
+                      items={BREAKDOWN_ITEMS}
+                    />
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       aria-pressed={capShowTable}
                       onClick={() => setCapShowTable((v) => !v)}
-                      className="text-[11px] font-semibold px-2.5 py-1 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)] text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]"
                     >
                       {capShowTable ? `Visual (${capMix.length})` : "Show as table"}
-                    </button>
+                    </Button>
                   </div>
                 </div>
 
@@ -394,35 +373,33 @@ export const OverviewAllocation: React.FC<{
                 ) : (
                   <div className="space-y-4 my-auto">
                     {/* Proportional Stacked Bar */}
-                    <div className="h-4 w-full rounded-full overflow-hidden flex bg-[var(--cv-surface-sunken)] border border-[var(--cv-rule)]">
+                    <div className="h-4 w-full rounded-full overflow-hidden flex bg-surface-track border border-rule">
                       {capMix.map((s, idx) => (
                         <div
                           key={s.label}
                           title={`${s.label}: ${s.pct}%`}
                           style={{
                             width: `${Math.max(2, Number(s.pct))}%`,
-                            backgroundColor: assetPalette[idx % assetPalette.length],
                           }}
-                          className="h-full border-r border-[var(--cv-surface-raised)] last:border-r-0"
+                          className={`h-full border-r border-surface-raised last:border-r-0 ${chartSwatches[idx % chartSwatches.length]}`}
                         />
                       ))}
                     </div>
 
-                    <div className="divide-y divide-[var(--cv-rule)]">
+                    <div className="divide-y divide-rule">
                       {capMix.map((s, idx) => (
                         <div
                           key={s.label}
-                          className="py-2 flex items-center justify-between gap-2 text-[13px]"
+                          className="py-2 flex items-center justify-between gap-2 text-base"
                         >
                           <div className="flex items-center gap-2">
                             <span
-                              className="w-2.5 h-2.5 rounded-full shrink-0"
-                              style={{ backgroundColor: assetPalette[idx % assetPalette.length] }}
+                              className={`w-2.5 h-2.5 rounded-full shrink-0 ${chartSwatches[idx % chartSwatches.length]}`}
                             />
                             <span className="font-semibold">{s.label}</span>
                           </div>
                           <div className="flex items-center gap-3">
-                            <span className="text-[12px] text-[var(--cv-ink-muted)] font-mono-code">
+                            <span className="text-sm text-ink-muted font-mono-figure">
                               {fmtCompactInr(Number(s.value), privacy)}
                             </span>
                             <span className="font-semibold w-12 text-right">{s.pct}%</span>
@@ -432,7 +409,7 @@ export const OverviewAllocation: React.FC<{
                     </div>
                   </div>
                 )}
-              </section>
+              </Card>
             )}
           </div>
   );

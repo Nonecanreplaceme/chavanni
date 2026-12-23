@@ -31,19 +31,12 @@ async function openApp(page: Page, path: string): Promise<void> {
 }
 
 async function ensureTheme(page: Page, theme: "light" | "dark"): Promise<void> {
-  const button = page.getByRole("button", { name: /^Theme:/ });
-  for (let i = 0; i < 6; i += 1) {
-    const info = await page.evaluate(() => ({
-      resolved: document.documentElement.getAttribute("data-theme"),
-      mode: document.querySelector('button[aria-label^="Theme:"]')?.getAttribute("aria-label") || "",
-    }));
-    if (info.resolved === theme) return;
-    await button.click();
-    await expect(button).not.toHaveAttribute("aria-label", info.mode);
-    await page.evaluate(
-      () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-    );
-  }
+  const resolved = () => page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+  if ((await resolved()) === theme) return;
+  await page.getByRole("button", { name: /^Theme:/ }).click();
+  await page.getByRole("button", { name: theme === "light" ? "Light" : "Dark", exact: true }).click();
+  await expect.poll(resolved).toBe(theme);
+  await page.keyboard.press("Escape");
 }
 
 async function prepareTaxPerson(page: Page): Promise<void> {
@@ -524,7 +517,7 @@ test("theme tokens and chart colours stay readable in light and dark", async ({ 
           ratio: ratio(token(`--cv-chart-${n}`), raised),
         })),
         warning: ratio(token("--cv-warning"), token("--cv-warning-soft")),
-        gold: ratio(token("--cv-gold"), token("--cv-gold-soft")),
+        highlight: ratio(token("--cv-highlight"), token("--cv-highlight-soft")),
         muted: ratio(token("--cv-ink-muted"), raised),
       };
     });
@@ -532,7 +525,7 @@ test("theme tokens and chart colours stay readable in light and dark", async ({ 
       if (c.ratio < 3) failures.push(`${theme} ${c.token} contrast ${c.ratio.toFixed(2)} < 3`);
     }
     if (results.warning < 4.5) failures.push(`${theme} warning contrast ${results.warning.toFixed(2)} < 4.5`);
-    if (results.gold < 4.5) failures.push(`${theme} gold contrast ${results.gold.toFixed(2)} < 4.5`);
+    if (results.highlight < 4.5) failures.push(`${theme} highlight contrast ${results.highlight.toFixed(2)} < 4.5`);
     if (results.muted < 4.5) failures.push(`${theme} muted contrast ${results.muted.toFixed(2)} < 4.5`);
   }
   expect(failures, failures.join("\n")).toEqual([]);

@@ -10,7 +10,7 @@ import {
   Trash2,
   Upload,
   X,
-} from "lucide-react";
+} from "../ui/icons";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
@@ -18,6 +18,7 @@ import { apiJson, dataModeHeaders } from "../../lib/api";
 import { ToggleSwitch } from "../common/ToggleSwitch";
 import { PluginCardView } from "../overview/OverviewPluginCards";
 import { BrokerRecipesCard } from "./BrokerRecipesCard";
+import { Badge, Button, Callout, Card, Checkbox, Dialog, IconButton, Input, NativeSelect } from "../ui";
 
 type SettingsSummaryResponse = components["schemas"]["SettingsSummaryResponse"];
 type PreferencesUpdateResponse = components["schemas"]["PreferencesUpdateResponse"];
@@ -427,14 +428,14 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
   return (
     <div className="space-y-5">
       {/* 1. Global WASM Plugin Kill Switch */}
-      <div className="cv-card p-5 space-y-3">
+      <Card className="p-5 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1 max-w-2xl">
             <div className="flex items-center gap-2">
-              <Shield className="w-4 h-4 text-[var(--cv-accent)]" aria-hidden="true" />
-              <h2 className="text-[15px] font-semibold">Sandboxed WASM plugins</h2>
+              <Shield className="w-4 h-4 text-accent" aria-hidden="true" />
+              <h2 className="text-md font-semibold">Sandboxed WASM plugins</h2>
             </div>
-            <p className="text-[12.5px] text-[var(--cv-ink-muted)] leading-relaxed">
+            <p className="text-sm text-ink-muted leading-relaxed">
               Plugins run offline inside an isolated WebAssembly sandbox with no network,
               filesystem, or secret access. Every plugin starts switched off — preview it on
               sample data before enabling.{" "}
@@ -462,10 +463,10 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
         {!pluginsEnabled && (
           <div
             data-testid="plugins-global-off-banner"
-            className="flex items-start gap-2 p-3 rounded-[2px] border border-[var(--cv-warning)]/60 bg-[var(--cv-warning-soft)] text-[12.5px] text-[var(--cv-ink)]"
+            className="flex items-start gap-2 p-3 rounded-box border border-warning/60 bg-warning-soft text-sm text-ink"
           >
             <AlertTriangle
-              className="w-4 h-4 text-[var(--cv-warning)] shrink-0 mt-0.5"
+              className="w-4 h-4 text-warning shrink-0 mt-0.5"
               aria-hidden="true"
             />
             <span>
@@ -474,12 +475,12 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
             </span>
           </div>
         )}
-      </div>
+      </Card>
 
       {/* 2. Sandboxed Plugins List + Local .zip Upload */}
       <section className="space-y-3" aria-label="Installed WASM plugins">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-[13.5px] font-semibold text-[var(--cv-ink)]">
+          <h3 className="text-md font-semibold text-ink">
             Available plugins
           </h3>
           <div className="flex items-center gap-2">
@@ -494,22 +495,20 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                 if (file) void handleUploadZip(file);
               }}
             />
-            <button
-              type="button"
+            <Button
+              icon={<Upload />}
               disabled={uploading}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[12.5px] font-semibold hover:border-[var(--cv-accent)] disabled:opacity-50"
             >
-              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{uploading ? "Installing…" : "Install local plugin (.zip)"}</span>
-            </button>
+              {uploading ? "Installing…" : "Install local plugin (.zip)"}
+            </Button>
           </div>
         </div>
 
         {loadingPlugins ? (
-          <div className="cv-card p-5 text-[12.5px] text-[var(--cv-ink-muted)]">
+          <Card className="p-5 text-sm text-ink-muted">
             Loading plugins…
-          </div>
+          </Card>
         ) : (
           <div className="space-y-3">
             {plugins.map((plugin) => {
@@ -519,49 +518,41 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
               const draft = settingsDraft[plugin.id] ?? {};
 
               return (
-                <div
+                <Card
                   key={plugin.id}
                   data-testid={`plugin-row-${plugin.id}`}
-                  className="cv-card p-5 space-y-3"
+                  className="p-5 space-y-3"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="space-y-1 max-w-2xl">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h4 className="text-[14.5px] font-semibold text-[var(--cv-ink)]">
+                        <h4 className="text-[14.5px] font-semibold text-ink">
                           {plugin.name}
                         </h4>
-                        <span className="text-[11.5px] font-mono-code text-[var(--cv-ink-muted)]">
+                        <span className="text-xs font-mono-code text-ink-muted">
                           v{plugin.version}
                         </span>
                         {plugin.source === "bundled" ? (
-                          <span className="px-1.5 py-0.5 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface-sunken)] text-[10.5px] font-semibold text-[var(--cv-ink-muted)]">
+                          <Badge>
                             Bundled
-                          </span>
+                          </Badge>
                         ) : (
-                          <span className="px-1.5 py-0.5 rounded-[2px] border border-[var(--cv-warning)]/60 bg-[var(--cv-warning-soft)] text-[10.5px] font-semibold text-[var(--cv-warning)]">
+                          <Badge tone="warning">
                             Unverified
-                          </span>
+                          </Badge>
                         )}
-                        <span
-                          className={`px-1.5 py-0.5 rounded-[2px] border text-[10.5px] font-semibold ${
-                            plugin.status === "active"
-                              ? "border-[var(--cv-gain)]/50 bg-[var(--cv-gain-soft)] text-[var(--cv-gain)]"
-                              : plugin.status === "paused"
-                              ? "border-[var(--cv-warning)]/60 bg-[var(--cv-warning-soft)] text-[var(--cv-warning)]"
-                              : "border-[var(--cv-rule)] bg-[var(--cv-surface)] text-[var(--cv-ink-muted)]"
-                          }`}
-                        >
+                        <Badge tone={plugin.status === "active" ? "gain" : plugin.status === "paused" ? "warning" : "neutral"}>
                           {plugin.status === "active"
                             ? "Active"
                             : plugin.status === "paused"
                             ? "Paused"
                             : "Off"}
-                        </span>
+                        </Badge>
                       </div>
-                      <p className="text-[12.5px] text-[var(--cv-ink-muted)] leading-relaxed">
+                      <p className="text-sm text-ink-muted leading-relaxed">
                         {plugin.description}
                       </p>
-                      <ul className="pt-1 space-y-0.5 text-[11.5px] text-[var(--cv-ink-muted)] list-disc pl-4">
+                      <ul className="pt-1 space-y-0.5 text-xs text-ink-muted list-disc pl-4">
                         {plugin.permissions_summary.map((line, idx) => (
                           <li key={idx}>{line}</li>
                         ))}
@@ -580,9 +571,9 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                   </div>
 
                   {plugin.status === "paused" && plugin.pause_reason && (
-                    <div className="flex items-start gap-2 p-2.5 rounded-[2px] border border-[var(--cv-warning)]/60 bg-[var(--cv-warning-soft)] text-[12px] text-[var(--cv-ink)]">
+                    <div className="flex items-start gap-2 p-2.5 rounded-box border border-warning/60 bg-warning-soft text-sm text-ink">
                       <AlertTriangle
-                        className="w-3.5 h-3.5 text-[var(--cv-warning)] shrink-0 mt-0.5"
+                        className="w-3.5 h-3.5 text-warning shrink-0 mt-0.5"
                         aria-hidden="true"
                       />
                       <span>
@@ -594,41 +585,38 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                   )}
 
                   <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <button
-                      type="button"
+                    <Button
+                      size="sm"
+                      icon={<Eye />}
                       disabled={isBusy}
                       onClick={() => void runPreview(plugin, "preview")}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[12px] font-semibold hover:border-[var(--cv-accent)] disabled:opacity-50"
                     >
-                      <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Preview on sample data</span>
-                    </button>
+                      Preview on sample data
+                    </Button>
 
                     {plugin.enabled && (
-                      <button
-                        type="button"
+                      <Button
+                        size="sm"
+                        icon={<Play />}
                         disabled={isBusy || !pluginsEnabled}
                         onClick={() => void handleRunNow(plugin)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[12px] font-semibold hover:border-[var(--cv-accent)] disabled:opacity-50"
                       >
-                        <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>
+
                           {isBusy
                             ? "Running…"
                             : plugin.status === "paused"
                             ? "Resume & run"
                             : "Run now"}
-                        </span>
-                      </button>
+                        
+</Button>
                     )}
 
                     {plugin.settings_schema.length > 0 && (
-                      <button
-                        type="button"
+                      <Button
+                        size="sm"
                         onClick={() =>
                           setOpenSettingsId(settingsOpen ? null : plugin.id)
                         }
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)] text-[12px] font-semibold hover:border-[var(--cv-accent)]"
                       >
                         <Sliders className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Settings</span>
@@ -637,13 +625,12 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                         ) : (
                           <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
                         )}
-                      </button>
+                      </Button>
                     )}
 
-                    <button
-                      type="button"
+                    <Button
+                      size="sm"
                       onClick={() => setOpenLogsId(logsOpen ? null : plugin.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)] text-[12px] text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]"
                     >
                       <span>Last run &amp; logs</span>
                       {logsOpen ? (
@@ -651,25 +638,26 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                       ) : (
                         <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
                       )}
-                    </button>
+                    </Button>
 
                     {plugin.source === "unverified" && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="danger-quiet"
+                        size="sm"
+                        icon={<Trash2 />}
+                        className="ml-auto"
                         disabled={isBusy}
                         onClick={() => void handleRemovePlugin(plugin)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[2px] border border-[var(--cv-error)]/40 text-[12px] font-semibold text-[var(--cv-error)] hover:bg-[var(--cv-error-soft)] disabled:opacity-50 ml-auto"
                       >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Remove</span>
-                      </button>
+                        Remove
+                      </Button>
                     )}
                   </div>
 
                   {settingsOpen && plugin.settings_schema.length > 0 && (
                     <div
                       data-testid={`plugin-settings-${plugin.id}`}
-                      className="p-4 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)] space-y-3"
+                      className="p-4 rounded-box border border-rule bg-surface space-y-3"
                     >
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {plugin.settings_schema.map((spec) => {
@@ -679,27 +667,25 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                             <div key={spec.key} className="space-y-1">
                               <label
                                 htmlFor={inputId}
-                                className="block text-[12px] font-semibold text-[var(--cv-ink)]"
+                                className="block text-sm font-semibold text-ink"
                               >
                                 {spec.label}
                               </label>
                               {spec.type === "boolean" ? (
-                                <input
+                                <Checkbox
                                   id={inputId}
-                                  type="checkbox"
                                   checked={Boolean(val)}
-                                  onChange={(e) =>
+                                  onCheckedChange={(checked) =>
                                     setSettingsDraft((prev) => ({
                                       ...prev,
                                       [plugin.id]: {
                                         ...(prev[plugin.id] ?? {}),
-                                        [spec.key]: e.target.checked,
+                                        [spec.key]: checked,
                                       },
-                                    }))
-                                  }
+                                    }))}
                                 />
                               ) : spec.type === "select" ? (
-                                <select
+                                <NativeSelect
                                   id={inputId}
                                   value={String(val)}
                                   onChange={(e) =>
@@ -711,16 +697,15 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                                       },
                                     }))
                                   }
-                                  className="w-full px-2.5 py-1.5 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface-raised)] text-[12.5px]"
                                 >
                                   {(spec.options ?? []).map((opt) => (
                                     <option key={opt} value={opt}>
                                       {opt}
                                     </option>
                                   ))}
-                                </select>
+                                </NativeSelect>
                               ) : (
-                                <input
+                                <Input
                                   id={inputId}
                                   type={spec.type === "string" ? "text" : "number"}
                                   step={spec.type === "decimal" ? "any" : "1"}
@@ -742,11 +727,10 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                                       },
                                     }))
                                   }
-                                  className="w-full px-2.5 py-1.5 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface-raised)] text-[12.5px]"
                                 />
                               )}
                               {spec.help && (
-                                <p className="text-[11px] text-[var(--cv-ink-muted)]">
+                                <p className="text-xs text-ink-muted">
                                   {spec.help}
                                 </p>
                               )}
@@ -755,31 +739,30 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                         })}
                       </div>
                       <div className="flex justify-end">
-                        <button
-                          type="button"
+                        <Button
+                          variant="primary"
                           disabled={isBusy}
                           onClick={() => void handleSaveSettings(plugin)}
-                          className="px-3 py-1.5 rounded-[2px] bg-[var(--cv-accent)] hover:bg-[var(--cv-accent-hover)] text-[var(--cv-accent-ink)] text-[12.5px] font-semibold disabled:opacity-50"
                         >
                           {isBusy ? "Saving…" : "Save settings"}
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   )}
 
                   {logsOpen && (
-                    <div className="p-3 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)] text-[12px] space-y-2">
-                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[var(--cv-ink-muted)]">
+                    <div className="p-3 rounded-box border border-rule bg-surface text-sm space-y-2">
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-ink-muted">
                         <span>
                           Last run:{" "}
-                          <strong className="text-[var(--cv-ink)]">
+                          <strong className="text-ink">
                             {plugin.last_run_at ?? "Never"}
                           </strong>
                         </span>
                         {plugin.last_run_duration_ms != null && (
                           <span>
                             Duration:{" "}
-                            <strong className="text-[var(--cv-ink)]">
+                            <strong className="text-ink">
                               {plugin.last_run_duration_ms} ms
                             </strong>
                           </span>
@@ -787,29 +770,29 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                         {plugin.last_run_fuel != null && (
                           <span>
                             Fuel:{" "}
-                            <strong className="text-[var(--cv-ink)]">
+                            <strong className="text-ink">
                               {plugin.last_run_fuel.toLocaleString()}
                             </strong>
                           </span>
                         )}
                       </div>
                       {plugin.last_error && (
-                        <div className="text-[var(--cv-error)] font-mono-code text-[11.5px]">
+                        <div className="text-error font-mono-code text-xs">
                           Error: {plugin.last_error}
                         </div>
                       )}
                       {plugin.last_logs && plugin.last_logs.length > 0 ? (
-                        <pre className="p-2 rounded-[2px] bg-[var(--cv-surface-sunken)] text-[11px] font-mono-code overflow-x-auto whitespace-pre-wrap">
+                        <pre className="p-2 rounded-box bg-surface-sunken text-xs font-mono-code overflow-x-auto whitespace-pre-wrap">
                           {plugin.last_logs.join("\n")}
                         </pre>
                       ) : (
-                        <div className="text-[11.5px] text-[var(--cv-ink-muted)]">
+                        <div className="text-xs text-ink-muted">
                           No logs recorded yet.
                         </div>
                       )}
                     </div>
                   )}
-                </div>
+                </Card>
               );
             })}
           </div>
@@ -817,17 +800,17 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
       </section>
 
       {/* 3. Built-in Extensions (Corporate-action proposer) */}
-      <div className="cv-card p-5 space-y-4">
+      <Card className="p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1 max-w-2xl">
             <div className="flex items-center gap-2">
-              <Puzzle className="w-4 h-4 text-[var(--cv-accent)]" aria-hidden="true" />
-              <h2 className="text-[15px] font-semibold">Corporate-action proposer</h2>
-              <span className="px-1.5 py-0.5 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface-sunken)] text-[10.5px] font-semibold text-[var(--cv-ink-muted)]">
+              <Puzzle className="w-4 h-4 text-accent" aria-hidden="true" />
+              <h2 className="text-md font-semibold">Corporate-action proposer</h2>
+              <Badge>
                 Built-in
-              </span>
+              </Badge>
             </div>
-            <p className="text-[12.5px] text-[var(--cv-ink-muted)] leading-relaxed">
+            <p className="text-sm text-ink-muted leading-relaxed">
               Reads downloaded NSE corporate-action files and BSE-only bhavcopy data to propose
               splits, bonuses, ISIN changes, and &ldquo;Needs details&rdquo; notices in{" "}
               <strong>Inbox → Review</strong>. Every proposal waits for your approval and never
@@ -860,10 +843,10 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
         {coverage && (
           <div
             data-testid="ca-coverage-summary"
-            className="p-3 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)] text-[12.5px] space-y-1"
+            className="p-3 rounded-box border border-rule bg-surface text-sm space-y-1"
           >
-            <div className="font-semibold text-[var(--cv-ink)]">{coverage.summary_text}</div>
-            <div className="text-[11.5px] text-[var(--cv-ink-muted)]">
+            <div className="font-semibold text-ink">{coverage.summary_text}</div>
+            <div className="text-xs text-ink-muted">
               Core exchange data sync is{" "}
               <strong>{coverage.sync_enabled ? "enabled" : "off"}</strong> in{" "}
               <strong>Settings → Sync &amp; Backups</strong>.
@@ -872,8 +855,8 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
         )}
 
         <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
+          <Button
+            icon={<Play />}
             disabled={proposerBusy || sampleMode || !proposerEnabled}
             title={
               sampleMode
@@ -900,71 +883,81 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                 setProposerBusy(false);
               }
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[12.5px] font-semibold hover:border-[var(--cv-accent)] disabled:opacity-50"
           >
-            <Play className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{proposerBusy ? "Running…" : "Run proposer now"}</span>
-          </button>
+            {proposerBusy ? "Running…" : "Run proposer now"}
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            variant="link"
+            size="sm"
             onClick={onOpenMcpTab}
-            className="text-[12.5px] text-[var(--cv-accent)] font-semibold hover:underline"
           >
             Replace with an AI agent in Connected apps &amp; AI →
-          </button>
+          </Button>
         </div>
-      </div>
+      </Card>
 
       {/* 4. Broker Recipes */}
       <BrokerRecipesCard onMessage={(m) => { setErrMsg(null); setStatusMsg(m); }} />
 
       {/* Preview / Enable Consent Dialog */}
       {modalPlugin && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div
-            ref={modalRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="plugin-modal-title"
-            tabIndex={-1}
-            className="cv-card w-full max-w-2xl max-h-[85vh] overflow-y-auto p-5 space-y-4 focus:outline-none"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 id="plugin-modal-title" className="text-[16px] font-semibold">
-                  {modalMode === "enable"
-                    ? `Enable ${modalPlugin.name}?`
-                    : `Sample preview · ${modalPlugin.name}`}
-                </h3>
-                <p className="text-[12px] text-[var(--cv-ink-muted)]">
-                  {modalMode === "enable"
-                    ? "Once enabled, it runs on your real holdings, now and every day. The preview here uses sample data."
-                    : "Runs on sample data. Your real portfolio is not read."}
-                </p>
-                {modalPlugin.source === "unverified" && (
-                  <p className="mt-1 text-[12px] font-semibold text-[var(--cv-warning)]">
-                    Unverified: Chavanni has not checked this plugin. Enable it only if you trust who
-                    made it.
-                  </p>
-                )}
-              </div>
-              <button
-                ref={modalCloseRef}
-                type="button"
-                aria-label="Close preview"
+        <Dialog
+          open
+          onOpenChange={(next) => {
+            if (!next) setModalPlugin(null);
+          }}
+          title={
+            modalMode === "enable"
+              ? `Enable ${modalPlugin.name}?`
+              : `Sample preview · ${modalPlugin.name}`
+          }
+          description={
+            <>
+              {modalMode === "enable"
+                ? "Once enabled, it runs on your real holdings, now and every day. The preview here uses sample data."
+                : "Runs on sample data. Your real portfolio is not read."}
+              {modalPlugin.source === "unverified" && (
+                <span className="mt-1 block font-semibold text-warning">
+                  Unverified: Chavanni has not checked this plugin. Enable it only if you trust who made it.
+                </span>
+              )}
+            </>
+          }
+          className="w-[min(42rem,calc(100vw-2rem))]"
+          footer={
+            <>
+              <Button
                 onClick={() => setModalPlugin(null)}
-                className="p-1 text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]"
               >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+                Close
+              </Button>
+              <Button
+                icon={<Eye />}
+                disabled={previewBusy}
+                onClick={() => void runPreview(modalPlugin, modalMode)}
+              >
+                {previewData ? "Re-run sample preview" : "Preview on sample data"}
+              </Button>
 
-            <div className="p-3 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)] space-y-1">
-              <div className="text-[12px] font-semibold text-[var(--cv-ink)]">
+              {modalMode === "enable" && (
+                <Button
+                  variant="primary"
+                  disabled={busyPluginId === modalPlugin.id}
+                  onClick={() => void confirmEnablePlugin(modalPlugin)}
+                >
+                  {busyPluginId === modalPlugin.id ? "Enabling…" : "Enable & run now"}
+                </Button>
+              )}
+            </>
+          }
+        >
+          <div className="space-y-4">
+            <div className="p-3 rounded-box border border-rule bg-surface space-y-1">
+              <div className="text-sm font-semibold text-ink">
                 Permissions
               </div>
-              <ul className="space-y-0.5 text-[12px] text-[var(--cv-ink-muted)] list-disc pl-4">
+              <ul className="space-y-0.5 text-sm text-ink-muted list-disc pl-4">
                 {modalPlugin.permissions_summary.map((line, idx) => (
                   <li key={idx}>{line}</li>
                 ))}
@@ -972,18 +965,18 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
             </div>
 
             {previewBusy && (
-              <div className="p-4 text-[12.5px] text-[var(--cv-ink-muted)]">
+              <div className="p-4 text-sm text-ink-muted">
                 Running plugin in isolated sandbox…
               </div>
             )}
             {previewErr && (
-              <div className="p-3 rounded-[2px] border border-[var(--cv-error)] bg-[var(--cv-error-soft)] text-[var(--cv-error)] text-[12.5px]">
+              <Callout tone="error">
                 {previewErr}
-              </div>
+              </Callout>
             )}
             {previewData && (
               <div className="space-y-3" data-testid="plugin-preview-output">
-                <div className="text-[11.5px] text-[var(--cv-ink-muted)]">
+                <div className="text-xs text-ink-muted">
                   Sample date {previewData.run_date} · {previewData.duration_ms} ms ·{" "}
                   {previewData.fuel_consumed.toLocaleString()} fuel
                 </div>
@@ -997,46 +990,15 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                   />
                 ))}
                 {previewData.alerts.length > 0 && (
-                  <div className="p-3 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)] text-[12px]">
+                  <div className="p-3 rounded-box border border-rule bg-surface text-sm">
                     <strong>Sample alerts ({previewData.alerts.length}):</strong>{" "}
                     {previewData.alerts.map((a) => String(a.title ?? "")).join("; ")}
                   </div>
                 )}
               </div>
             )}
-
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[var(--cv-rule)]">
-              <button
-                type="button"
-                disabled={previewBusy}
-                onClick={() => void runPreview(modalPlugin, modalMode)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[12.5px] font-semibold hover:border-[var(--cv-accent)] disabled:opacity-50"
-              >
-                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{previewData ? "Re-run sample preview" : "Preview on sample data"}</span>
-              </button>
-
-              {modalMode === "enable" && (
-                <button
-                  type="button"
-                  disabled={busyPluginId === modalPlugin.id}
-                  onClick={() => void confirmEnablePlugin(modalPlugin)}
-                  className="px-3.5 py-1.5 rounded-[2px] bg-[var(--cv-accent)] hover:bg-[var(--cv-accent-hover)] text-[var(--cv-accent-ink)] text-[12.5px] font-semibold disabled:opacity-50"
-                >
-                  {busyPluginId === modalPlugin.id ? "Enabling…" : "Enable & run now"}
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setModalPlugin(null)}
-                className="px-3 py-1.5 rounded-[2px] border border-[var(--cv-rule)] text-[12.5px] text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]"
-              >
-                Close
-              </button>
-            </div>
           </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );

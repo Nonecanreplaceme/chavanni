@@ -218,19 +218,12 @@ async function navigateTo(page: Page, tab: NavTabId): Promise<void> {
 }
 
 async function ensureTheme(page: Page, theme: "light" | "dark"): Promise<void> {
-  const button = page.getByRole("button", { name: /^Theme:/ });
-  for (let i = 0; i < 6; i += 1) {
-    const info = await page.evaluate(() => ({
-      resolved: document.documentElement.getAttribute("data-theme"),
-      mode: document.querySelector('button[aria-label^="Theme:"]')?.getAttribute("aria-label") || "",
-    }));
-    if (info.resolved === theme) return;
-    await button.click();
-    await expect(button).not.toHaveAttribute("aria-label", info.mode);
-    await page.evaluate(
-      () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-    );
-  }
+  const resolved = () => page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+  if ((await resolved()) === theme) return;
+  await page.getByRole("button", { name: /^Theme:/ }).click();
+  await page.getByRole("button", { name: theme === "light" ? "Light" : "Dark", exact: true }).click();
+  await expect.poll(resolved).toBe(theme);
+  await page.keyboard.press("Escape");
 }
 
 test("no page or tab scrolls sideways at 360, 390, 768 or 1280 px", async ({ page }) => {
