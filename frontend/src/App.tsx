@@ -1150,7 +1150,6 @@ const AppRoot: React.FC = () => {
         }
       }}
       loading={tabLoading}
-      ariaHidden={paletteOpen || shortcutsOpen}
       dataMode={dataMode}
       onLeaveSample={handleLeaveSample}
       rightPanel={tabDataStaleForChoice ? undefined : activeRightPanel}

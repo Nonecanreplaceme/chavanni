@@ -9,7 +9,6 @@ import {
   Sliders,
   Trash2,
   Upload,
-  X,
 } from "../ui/icons";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
@@ -18,7 +17,7 @@ import { apiJson, dataModeHeaders } from "../../lib/api";
 import { ToggleSwitch } from "../common/ToggleSwitch";
 import { PluginCardView } from "../overview/OverviewPluginCards";
 import { BrokerRecipesCard } from "./BrokerRecipesCard";
-import { Badge, Button, Callout, Card, Checkbox, Dialog, IconButton, Input, NativeSelect } from "../ui";
+import { Badge, Button, Callout, Card, Checkbox, Dialog, Input, NativeSelect } from "../ui";
 
 type SettingsSummaryResponse = components["schemas"]["SettingsSummaryResponse"];
 type PreferencesUpdateResponse = components["schemas"]["PreferencesUpdateResponse"];
@@ -665,15 +664,17 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                           const val = draft[spec.key] ?? spec.default;
                           return (
                             <div key={spec.key} className="space-y-1">
-                              <label
-                                htmlFor={inputId}
-                                className="block text-sm font-semibold text-ink"
-                              >
-                                {spec.label}
-                              </label>
+                              {spec.type !== "boolean" && (
+                                <label
+                                  htmlFor={inputId}
+                                  className="block text-sm font-semibold text-ink"
+                                >
+                                  {spec.label}
+                                </label>
+                              )}
                               {spec.type === "boolean" ? (
                                 <Checkbox
-                                  id={inputId}
+                                  label={spec.label}
                                   checked={Boolean(val)}
                                   onCheckedChange={(checked) =>
                                     setSettingsDraft((prev) => ({

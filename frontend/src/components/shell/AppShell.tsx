@@ -67,7 +67,6 @@ export interface AppShellProps {
   onCancelPrefetchPanChoices?: () => void;
   badges?: Partial<Record<NavTab, NavBadge>>;
   loading?: boolean;
-  ariaHidden?: boolean;
   rightPanel?: React.ReactNode;
   children: React.ReactNode;
 }
@@ -132,7 +131,6 @@ export const AppShell: React.FC<AppShellProps> = ({
   onCancelPrefetchPanChoices,
   badges = {},
   loading = false,
-  ariaHidden = false,
   rightPanel,
   children,
 }) => {
