@@ -19,7 +19,11 @@ from chavanni.core.feeds.corporate_actions_sync import (
     sync_corporate_actions_data,
 )
 from chavanni.core.feeds.nse_bhavcopy import BhavcopyRow, record_nse_bhavcopy_membership
-from chavanni.core.ledger.corporate_actions import create_action, parse_draft
+from chavanni.core.ledger.corporate_actions import (
+    CorporateActionConflict,
+    create_action,
+    parse_draft,
+)
 from chavanni.core.ledger.engine import compute_holdings, compute_reconcile, load_ledger
 from chavanni.core.review_queue import (
     ReviewConflictError,
@@ -1377,5 +1381,82 @@ def test_sync_corporate_actions_offline_runs_cached_proposer(tmp_path: Path) -> 
         assert isinstance(prop, dict)
         assert prop["proposals_created"] == 1
         assert conn.execute("SELECT COUNT(*) FROM review_items WHERE state = 'pending'").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def _pending_titles(conn) -> list[str]:
+    return [i["title"] for i in list_review_items(conn, state="pending")["items"]]
+
+
+def _record(conn, iid: int, kind: str, ex_date: str, ratio_num: str = "1", **more) -> None:
+    create_action(
+        conn,
+        parse_draft(
+            instrument_id=iid, action_kind=kind, ex_date=ex_date, ratio_num=ratio_num, ratio_den="1", **more
+        ),
+    )
+
+
+@pytest.mark.parametrize("recorded_on", ["2026-12-18", "2026-12-21"])
+def test_a_bonus_recorded_by_its_credit_date_is_not_proposed_again(tmp_path: Path, recorded_on: str) -> None:
+    """Approving it too would count the bonus twice."""
+    _cfg, conn = _setup(tmp_path)
+    try:
+        _aid, iid = _add_holding(conn, isin="INE102B01014", symbol="CHOICEIN", trade_date="2026-12-01")
+        feed = {"symbol": "CHOICEIN", "isin": "INE102B01014", "event_category": "bonus"}
+        _record(conn, iid, "BONUS", recorded_on)
+        _insert_feed(conn, ex_date="2026-12-18", raw_purpose="BONUS 1:1", **feed)
+        run_corporate_action_proposer(conn, as_of=date(2026, 12, 24))
+        assert _pending_titles(conn) == []
+        # Another ratio, or a bonus of another year, is not the recorded one.
+        _insert_feed(conn, ex_date="2026-12-17", raw_purpose="BONUS 2:1", **feed)
+        run_corporate_action_proposer(conn, as_of=date(2026, 12, 24))
+        assert len(_pending_titles(conn)) == 1
+    finally:
+        conn.close()
+
+
+def test_a_waiting_proposal_cannot_repeat_an_action_recorded_since(tmp_path: Path) -> None:
+    cfg, conn = _setup(tmp_path)
+    try:
+        _aid, iid = _add_holding(conn, isin="INE102B01014", symbol="CHOICEIN", trade_date="2026-12-01")
+        _insert_feed(
+            conn,
+            symbol="CHOICEIN",
+            isin="INE102B01014",
+            ex_date="2026-12-18",
+            raw_purpose="BONUS 1:1",
+            event_category="bonus",
+        )
+        run_corporate_action_proposer(conn, as_of=date(2026, 12, 24))
+        [item] = list_review_items(conn, state="pending")["items"]
+        _record(conn, iid, "BONUS", "2026-12-21")
+
+        preview = preview_review_item(conn, cfg, item["id"])
+        change = preview["change_set_preview"]
+        assert not change["can_apply"] and "Already recorded" in change["blocking_errors"][0]
+        with pytest.raises(CorporateActionConflict):
+            approve_review_item(conn, cfg, item["id"], preview_revision=preview["preview_revision"])
+        live = conn.execute("SELECT COUNT(*) FROM corporate_actions WHERE retired_at IS NULL").fetchone()
+        assert live[0] == 1
+    finally:
+        conn.close()
+
+
+def test_a_split_saved_on_the_old_isin_is_not_proposed_for_the_new_one(tmp_path: Path) -> None:
+    cfg, conn = _setup(tmp_path)
+    try:
+        _add_holding(conn, isin="INE323A01026", symbol="BOSCHLTD", trade_date="2026-12-01")
+        feed = {"symbol": "BOSCHLTD", "isin": "INE323A01026", "new_isin": "INE323A01034"}
+        _insert_feed(conn, raw_purpose="FVSPLT FRM RS 10 TO RS 2", event_category="split", **feed)
+        _insert_feed(conn, raw_purpose="BONUS 3:1", event_category="bonus", **feed)
+        run_corporate_action_proposer(conn, as_of=date(2026, 12, 24))
+        [item] = list_review_items(conn, state="pending")["items"]
+        preview = preview_review_item(conn, cfg, item["id"])
+        approve_review_item(conn, cfg, item["id"], preview_revision=preview["preview_revision"])
+
+        run_corporate_action_proposer(conn, as_of=date(2026, 12, 24))
+        assert _pending_titles(conn) == []
     finally:
         conn.close()

@@ -65,6 +65,35 @@ AI agents can never mutate your ledger directly. Write tools only queue items in
 | `propose_corporate_action` | `propose` | Validates and queues one or more corporate actions (`SPLIT`, `BONUS`, `DEMERGER`, `MERGER`, `ISIN_CHANGE`, including multi-op sets like `SPLIT` + `ISIN_CHANGE` and optional `evidence` / `choices`). Returns an opaque `{submission_id, state: "queued", deduplicated}` receipt. |
 | `propose_transaction_changes` | `propose` | Validates and queues up to **200** bulk transaction edits (`"transaction_edit"`) or deletions (`"transaction_delete"`). Each entry requires `event_id` and `expected` (`event_type`, `trade_date`, `quantity`, `price`, `amount`, `fees` from `list_events` `exact_*` fields); edits include a non-empty `changes` subset of the 12 editable fields (`""` or `null` clears clearable fields). Returns an opaque `{submission_id, state: "queued", deduplicated}` receipt. |
 
+#### Corporate-action fields
+
+`propose_corporate_action` and `POST /api/ext/propose/corporate-action` take the same body: `operations`, and optional `evidence`, `choices`, `retry_key` and `title`. Each entry in `operations` is one action on one share. Numbers are decimal strings, such as `"5"`.
+
+| Field | For | Meaning |
+| --- | --- | --- |
+| `action_kind` | all | `SPLIT`, `BONUS`, `MERGER`, `DEMERGER` or `ISIN_CHANGE` |
+| `isin` or `instrument_id` | all | The share held before the action |
+| `ex_date` | all | `YYYY-MM-DD`, not in the future. `record_date` is optional. |
+| `ratio_num`, `ratio_den` | `SPLIT` | New units for old units. ₹10 to ₹2 is `"5"` and `"1"`. |
+| | `BONUS` | Free shares for shares held. A 1:2 bonus is `"1"` and `"2"`. |
+| | `MERGER`, `DEMERGER` | New-company shares for shares held |
+| `new_isin` or `new_instrument_id` | `MERGER`, `DEMERGER`, `ISIN_CHANGE` | The new company or ISIN. A demerger without it doesn't add the new holding. |
+| `new_name` | `MERGER`, `DEMERGER` | Name of the new company |
+| `retained_cost_pct` | `DEMERGER` | Percentage of the cost that stays with the old company, from its circular. Or give the rest as `new_cost_pct`. |
+| `allotment_date` | `BONUS` | When the bonus shares were credited, if later |
+
+A split that also changes the ISIN is two entries, `SPLIT` and `ISIN_CHANGE`. `evidence` is one object or a list, each with `source` and optional `url` and `quote`. Use `choices` when the terms are uncertain: up to 10 alternatives for the owner to pick from, each with `label`, `operations` and optional `id` and `evidence`.
+
+```json
+{
+  "operations": [
+    {"action_kind": "SPLIT", "isin": "INE081A01012", "ex_date": "2022-07-28", "ratio_num": "10", "ratio_den": "1"},
+    {"action_kind": "ISIN_CHANGE", "isin": "INE081A01012", "ex_date": "2022-07-28", "new_isin": "INE081A01020"}
+  ],
+  "evidence": {"source": "NSE circular", "quote": "Face value split from Rs 10 to Re 1"}
+}
+```
+
 ### Permission presets & restore safety
 
 - **`read_only`** (`read`): query portfolio data only. Note: any token with `read` can send portfolio figures to whatever external AI provider your client uses.

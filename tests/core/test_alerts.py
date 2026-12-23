@@ -14,6 +14,7 @@ from chavanni.core.alerts import (
     AlertValidationError,
     PrivacyGuardError,
     PrivacySnapshot,
+    _encode_rfc2047_header,
     assert_outbound_privacy,
     deliver_due_alerts,
     dismiss_alert,
@@ -212,8 +213,15 @@ def test_webhook_presets_destination_binding_and_ntfy_unicode_title(tmp_path, mo
         title_hdr = str(captured["headers"]["Title"])
         title_hdr.encode("ascii")  # Must be pure ASCII (RFC 2047)
         assert title_hdr.startswith("=?utf-8?b?")
+        send_test_webhook(conn, cfg)
+        assert captured["headers"]["Title"] == "Chavanni test alert"
     finally:
         conn.close()
+
+
+def test_ntfy_title_cut_after_a_space_is_a_valid_header() -> None:
+    title = _encode_rfc2047_header("x" * 249 + " rest of a long title")
+    assert title == "x" * 249
 
 
 def test_dismissal_during_slow_batch_and_retry_backoff(tmp_path, monkeypatch):
