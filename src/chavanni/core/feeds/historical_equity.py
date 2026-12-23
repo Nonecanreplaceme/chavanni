@@ -160,13 +160,16 @@ def _believable_prices(
     if not splits:
         return prices
     closes = dict(prices)
+    unlisted = max(set(recorded_splits) - set(yahoo_splits), default=date.min)
     right_since: date | None = None  # an own price that fits: every split after it is right
     wrong: list[date] = []
     for day, own in own_prices:
         near = next((closes[d] for n in range(5) if (d := day - timedelta(days=n)) in closes), None)
         if near is None or own <= 0:
             continue
-        if own > near * Decimal("1.5"):
+        # Half as much again is surely not a day's price move. Less is enough when a recorded
+        # split or bonus is missing from Yahoo's list and can explain it.
+        if own > near * Decimal("1.2" if day < unlisted else "1.5"):
             wrong.append(day)
         elif right_since is None:
             right_since = day
@@ -341,8 +344,16 @@ def sync_historical_equity_prices(
                 for d, px in believable
                 if (inst_id, d.isoformat()) not in existing_bhav_dates
             ]
-            if batch:
+            kept = {d for d, _px in believable}
+            left_out = [(inst_id, d.isoformat()) for d, _px in parsed if d not in kept]
+            if batch or left_out:
                 with write_tx(conn):
+                    # A price stored before the split was known is wrong too.
+                    conn.executemany(
+                        "DELETE FROM prices WHERE instrument_id = ? AND as_of = ? "
+                        "AND source = 'yahoo_historical'",
+                        left_out,
+                    )
                     conn.executemany(
                         """
                         INSERT INTO prices (instrument_id, as_of, source, price, currency)

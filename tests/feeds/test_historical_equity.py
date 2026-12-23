@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from pathlib import Path
@@ -40,7 +40,7 @@ def _ts(day: date) -> int:
     return int(datetime(day.year, day.month, day.day, 5, tzinfo=UTC).timestamp())
 
 
-def _yahoo(start: date, closes_until: dict[date, float], splits: dict[date, int]) -> httpx.Response:
+def _yahoo(start: date, closes_until: dict[date, float], splits: Mapping[date, float]) -> httpx.Response:
     """Weekly closes, given as Yahoo does: per unit of today."""
     days, closes, day = [], [], start
     while day <= TODAY:
@@ -159,16 +159,20 @@ def test_current_isin_keeps_prices_from_after_a_bonus(world: World) -> None:
 
 
 @pytest.mark.parametrize("listed", [True, False])
-def test_a_recorded_bonus(world: World, listed: bool) -> None:
+@pytest.mark.parametrize(("bonus", "paid"), [("1", "220"), ("0.5", "165")])
+def test_a_recorded_bonus(world: World, listed: bool, bonus: str, paid: str) -> None:
     iid = _share(world)
-    world.buy(world.acc_a, iid, "2025-01-08", "10", "2200")
-    _record(world, iid, "BONUS", "1")
-    _sync(world, _yahoo(date(2025, 1, 1), {date.max: 110.0}, {SPLIT_DAY: 2} if listed else {}))
+    world.buy(world.acc_a, iid, "2025-01-08", "10", str(D(paid) * 10))
+    splits = {SPLIT_DAY: 1 + float(bonus)} if listed else {}
+    answer = _yahoo(date(2025, 1, 1), {date.max: 110.0}, splits)
+    _sync(world, answer)
+    _record(world, iid, "BONUS", bonus)
+    _sync(world, answer)
     history = _history(world, iid)
     # Prices after the bonus are for the units after it, so they are right without any price file.
     assert max(history) > TODAY - timedelta(days=7)
     if listed:
-        assert history[date(2025, 1, 1)] == D("220")
+        assert history[date(2025, 1, 1)] == D(paid)
     else:
         # The closes count the bonus. 110 can't have been the price on a day when 220 was paid.
         assert min(history) >= SPLIT_DAY
