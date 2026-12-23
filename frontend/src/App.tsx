@@ -1148,44 +1148,11 @@ export const App: React.FC = () => {
         }
       }}
       loading={tabLoading}
+      ariaHidden={paletteOpen || shortcutsOpen}
       dataMode={dataMode}
       onLeaveSample={handleLeaveSample}
       rightPanel={tabDataStaleForChoice ? undefined : activeRightPanel}
     >
-      <CommandPalette
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        shortcutsOpen={shortcutsOpen}
-        onCloseShortcuts={() => setShortcutsOpen(false)}
-        pans={pans}
-        selectedPan={selectedPan}
-        privacy={privacy}
-        themeMode={themeMode}
-        holdings={holdings}
-        onNavigate={(nextTab, extra) => {
-          setTab(nextTab);
-          if (extra?.instrumentId) {
-            setManualPanelOpen(false);
-            setSelectedInstrumentId(extra.instrumentId);
-          } else if (nextTab !== "holdings") {
-            setSelectedInstrumentId(null);
-            setManualPanelOpen(false);
-          }
-        }}
-        onSelectPan={setSelectedPan}
-        onOpenManual={() => {
-          setTab("holdings");
-          setSelectedInstrumentId(null);
-          setManualPrefill(null);
-          setHoldingsNotice(null);
-          setManualPanelOpen(true);
-        }}
-        onSyncAll={handleSyncAll}
-        onTogglePrivacy={() => setPrivacy((v) => !v)}
-        onCycleTheme={cycleTheme}
-        sampleMode={dataMode === "sample"}
-      />
-
       {bannerError && (
         <div
           role="alert"
@@ -1741,6 +1708,39 @@ export const App: React.FC = () => {
         </React.Suspense>
       </PageLoadErrorBoundary>
     </AppShell>
+    <CommandPalette
+      open={paletteOpen}
+      onClose={() => setPaletteOpen(false)}
+      shortcutsOpen={shortcutsOpen}
+      onCloseShortcuts={() => setShortcutsOpen(false)}
+      pans={pans}
+      selectedPan={selectedPan}
+      privacy={privacy}
+      themeMode={themeMode}
+      holdings={holdings}
+      onNavigate={(nextTab, extra) => {
+        setTab(nextTab);
+        if (extra?.instrumentId) {
+          setManualPanelOpen(false);
+          setSelectedInstrumentId(extra.instrumentId);
+        } else if (nextTab !== "holdings") {
+          setSelectedInstrumentId(null);
+          setManualPanelOpen(false);
+        }
+      }}
+      onSelectPan={setSelectedPan}
+      onOpenManual={() => {
+        setTab("holdings");
+        setSelectedInstrumentId(null);
+        setManualPrefill(null);
+        setHoldingsNotice(null);
+        setManualPanelOpen(true);
+      }}
+      onSyncAll={handleSyncAll}
+      onTogglePrivacy={() => setPrivacy((v) => !v)}
+      onCycleTheme={cycleTheme}
+      sampleMode={dataMode === "sample"}
+    />
     </QualityUiContext.Provider>
   );
 };

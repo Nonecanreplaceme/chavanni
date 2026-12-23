@@ -2,6 +2,19 @@
 
 Notable, user-readable changes for each Chavanni release, newest first. Each version's section is also used as the GitHub Release notes.
 
+## [Unreleased]
+
+### Added
+- **In-app backup restore and diagnostics** under **Settings → Sync & Backups**, with pre-restore safety snapshots and automatic pausing of webhooks, submit/propose tokens, and user plugins on restore.
+- **Broker recipes** (bundled and custom TOML mappings) with synthetic format contribution for community broker CSV/XLSX statements.
+- **Built-in MFCentral Detailed CAS PDF parser** supporting Detailed CAS statements from 1 Jan 2023 onwards.
+- **Inbox review queue** for reviewing, approving, rejecting, and undoing statement imports, corporate-action proposals, and **bulk transaction edits and deletions**.
+- **NSE/BSE corporate-action data feeds** (under **Settings → Sync & Backups**) and the **built-in corporate-action proposer** (under **Settings → Extensions**).
+- **Inbox alert rules and phone webhooks** with safe-egress HTTP validation (HTTPS/TLS checks and private/metadata address blocking).
+- **Summary fixed-deposit balance snapshots** (`event_type=VALUATION`) and a bundled Chavanni CSV import template.
+- **Connected apps REST API**, opt-in CAS auto-apply, and the `apps/imap-cas` email-to-Chavanni companion app.
+- **Pulley64 WASM plugin sandbox** under **Settings → Extensions**, with demo Asset Drift and Goal Projection plugins and `chavanni ext` CLI tooling.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

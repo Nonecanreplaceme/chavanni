@@ -224,6 +224,10 @@
   padding: 5px 8px;
 }
 
+.cv-quality-badge-label {
+  white-space: nowrap;
+}
+
 /* The details panel is about 420px wide on a laptop, and Edit and Delete must stay in view. */
 .cv-ledger-table.cv-transactions-table th,
 .cv-ledger-table.cv-transactions-table td {
@@ -235,6 +239,7 @@
   display: inline-block;
   max-width: 90px;
   white-space: normal;
+  overflow-wrap: anywhere;
   line-height: 1.1;
   text-align: right;
 }

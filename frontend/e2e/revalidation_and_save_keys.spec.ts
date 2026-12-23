@@ -88,7 +88,7 @@ test("a Commit click during Preview diff is never remembered after a PAN change"
   // Change the PAN and leave it; the re-preview must never commit by itself.
   const panInput = page.getByLabel(/^PAN for /).first();
   await panInput.focus();
-  await page.keyboard.press("Control+a");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("AAAAA1111A");
   await page.keyboard.press("Tab");
   await expect(page.getByText("Waiting for the preview to finish.")).toBeVisible();
@@ -220,10 +220,21 @@ test("NPS charge form records a charge once", async ({ page }) => {
   const openButton = nps.getByRole("button", { name: "Add or manage NPS" });
   if ((await openButton.getAttribute("aria-expanded")) !== "true") await openButton.click();
   await nps.getByRole("button", { name: "Charge", exact: true }).click();
+  const scheme = nps.getByRole("combobox", { name: /^Scheme/ });
+  const schemeValue = await scheme
+    .locator("option")
+    .filter({ hasText: "DEMOE001" })
+    .first()
+    .getAttribute("value");
+  expect(schemeValue).toBeTruthy();
+  await scheme.selectOption(schemeValue as string);
   const account = nps.getByLabel("Account");
-  if (await account.isVisible()) await account.selectOption({ index: 1 });
+  await expect(account).toBeVisible();
+  await account.selectOption({ index: 1 });
+  const save = nps.getByRole("button", { name: "Save", exact: true });
+  await expect(save).toBeEnabled();
   await nps.getByLabel("Units cancelled").fill("0.5");
-  await nps.getByRole("button", { name: "Save", exact: true }).click();
+  await save.click();
   await expect(nps.getByText(/Charge recorded\. Units were cancelled/)).toBeVisible();
 });
 

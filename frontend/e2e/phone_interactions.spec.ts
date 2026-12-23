@@ -758,7 +758,7 @@ test("a whole import (choose file, answer PAN and conflicts, commit) works with 
     (info) => info.tag === "INPUT" && info.aria.startsWith("PAN for ")
   );
   expect(panField.tag).toBe("INPUT");
-  await page.keyboard.press("Control+a");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("WWWWW1234W");
   const repreview = page.waitForResponse(
     (res) => res.url().includes("/api/imports/preview") && res.request().method() === "POST"
@@ -773,8 +773,10 @@ test("a whole import (choose file, answer PAN and conflicts, commit) works with 
     (info) => info.tag === "SELECT" && info.aria.startsWith("Conflict resolution for row")
   );
   expect(conflict.value).toBe("skip");
-  await page.keyboard.press("ArrowDown");
-  expect(await activeInfo(page)).toMatchObject({ value: "keep_both" });
+  await page.keyboard.type("Keep");
+  await expect
+    .poll(() => activeInfo(page))
+    .toMatchObject({ value: "keep_both" });
 
   // Go back to the commit button in the preview header and commit with Enter.
   const commit = await tabUntil(
