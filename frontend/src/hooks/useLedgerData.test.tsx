@@ -863,3 +863,472 @@ describe("useLedgerData scoped cache", () => {
     expect(call).toBe(2);
   });
 });
+
+describe("useLedgerData epoch invalidation", () => {
+  it("never flashes stale empty Data Health payload when navigating back after a write", async () => {
+    const emptyHealth = {
+      scope: "Family",
+      summary: { attention_count: 0, statements_count: 0 },
+      items: [],
+    };
+    const freshHealth = {
+      scope: "Family",
+      summary: { attention_count: 1, statements_count: 2 },
+      items: [{ key: "k1", code: "missing_price" }],
+    };
+    const nextHealth = deferred<typeof freshHealth>();
+    let healthCall = 0;
+
+    apiJsonMock.mockImplementation(async (url: string) => {
+      if (url === "/api/meta") return { current_fy: TEST_FY, pans: [], accounts: [] };
+      if (url.startsWith("/api/data-health")) {
+        healthCall += 1;
+        return healthCall === 1 ? emptyHealth : nextHealth.promise;
+      }
+      if (url === "/api/imports") return [];
+      if (url === "/api/jobs") return [];
+      if (url === "/api/settings/summary") return {};
+      if (url.startsWith("/api/overview")) return { net_worth: "100" };
+      if (url === "/api/data-mode") return { data_mode: "real", ledger_version: "v2" };
+      throw new Error(`Unhandled ${url}`);
+    });
+
+    const snapshots: Array<{
+      tab: string;
+      loaded: boolean;
+      statements: number | null;
+    }> = [];
+    const { result, rerender } = renderHook(
+      (props) => {
+        const value = useLedgerData(props);
+        snapshots.push({
+          tab: props.tab,
+          loaded: Boolean(value.loadedTabs.health),
+          statements:
+            (value.dataHealth as { summary?: { statements_count?: number } } | null)?.summary
+              ?.statements_count ?? null,
+        });
+        return value;
+      },
+      { initialProps: params({ tab: "health" }) }
+    );
+
+    await waitFor(() =>
+      expect(result.current.loadedTabs.health).toBe(true)
+    );
+    expect(
+      (result.current.dataHealth as unknown as typeof emptyHealth).summary.statements_count
+    ).toBe(0);
+
+    // Move to Inbox and commit a write (epoch 0 -> 1).
+    rerender(params({ tab: "inbox" }));
+    await waitFor(() => expect(result.current.loadedTabs.inbox).toBe(true));
+
+    await act(async () => {
+      await result.current.refreshAfterWrite();
+    });
+
+    const beforeNavigate = snapshots.length;
+    rerender(params({ tab: "health" }));
+
+    // While epoch 1 /api/data-health is still in flight, stale epoch-0 empty data must never flash.
+    await waitFor(() => expect(healthCall).toBeGreaterThanOrEqual(2));
+    const loadingSnapshots = snapshots.slice(beforeNavigate);
+    expect(loadingSnapshots.length).toBeGreaterThan(0);
+    for (const snap of loadingSnapshots) {
+      expect(snap.loaded).toBe(false);
+      expect(snap.statements).toBeNull();
+    }
+
+    await act(async () => {
+      nextHealth.resolve(freshHealth);
+      await Promise.resolve();
+    });
+
+    await waitFor(() =>
+      expect(
+        (result.current.dataHealth as unknown as typeof freshHealth)?.summary?.statements_count
+      ).toBe(2)
+    );
+    expect(result.current.loadedTabs.health).toBe(true);
+  });
+
+  it("never flashes stale empty Look-through payload when navigating back after a write", async () => {
+    const emptyLookThrough = {
+      portfolio_value: "0",
+      covered_value: "0",
+      coverage_pct: null,
+      overlap_pairs: [],
+      uncovered_holdings: [],
+    };
+    const freshLookThrough = {
+      portfolio_value: "500000",
+      covered_value: "450000",
+      coverage_pct: "90.0",
+      overlap_pairs: [],
+      uncovered_holdings: [],
+    };
+    const nextLookThrough = deferred<typeof freshLookThrough>();
+    let lookThroughCall = 0;
+
+    apiJsonMock.mockImplementation(async (url: string) => {
+      if (url === "/api/meta") return { current_fy: TEST_FY, pans: [], accounts: [] };
+      if (url.startsWith("/api/data-health")) return { scope: "Family", summary: { attention_count: 0 } };
+      if (url.startsWith("/api/analytics/look-through")) {
+        lookThroughCall += 1;
+        return lookThroughCall === 1 ? emptyLookThrough : nextLookThrough.promise;
+      }
+      if (url === "/api/imports") return [];
+      if (url === "/api/jobs") return [];
+      if (url === "/api/settings/summary") return {};
+      if (url.startsWith("/api/overview")) return { net_worth: "500000" };
+      if (url === "/api/data-mode") return { data_mode: "real", ledger_version: "v2" };
+      throw new Error(`Unhandled ${url}`);
+    });
+
+    const snapshots: Array<{
+      tab: string;
+      loaded: boolean;
+      value: string | null;
+    }> = [];
+    const { result, rerender } = renderHook(
+      (props) => {
+        const value = useLedgerData(props);
+        snapshots.push({
+          tab: props.tab,
+          loaded: Boolean(value.loadedTabs.overlap),
+          value: (value.lookThrough as { portfolio_value?: string } | null)?.portfolio_value ?? null,
+        });
+        return value;
+      },
+      { initialProps: params({ tab: "overlap" }) }
+    );
+
+    await waitFor(() => expect(result.current.loadedTabs.overlap).toBe(true));
+    expect((result.current.lookThrough as unknown as typeof emptyLookThrough).portfolio_value).toBe("0");
+
+    rerender(params({ tab: "inbox" }));
+    await waitFor(() => expect(result.current.loadedTabs.inbox).toBe(true));
+
+    await act(async () => {
+      await result.current.refreshAfterWrite();
+    });
+
+    const beforeNavigate = snapshots.length;
+    rerender(params({ tab: "overlap" }));
+
+    await waitFor(() => expect(lookThroughCall).toBe(2));
+    const loadingSnapshots = snapshots.slice(beforeNavigate);
+    expect(loadingSnapshots.length).toBeGreaterThan(0);
+    for (const snap of loadingSnapshots) {
+      expect(snap.loaded).toBe(false);
+      expect(snap.value).toBeNull();
+    }
+
+    await act(async () => {
+      nextLookThrough.resolve(freshLookThrough);
+      await Promise.resolve();
+    });
+
+    await waitFor(() =>
+      expect((result.current.lookThrough as unknown as typeof freshLookThrough)?.portfolio_value).toBe(
+        "500000"
+      )
+    );
+    expect(result.current.loadedTabs.overlap).toBe(true);
+  });
+
+  it("never flashes stale empty Holdings payload when navigating back after a write", async () => {
+    const nextHoldings = deferred<unknown[]>();
+    let holdingsCall = 0;
+
+    apiJsonMock.mockImplementation(async (url: string) => {
+      if (url === "/api/meta") return { current_fy: TEST_FY, pans: [], accounts: [] };
+      if (url.startsWith("/api/data-health")) return { scope: "Family", summary: { attention_count: 0 } };
+      if (url.startsWith("/api/holdings/summary")) return {};
+      if (url.startsWith("/api/holdings")) {
+        holdingsCall += 1;
+        return holdingsCall === 1 ? [] : nextHoldings.promise;
+      }
+      if (url.startsWith("/api/lots")) return [];
+      if (url.startsWith("/api/events")) return [];
+      if (url.startsWith("/api/unmatched-sales")) return [];
+      if (url === "/api/imports") return [];
+      if (url === "/api/jobs") return [];
+      if (url === "/api/settings/summary") return {};
+      if (url.startsWith("/api/overview")) return { net_worth: "100" };
+      if (url === "/api/data-mode") return { data_mode: "real", ledger_version: "v2" };
+      throw new Error(`Unhandled ${url}`);
+    });
+
+    const snapshots: Array<{ loaded: boolean; count: number }> = [];
+    const { result, rerender } = renderHook(
+      (props) => {
+        const value = useLedgerData(props);
+        if (props.tab === "holdings") {
+          snapshots.push({
+            loaded: Boolean(value.loadedTabs.holdings),
+            count: value.holdings.length,
+          });
+        }
+        return value;
+      },
+      { initialProps: params({ tab: "holdings" }) }
+    );
+
+    await waitFor(() => expect(result.current.loadedTabs.holdings).toBe(true));
+    expect(result.current.holdings).toHaveLength(0);
+
+    rerender(params({ tab: "inbox" }));
+    await waitFor(() => expect(result.current.loadedTabs.inbox).toBe(true));
+    await act(async () => {
+      await result.current.refreshAfterWrite();
+    });
+
+    const beforeNavigate = snapshots.length;
+    rerender(params({ tab: "holdings" }));
+    await waitFor(() => expect(holdingsCall).toBe(2));
+
+    for (const snap of snapshots.slice(beforeNavigate)) {
+      expect(snap.loaded).toBe(false);
+      expect(snap.count).toBe(0);
+    }
+
+    await act(async () => {
+      nextHoldings.resolve([holding(1, "Imported Fund")]);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(result.current.holdings.map((h) => h.name)).toEqual(["Imported Fund"]));
+    expect(result.current.loadedTabs.holdings).toBe(true);
+  });
+
+  it("ignores a slow Look-through response from an older epoch after a write bump", async () => {
+    const slowEpoch0 = deferred<{ portfolio_value: string }>();
+    const fastEpoch1 = deferred<{ portfolio_value: string }>();
+    let lookThroughCall = 0;
+
+    apiJsonMock.mockImplementation(async (url: string) => {
+      if (url === "/api/meta") return { current_fy: TEST_FY, pans: [], accounts: [] };
+      if (url.startsWith("/api/data-health")) return { scope: "Family", summary: { attention_count: 0 } };
+      if (url.startsWith("/api/analytics/look-through")) {
+        lookThroughCall += 1;
+        return lookThroughCall === 1 ? slowEpoch0.promise : fastEpoch1.promise;
+      }
+      if (url === "/api/imports") return [];
+      if (url === "/api/jobs") return [];
+      if (url === "/api/settings/summary") return {};
+      if (url.startsWith("/api/overview")) return { net_worth: "1" };
+      if (url === "/api/data-mode") return { data_mode: "real", ledger_version: "v2" };
+      throw new Error(`Unhandled ${url}`);
+    });
+
+    const { result, rerender } = renderHook((props) => useLedgerData(props), {
+      initialProps: params({ tab: "overlap" }),
+    });
+
+    await waitFor(() => expect(lookThroughCall).toBe(1));
+
+    // Switch to Inbox and bump the epoch while epoch-0 Look-through is still in flight.
+    rerender(params({ tab: "inbox" }));
+    await waitFor(() => expect(result.current.loadedTabs.inbox).toBe(true));
+    await act(async () => {
+      await result.current.refreshAfterWrite();
+    });
+
+    // Return to Look-through at epoch 1.
+    rerender(params({ tab: "overlap" }));
+    await waitFor(() => expect(lookThroughCall).toBe(2));
+
+    // Slow epoch-0 response lands before epoch-1 resolves -> must be ignored.
+    await act(async () => {
+      slowEpoch0.resolve({ portfolio_value: "0" });
+      await Promise.resolve();
+    });
+    expect(result.current.lookThrough).toBeNull();
+    expect(result.current.loadedTabs.overlap).toBe(false);
+
+    // Epoch-1 resolves with fresh data.
+    await act(async () => {
+      fastEpoch1.resolve({ portfolio_value: "999999" });
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect((result.current.lookThrough as { portfolio_value?: string } | null)?.portfolio_value).toBe(
+        "999999"
+      )
+    );
+    expect(result.current.loadedTabs.overlap).toBe(true);
+  });
+
+  it("ignores a slow Data Health response from an older epoch after a write bump", async () => {
+    const slowEpoch0 = deferred<{ scope: string; summary: { attention_count: number; statements_count: number } }>();
+    const fastEpoch1 = deferred<{ scope: string; summary: { attention_count: number; statements_count: number } }>();
+    let healthCall = 0;
+
+    apiJsonMock.mockImplementation(async (url: string) => {
+      if (url === "/api/meta") return { current_fy: TEST_FY, pans: [], accounts: [] };
+      if (url.startsWith("/api/data-health")) {
+        healthCall += 1;
+        return healthCall === 1 ? slowEpoch0.promise : fastEpoch1.promise;
+      }
+      if (url === "/api/imports") return [];
+      if (url === "/api/jobs") return [];
+      if (url === "/api/settings/summary") return {};
+      if (url.startsWith("/api/overview")) return { net_worth: "1" };
+      if (url === "/api/data-mode") return { data_mode: "real", ledger_version: "v2" };
+      throw new Error(`Unhandled ${url}`);
+    });
+
+    const { result } = renderHook((props) => useLedgerData(props), {
+      initialProps: params({ tab: "health" }),
+    });
+
+    await waitFor(() => expect(healthCall).toBe(1));
+
+    // Trigger epoch bump while epoch-0 Data Health request is still pending.
+    let refresh!: Promise<void>;
+    act(() => {
+      refresh = result.current.refreshData();
+    });
+    await waitFor(() => expect(healthCall).toBe(2));
+
+    // Late epoch-0 response lands before epoch-1 -> must be ignored.
+    await act(async () => {
+      slowEpoch0.resolve({ scope: "Family", summary: { attention_count: 0, statements_count: 0 } });
+      await Promise.resolve();
+    });
+    expect(result.current.dataHealth).toBeNull();
+    expect(result.current.loadedTabs.health).toBe(false);
+
+    // Epoch-1 resolves with fresh data.
+    await act(async () => {
+      fastEpoch1.resolve({ scope: "Family", summary: { attention_count: 2, statements_count: 3 } });
+      await refresh;
+    });
+    await waitFor(() =>
+      expect(
+        (result.current.dataHealth as { summary?: { statements_count?: number } } | null)?.summary
+          ?.statements_count
+      ).toBe(3)
+    );
+    expect(result.current.loadedTabs.health).toBe(true);
+  });
+
+  it("drops active-tab retention once the user navigates away before refresh finishes", async () => {
+    const nextHoldings = deferred<unknown[]>();
+    let holdingsCall = 0;
+
+    apiJsonMock.mockImplementation(async (url: string) => {
+      if (url === "/api/meta") return { current_fy: TEST_FY, pans: [], accounts: [] };
+      if (url.startsWith("/api/data-health")) return { scope: "Family", summary: { attention_count: 0 } };
+      if (url.startsWith("/api/holdings/summary")) return {};
+      if (url.startsWith("/api/holdings")) {
+        holdingsCall += 1;
+        return holdingsCall === 1 ? [holding(1, "Old")] : nextHoldings.promise;
+      }
+      if (url.startsWith("/api/lots")) return [];
+      if (url.startsWith("/api/events")) return [];
+      if (url.startsWith("/api/unmatched-sales")) return [];
+      if (url === "/api/imports") return [];
+      if (url === "/api/jobs") return [];
+      if (url === "/api/settings/summary") return {};
+      throw new Error(`Unhandled ${url}`);
+    });
+
+    const { result, rerender } = renderHook((props) => useLedgerData(props), {
+      initialProps: params({ tab: "holdings" }),
+    });
+    await waitFor(() => expect(result.current.holdings.map((h) => h.name)).toEqual(["Old"]));
+
+    act(() => {
+      void result.current.refreshData();
+    });
+    await waitFor(() => expect(holdingsCall).toBe(2));
+    // While still on Holdings, retained data remains visible during revalidation.
+    expect(result.current.holdings.map((h) => h.name)).toEqual(["Old"]);
+    expect(result.current.loadedTabs.holdings).toBe(true);
+
+    // Navigate away and back before epoch-1 resolves -> no longer retained, shows loading state.
+    rerender(params({ tab: "inbox" }));
+    await waitFor(() => expect(result.current.loadedTabs.inbox).toBe(true));
+
+    rerender(params({ tab: "holdings" }));
+    expect(result.current.loadedTabs.holdings).toBe(false);
+    expect(result.current.holdings).toHaveLength(0);
+
+    await act(async () => {
+      nextHoldings.resolve([holding(2, "New")]);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(result.current.holdings.map((h) => h.name)).toEqual(["New"]));
+    expect(result.current.loadedTabs.holdings).toBe(true);
+  });
+
+  it("never hydrates an older-epoch period cache entry on Overview", async () => {
+    const nextMax = deferred<{ net_worth: string }>();
+    let maxCall = 0;
+
+    apiJsonMock.mockImplementation(async (url: string) => {
+      if (url === "/api/meta") return { current_fy: TEST_FY, pans: [], accounts: [] };
+      if (url.startsWith("/api/data-health")) return { scope: "Family", summary: { attention_count: 0 } };
+      if (url.startsWith("/api/overview")) {
+        if (url.includes("period=MAX")) {
+          maxCall += 1;
+          return maxCall === 1 ? { net_worth: "0" } : nextMax.promise;
+        }
+        return { net_worth: "12345" };
+      }
+      if (url === "/api/imports") return [];
+      if (url === "/api/jobs") return [];
+      if (url === "/api/settings/summary") return {};
+      if (url === "/api/data-mode") return { data_mode: "real", ledger_version: "v2" };
+      throw new Error(`Unhandled ${url}`);
+    });
+
+    const snapshots: Array<string | null> = [];
+    const { result, rerender } = renderHook(
+      (props) => {
+        const value = useLedgerData(props);
+        if (props.tab === "overview" && props.selectedPeriod === "MAX") {
+          snapshots.push((value.overview as { net_worth?: string } | null)?.net_worth ?? null);
+        }
+        return value;
+      },
+      { initialProps: params({ tab: "overview", selectedPeriod: "1Y" }) }
+    );
+    await waitFor(() =>
+      expect((result.current.overview as { net_worth?: string } | null)?.net_worth).toBe("12345")
+    );
+
+    rerender(params({ tab: "overview", selectedPeriod: "MAX" }));
+    await waitFor(() =>
+      expect((result.current.overview as { net_worth?: string } | null)?.net_worth).toBe("0")
+    );
+
+    rerender(params({ tab: "inbox", selectedPeriod: "1Y" }));
+    await waitFor(() => expect(result.current.loadedTabs.inbox).toBe(true));
+    await act(async () => {
+      await result.current.refreshAfterWrite();
+    });
+
+    // Overview 1Y is refetched by refreshAfterWrite; wait for it to land at epoch 1.
+    await waitFor(() =>
+      expect((result.current.overview as { net_worth?: string } | null)?.net_worth).toBe("12345")
+    );
+
+    const beforeMax = snapshots.length;
+    rerender(params({ tab: "overview", selectedPeriod: "MAX" }));
+    await waitFor(() => expect(maxCall).toBe(2));
+
+    // Must keep showing the epoch-1 1Y payload while epoch-1 MAX loads, never stale epoch-0 "0".
+    expect(snapshots.slice(beforeMax).includes("0")).toBe(false);
+
+    await act(async () => {
+      nextMax.resolve({ net_worth: "99999" });
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect((result.current.overview as { net_worth?: string } | null)?.net_worth).toBe("99999")
+    );
+  });
+});
