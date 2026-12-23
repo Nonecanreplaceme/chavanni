@@ -1368,6 +1368,7 @@ def create_ext_read_service(
             empty=is_empty,
             pan_id=ov_pid,
             has_events=has_events,
+            old_price_ids=twr_res.old_price_ids,
         )
         prov = provenance_dates(ledger, hs, pan=eff_pan)
         return {
