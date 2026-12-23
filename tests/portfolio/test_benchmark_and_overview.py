@@ -461,6 +461,15 @@ def test_overview_market_cap_eligibility_excludes_debt_etf_and_unknown_fund(tmp_
                 """
             ).lastrowid
         )
+        generic_debt_etf = int(
+            conn.execute(
+                """
+                INSERT INTO instruments (kind, isin, ticker, exchange, name, category, sub_category, currency)
+                VALUES ('etf', 'INF740KA1EU7', 'LIQUIDADD', 'NSE', 'DSP NIFTY 1D Rate Liquid ETF',
+                        'Other Scheme', 'Other ETFs', 'INR')
+                """
+            ).lastrowid
+        )
         unknown_mf = int(
             conn.execute(
                 """
@@ -469,7 +478,9 @@ def test_overview_market_cap_eligibility_excludes_debt_etf_and_unknown_fund(tmp_
                 """
             ).lastrowid
         )
-        for idx, (inst_id, qty, px) in enumerate(((debt_etf, "10", "1000"), (unknown_mf, "20", "100"))):
+        for idx, (inst_id, qty, px) in enumerate(
+            ((debt_etf, "10", "1000"), (generic_debt_etf, "5", "1000"), (unknown_mf, "20", "100"))
+        ):
             conn.execute(
                 """
                 INSERT INTO ledger_events (
@@ -479,10 +490,11 @@ def test_overview_market_cap_eligibility_excludes_debt_etf_and_unknown_fund(tmp_
                 """,
                 (acc_id, inst_id, qty, px, str(Decimal(qty) * Decimal(px)), f"k_{idx}", now),
             )
-            conn.execute(
-                "INSERT INTO prices (instrument_id, as_of, source, price, currency) VALUES (?, '2026-12-22', 'test', ?, 'INR')",
-                (inst_id, px),
-            )
+            if inst_id != generic_debt_etf:
+                conn.execute(
+                    "INSERT INTO prices (instrument_id, as_of, source, price, currency) VALUES (?, '2026-12-22', 'test', ?, 'INR')",
+                    (inst_id, px),
+                )
     conn.close()
 
     with client:

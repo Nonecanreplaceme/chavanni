@@ -494,7 +494,7 @@ def equity_market_cap_eligibility(
                 continue
         elif h.kind in ("etf", "mutual_fund"):
             asset_class, _source, _detail = _fund_asset_class(ledger, h)
-            if not _fund_opens_lookthrough(asset_class):
+            if not _fund_opens_lookthrough(asset_class) or asset_class == "other":
                 continue
         else:
             continue
