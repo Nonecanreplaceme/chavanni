@@ -34,12 +34,11 @@ The MFCentral Detailed CAS parser is a core built-in used during CAS import. Req
 
 ## Contributing a built-in
 
-If you need a new parser, built-in proposer, or rule that must ship inside Chavanni, contribute Python to the repository and follow the same contracts:
+First check [Core or extension?](README.md#core-or-extension) and open a [proposal](../../CONTRIBUTING.md#propose-first). New parsers also need a [real file and a safe test file](../../CONTRIBUTING.md#file-formats). Then follow the same contracts as other extensions:
 
 - Parsers live under `src/chavanni/core/ingest/parsers/` and register through the parser interface.
 - Proposals use the review-queue/change-set contract instead of writing the ledger directly.
 - Built-in extension behavior lives under `src/chavanni/core/extensions/` (for example `corporate_action_proposer.py`).
-- Add tests under `tests/` and run `./scripts/check.sh`.
 
 See [Architecture](../architecture.md) and [Development](../development.md). For user-installable code without changing core, build a [WASM plugin](wasm-plugins.md) or a [connected app](connected-apps.md).
 

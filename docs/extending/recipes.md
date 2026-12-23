@@ -67,6 +67,6 @@ Recipe files are limited to 64 KiB. `id` must be 2–64 lowercase letters, digit
 - **Local check:** upload the recipe, then import a real export in **Inbox → Import** and compare the preview row count and totals with the broker's export. Check a few dates, quantities, and amounts.
 - **Install:** **Settings → Extensions → Broker Recipes → Load .toml recipe**. Toggle a recipe off/on or remove a user recipe there.
 - **Do not cover a bundled ID:** user recipes cannot use a bundled recipe's `id`.
-- **Share it:** open a [Broker Recipe issue](https://github.com/shantanugoel/chavanni/issues/new?template=broker-recipe.yml) and attach the `.toml` plus the synthetic sample. Never attach real statements or personal data.
+- **Share it:** open a [Broker Recipe issue](https://github.com/shantanugoel/chavanni/issues/new?template=broker-recipe.yml) and attach the `.toml` plus the synthetic sample. See [File formats](../../CONTRIBUTING.md#file-formats) for what to test and what's safe to share.
 
 See also: [Extending Chavanni](README.md) · [User guide](../user-guide.md) · [CLI & MCP](../cli-and-mcp.md)

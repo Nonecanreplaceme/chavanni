@@ -22,7 +22,7 @@ Chavanni is a local-first Indian portfolio and tax workbench for a multi-PAN hou
 | [NPS](nps.md) | NPS holdings, scheme changes, charges, NAV feed terms, and tax limits |
 | [Design language](design-language.md) | Visual tokens, typography, number formatting, accessibility, and copy |
 | [AMFI fund class decisions](amfi-fund-class-decisions.md) | Evidence and decisions behind mutual-fund tax classification |
-| [Development](development.md) | Local checks, test policy, privacy scan, CI, and releases |
+| [Development](development.md) | Setup, throwaway data, checks, test policy, privacy scan, CI, and releases |
 
 ## Extending Chavanni
 
@@ -38,6 +38,7 @@ Chavanni is a local-first Indian portfolio and tax workbench for a multi-PAN hou
 
 ## Project
 
+- [Contributing](../CONTRIBUTING.md) — bugs, proposals and pull requests
 - [Changelog](../CHANGELOG.md)
 - [GitHub Issues](https://github.com/shantanugoel/chavanni/issues) — bug reports and planned work
 - [License](../LICENSE) — MIT
