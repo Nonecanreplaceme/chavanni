@@ -564,7 +564,12 @@ export const App: React.FC = () => {
           return;
         }
         setInboxJob(null);
-        if (hashTab === "review" || hashTab === "upload" || hashTab === "history") {
+        if (
+          hashTab === "review" ||
+          hashTab === "alerts" ||
+          hashTab === "upload" ||
+          hashTab === "history"
+        ) {
           setInboxSubTab(hashTab);
           setInboxSubTabExplicit(true);
         }

@@ -1,7 +1,7 @@
 import React from "react";
 import type { components } from "../../api/schema";
 import { Money } from "../money/Money";
-import { showsEventAmount } from "../../lib/holdingsPanel";
+import { hidesEventUnitsAndPrice, showsEventAmount } from "../../lib/holdingsPanel";
 import { eventTypePillClass, type OverviewNavigate } from "../../lib/overview";
 
 type OverviewResponse = components["schemas"]["OverviewResponse"];
@@ -59,7 +59,9 @@ export const OverviewRecentActivity: React.FC<{
                       </td>
                       <td className="num">
                         <span className="inline-flex flex-col items-end">
-                          <span>{Number(ev.quantity).toFixed(3)}</span>
+                          <span>
+                            {hidesEventUnitsAndPrice(ev) ? "—" : Number(ev.quantity).toFixed(3)}
+                          </span>
                           {ev.statement_note && (
                             <span className="text-[10px] text-[var(--cv-ink-muted)] text-right max-w-[180px] whitespace-normal leading-tight">
                               {ev.statement_note}

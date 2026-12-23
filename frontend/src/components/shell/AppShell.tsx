@@ -353,7 +353,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             </button>
           </div>
           <div className="px-1 font-mono-code text-[9px] tracking-[0.03em] text-[var(--cv-ink-muted)]">
-            Saved here · 20 Dec
+            Saved locally
           </div>
         </div>
       </aside>

@@ -78,6 +78,29 @@ describe("HoldingsEventEditForm field plan and event types (#233)", () => {
     }
   );
 
+  it.each([
+    { cost_known: true, acquired_known: true, state: "exact", shown: false },
+    { cost_known: true, acquired_known: true, state: "estimated", shown: false },
+    { cost_known: false, acquired_known: true, state: "unknown", shown: true },
+    { cost_known: true, acquired_known: false, state: "unknown", shown: true },
+  ])(
+    "shows the not-known notice only for an unknown cost or date ($state, $cost_known, $acquired_known)",
+    ({ cost_known, acquired_known, state, shown }) => {
+      const reasons = state === "exact" ? [] : [{ label: "Reason", note: "Why" }];
+      render(
+        <HoldingsEventEditForm
+          ev={makeState("equity", {
+            cost_known,
+            acquired_known,
+            quality: { state, label: state, reasons },
+          })}
+          onEditEvent={vi.fn().mockResolvedValue(undefined)}
+        />
+      );
+      expect(Boolean(screen.queryByText(/does not mark it as known/))).toBe(shown);
+    }
+  );
+
   it("strips hidden fields on submit for amount-only and custom valuation rows", async () => {
     const onEditEvent = vi.fn().mockResolvedValue(undefined);
     const { unmount } = render(

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
+import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { apiJson, dataModeHeaders } from "../../lib/api";
 import { ToggleSwitch } from "../common/ToggleSwitch";
 import { PluginCardView } from "../overview/OverviewPluginCards";
@@ -163,6 +164,12 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewErr, setPreviewErr] = useState<string | null>(null);
 
+  const modalRef = useRef<HTMLDivElement | null>(null);
+  const modalCloseRef = useRef<HTMLButtonElement | null>(null);
+  useFocusTrap(modalPlugin !== null, modalRef, () => setModalPlugin(null), {
+    initialFocusRef: modalCloseRef,
+  });
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const proposerEnabled =
@@ -287,6 +294,8 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
       );
       setPlugins((prev) => prev.map((p) => (p.id === plugin.id ? res.plugin : p)));
       setModalPlugin(null);
+      // Clear busy in the same render, so focus can return to the plugin's switch.
+      setBusyPluginId(null);
       if (res.run == null) {
         setStatusMsg(`${plugin.name} enabled (paused while global plugins switch is off).`);
       } else if (!res.run.ok && !res.run.skipped) {
@@ -912,13 +921,15 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
 
       {/* Preview / Enable Consent Dialog */}
       {modalPlugin && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="plugin-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-        >
-          <div className="cv-card w-full max-w-2xl max-h-[85vh] overflow-y-auto p-5 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div
+            ref={modalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="plugin-modal-title"
+            tabIndex={-1}
+            className="cv-card w-full max-w-2xl max-h-[85vh] overflow-y-auto p-5 space-y-4 focus:outline-none"
+          >
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 id="plugin-modal-title" className="text-[16px] font-semibold">
@@ -931,6 +942,7 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                 </p>
               </div>
               <button
+                ref={modalCloseRef}
                 type="button"
                 aria-label="Close preview"
                 onClick={() => setModalPlugin(null)}
