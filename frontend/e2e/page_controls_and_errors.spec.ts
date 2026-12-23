@@ -66,6 +66,8 @@ async function markControls(page: Page): Promise<number> {
     document.querySelectorAll("[data-tab-order]").forEach((el) => el.removeAttribute("data-tab-order"));
     const visible = (el: HTMLElement) => {
       if (el.closest(".sr-only") || el.closest('[role="tooltip"]')) return false;
+      // Tab stops once in a row of tabs or segments; the arrow keys move inside it.
+      if (el.tabIndex < 0 && el.closest('[role="tablist"], [role="group"], [role="radiogroup"]')) return false;
       const r = el.getBoundingClientRect();
       const s = getComputedStyle(el);
       return r.width > 0 && r.height > 0 && s.display !== "none" && s.visibility !== "hidden";

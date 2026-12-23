@@ -314,7 +314,7 @@ test("matches the columns of an unknown CSV by keyboard and imports it", async (
   await kind.focus();
   await page.keyboard.type("Shares");
   await expect(kind).toHaveText("Shares or ETFs");
-  const dateOrder = page.getByLabel("Date order");
+  const dateOrder = page.getByLabel("How are dates written in this file?");
   await dateOrder.focus();
   await page.keyboard.type("Day");
   await expect(dateOrder).toHaveText(/^Day/);

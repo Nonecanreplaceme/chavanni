@@ -78,6 +78,8 @@ export async function addAxeFailures(
   failures: string[]
 ): Promise<void> {
   const results = await new AxeBuilder({ page })
+    // Base UI's invisible focus guards: they take focus only to pass it to the next control.
+    .exclude("[data-base-ui-focus-guard]")
     .options({
       runOnly: {
         type: "tag",

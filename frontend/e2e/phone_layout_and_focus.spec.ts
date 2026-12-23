@@ -77,7 +77,7 @@ test("NPS charge form asks which account when two hold the scheme", async ({ pag
   await expect(nps).toBeVisible();
   const open = nps.getByRole("button", { name: "Add or manage NPS" });
   if ((await open.getAttribute("aria-expanded")) !== "true") await open.click();
-  await nps.getByRole("button", { name: "Charge", exact: true }).click();
+  await nps.getByRole("tab", { name: "Charge", exact: true }).click();
   const select = nps.getByLabel("Account") as import("@playwright/test").Locator;
   await expect(select).toBeVisible();
   await expect(select.locator("option", { hasText: "Select account…" })).toHaveCount(1);

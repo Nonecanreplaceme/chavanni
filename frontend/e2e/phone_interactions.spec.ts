@@ -34,7 +34,7 @@ async function ensureTheme(page: Page, theme: "light" | "dark"): Promise<void> {
   const resolved = () => page.evaluate(() => document.documentElement.getAttribute("data-theme"));
   if ((await resolved()) === theme) return;
   await page.getByRole("button", { name: /^Theme:/ }).click();
-  await page.getByRole("button", { name: theme === "light" ? "Light" : "Dark", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: theme === "light" ? "Light" : "Dark", exact: true }).click();
   await expect.poll(resolved).toBe(theme);
   await page.keyboard.press("Escape");
 }
@@ -555,7 +555,7 @@ test("NPS holdings table and forms fit and pass axe in light and dark", async ({
       await nps.getByRole("button", { name: "Add or manage NPS" }).click();
     }
     for (const tab of formTabs) {
-      await nps.getByRole("button", { name: tab, exact: true }).click();
+      await nps.getByRole("tab", { name: tab, exact: true }).click();
       await page.waitForTimeout(60);
       await addOverflowFailures(page, `NPS ${tab} @${viewport.width}`, failures);
     }
@@ -569,7 +569,7 @@ test("NPS holdings table and forms fit and pass axe in light and dark", async ({
       await nps.getByRole("button", { name: "Add or manage NPS" }).click();
     }
     for (const tab of formTabs) {
-      await nps.getByRole("button", { name: tab, exact: true }).click();
+      await nps.getByRole("tab", { name: tab, exact: true }).click();
       await page.waitForTimeout(60);
       await addAxeFailures(page, `NPS ${tab} @390 ${theme}`, failures);
     }
@@ -765,13 +765,13 @@ test("a whole import (choose file, answer PAN and conflicts, commit) works with 
   // Answer the conflict by choosing "Keep both".
   const conflict = await tabUntil(
     page,
-    (info) => info.tag === "SELECT" && info.aria.startsWith("Conflict resolution for row")
+    (info) => info.tag === "BUTTON" && info.aria.startsWith("Conflict resolution for row")
   );
-  expect(conflict.value).toBe("skip");
+  expect(conflict.text).toMatch(/^Skip/);
   await page.keyboard.type("Keep");
   await expect
     .poll(() => activeInfo(page))
-    .toMatchObject({ value: "keep_both" });
+    .toMatchObject({ text: expect.stringMatching(/^Keep both/) });
 
   // Go back to the commit button in the preview header and commit with Enter.
   const commit = await tabUntil(

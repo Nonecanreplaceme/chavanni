@@ -220,7 +220,7 @@ test("NPS charge form records a charge once", async ({ page }) => {
   await expect(nps).toBeVisible();
   const openButton = nps.getByRole("button", { name: "Add or manage NPS" });
   if ((await openButton.getAttribute("aria-expanded")) !== "true") await openButton.click();
-  await nps.getByRole("button", { name: "Charge", exact: true }).click();
+  await nps.getByRole("tab", { name: "Charge", exact: true }).click();
   const scheme = nps.getByRole("combobox", { name: /^Scheme/ });
   const schemeValue = await scheme
     .locator("option")
@@ -247,7 +247,7 @@ test("NPS scheme change form records a scheme change once", async ({ page }) => 
   await expect(nps).toBeVisible();
   const openButton = nps.getByRole("button", { name: "Add or manage NPS" });
   if ((await openButton.getAttribute("aria-expanded")) !== "true") await openButton.click();
-  await nps.getByRole("button", { name: "Scheme change", exact: true }).click();
+  await nps.getByRole("tab", { name: "Scheme change", exact: true }).click();
   const from = nps.getByLabel("From scheme");
   const options = await from.locator("option").allTextContents();
   const source = options.find((o) => o.includes("DEMOE001"));

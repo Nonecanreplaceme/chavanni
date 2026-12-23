@@ -221,7 +221,7 @@ async function ensureTheme(page: Page, theme: "light" | "dark"): Promise<void> {
   const resolved = () => page.evaluate(() => document.documentElement.getAttribute("data-theme"));
   if ((await resolved()) === theme) return;
   await page.getByRole("button", { name: /^Theme:/ }).click();
-  await page.getByRole("button", { name: theme === "light" ? "Light" : "Dark", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: theme === "light" ? "Light" : "Dark", exact: true }).click();
   await expect.poll(resolved).toBe(theme);
   await page.keyboard.press("Escape");
 }
@@ -358,7 +358,7 @@ test("axe: sign-in screen in light and dark at 390 and 1280 px", async ({ browse
         ).toBeVisible();
         await addOverflowFailures(page, `AuthScreen @${viewport.width} ${theme}`, failures);
         await addAxeFailures(page, `AuthScreen @${viewport.width} ${theme}`, failures);
-        const themeButton = page.getByRole("button", { name: /Switch theme/ });
+        const themeButton = page.getByRole("button", { name: /^Theme:/ });
         const card = page.locator("section .cv-card");
         const buttonBox = await themeButton.boundingBox();
         const cardBox = await card.boundingBox();

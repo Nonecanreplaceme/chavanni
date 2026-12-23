@@ -222,13 +222,13 @@ test("preview controls are locked while a two-file answer is pending, and a fail
   await expect(page.getByRole("heading", { name: "Batch diff preview: 2 files" })).toBeVisible();
 
   // Map the first file so it has a preview and a "Change the column matching" button.
-  const mappedCard = page.locator("div.border.rounded-\\[2px\\].overflow-hidden").filter({ hasText: "b1-mapped.csv" }).first();
+  const mappedCard = page.locator("div.border.rounded-box.overflow-hidden").filter({ hasText: "b1-mapped.csv" }).first();
   await mappedCard.getByRole("button", { name: "Match the columns yourself" }).click();
   const panel = page.getByRole("region", { name: "Match the columns yourself" });
   await expect(panel).toBeVisible();
   await panel.getByLabel("Account name").fill("B1-Mapped-Account");
   await choose(panel.getByLabel("What kind of holdings are in this file?"), "Shares or ETFs");
-  await choose(panel.getByLabel("Date order"), /^Day/);
+  await choose(panel.getByLabel("How are dates written in this file?"), /^Day/);
   await panel.getByRole("button", { name: "Continue to preview" }).click();
   await expect(page.getByRole("button", { name: "Change the column matching" })).toBeVisible();
 
@@ -292,7 +292,7 @@ test("closing unchanged matching keeps Commit, and good files commit beside an u
   const panel = page.getByRole("region", { name: "Match the columns yourself" });
   await panel.getByLabel("Account name").fill("N1 Closed Account");
   await choose(panel.getByLabel("What kind of holdings are in this file?"), "Shares or ETFs");
-  await choose(panel.getByLabel("Date order"), /^Day/);
+  await choose(panel.getByLabel("How are dates written in this file?"), /^Day/);
   await panel.getByRole("button", { name: "Continue to preview" }).click();
   const panSelect = page.getByLabel(/PAN for .*N1 Closed Account/);
   // The first choice is "Select PAN…"; the people follow it.
