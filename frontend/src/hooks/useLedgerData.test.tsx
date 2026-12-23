@@ -868,12 +868,18 @@ describe("useLedgerData epoch invalidation", () => {
   it("never flashes stale empty Data Health payload when navigating back after a write", async () => {
     const emptyHealth = {
       scope: "Family",
-      summary: { attention_count: 0, statements_count: 0 },
+      empty: true,
+      summary: { attention_count: 0 },
+      sources: [],
       items: [],
     };
     const freshHealth = {
       scope: "Family",
-      summary: { attention_count: 1, statements_count: 2 },
+      empty: false,
+      summary: { attention_count: 1 },
+      sources: [
+        { source_kind: "cas", account_id: 1, source_label: "CAMS CAS", account_label: "Primary", due: false },
+      ],
       items: [{ key: "k1", code: "missing_price" }],
     };
     const nextHealth = deferred<typeof freshHealth>();
@@ -896,7 +902,7 @@ describe("useLedgerData epoch invalidation", () => {
     const snapshots: Array<{
       tab: string;
       loaded: boolean;
-      statements: number | null;
+      sourcesCount: number | null;
     }> = [];
     const { result, rerender } = renderHook(
       (props) => {
@@ -904,9 +910,8 @@ describe("useLedgerData epoch invalidation", () => {
         snapshots.push({
           tab: props.tab,
           loaded: Boolean(value.loadedTabs.health),
-          statements:
-            (value.dataHealth as { summary?: { statements_count?: number } } | null)?.summary
-              ?.statements_count ?? null,
+          sourcesCount:
+            (value.dataHealth as { sources?: unknown[] } | null)?.sources?.length ?? null,
         });
         return value;
       },
@@ -917,8 +922,8 @@ describe("useLedgerData epoch invalidation", () => {
       expect(result.current.loadedTabs.health).toBe(true)
     );
     expect(
-      (result.current.dataHealth as unknown as typeof emptyHealth).summary.statements_count
-    ).toBe(0);
+      (result.current.dataHealth as unknown as typeof emptyHealth).sources
+    ).toHaveLength(0);
 
     // Move to Inbox and commit a write (epoch 0 -> 1).
     rerender(params({ tab: "inbox" }));
@@ -937,7 +942,7 @@ describe("useLedgerData epoch invalidation", () => {
     expect(loadingSnapshots.length).toBeGreaterThan(0);
     for (const snap of loadingSnapshots) {
       expect(snap.loaded).toBe(false);
-      expect(snap.statements).toBeNull();
+      expect(snap.sourcesCount).toBeNull();
     }
 
     await act(async () => {
@@ -947,26 +952,28 @@ describe("useLedgerData epoch invalidation", () => {
 
     await waitFor(() =>
       expect(
-        (result.current.dataHealth as unknown as typeof freshHealth)?.summary?.statements_count
-      ).toBe(2)
+        (result.current.dataHealth as unknown as typeof freshHealth)?.sources
+      ).toHaveLength(1)
     );
     expect(result.current.loadedTabs.health).toBe(true);
   });
 
   it("never flashes stale empty Look-through payload when navigating back after a write", async () => {
     const emptyLookThrough = {
-      portfolio_value: "0",
-      covered_value: "0",
+      total_value: null,
+      funds: [],
+      uncovered_holdings: [],
+      underlying_stocks: [],
       coverage_pct: null,
       overlap_pairs: [],
-      uncovered_holdings: [],
     };
     const freshLookThrough = {
-      portfolio_value: "500000",
-      covered_value: "450000",
+      total_value: "500000",
+      funds: [{ instrument_id: 1, name: "Nifty 50 Index", value: "500000" }],
+      uncovered_holdings: [],
+      underlying_stocks: [{ isin: "INE002A01018", name: "Reliance", value: "50000" }],
       coverage_pct: "90.0",
       overlap_pairs: [],
-      uncovered_holdings: [],
     };
     const nextLookThrough = deferred<typeof freshLookThrough>();
     let lookThroughCall = 0;
@@ -989,7 +996,7 @@ describe("useLedgerData epoch invalidation", () => {
     const snapshots: Array<{
       tab: string;
       loaded: boolean;
-      value: string | null;
+      totalValue: string | null | undefined;
     }> = [];
     const { result, rerender } = renderHook(
       (props) => {
@@ -997,7 +1004,7 @@ describe("useLedgerData epoch invalidation", () => {
         snapshots.push({
           tab: props.tab,
           loaded: Boolean(value.loadedTabs.overlap),
-          value: (value.lookThrough as { portfolio_value?: string } | null)?.portfolio_value ?? null,
+          totalValue: value.lookThrough ? value.lookThrough.total_value : undefined,
         });
         return value;
       },
@@ -1005,7 +1012,7 @@ describe("useLedgerData epoch invalidation", () => {
     );
 
     await waitFor(() => expect(result.current.loadedTabs.overlap).toBe(true));
-    expect((result.current.lookThrough as unknown as typeof emptyLookThrough).portfolio_value).toBe("0");
+    expect((result.current.lookThrough as unknown as typeof emptyLookThrough).total_value).toBeNull();
 
     rerender(params({ tab: "inbox" }));
     await waitFor(() => expect(result.current.loadedTabs.inbox).toBe(true));
@@ -1022,7 +1029,7 @@ describe("useLedgerData epoch invalidation", () => {
     expect(loadingSnapshots.length).toBeGreaterThan(0);
     for (const snap of loadingSnapshots) {
       expect(snap.loaded).toBe(false);
-      expect(snap.value).toBeNull();
+      expect(snap.totalValue).toBeUndefined();
     }
 
     await act(async () => {
@@ -1031,7 +1038,7 @@ describe("useLedgerData epoch invalidation", () => {
     });
 
     await waitFor(() =>
-      expect((result.current.lookThrough as unknown as typeof freshLookThrough)?.portfolio_value).toBe(
+      expect((result.current.lookThrough as unknown as typeof freshLookThrough)?.total_value).toBe(
         "500000"
       )
     );
@@ -1103,13 +1110,25 @@ describe("useLedgerData epoch invalidation", () => {
   });
 
   it("ignores a slow Look-through response from an older epoch after a write bump", async () => {
-    const slowEpoch0 = deferred<{ portfolio_value: string }>();
-    const fastEpoch1 = deferred<{ portfolio_value: string }>();
+    const slowEpoch0 = deferred<{
+      total_value: string | null;
+      funds: unknown[];
+      uncovered_holdings: unknown[];
+      underlying_stocks: unknown[];
+    }>();
+    const fastEpoch1 = deferred<{
+      total_value: string | null;
+      funds: unknown[];
+      uncovered_holdings: unknown[];
+      underlying_stocks: unknown[];
+    }>();
     let lookThroughCall = 0;
 
     apiJsonMock.mockImplementation(async (url: string) => {
       if (url === "/api/meta") return { current_fy: TEST_FY, pans: [], accounts: [] };
-      if (url.startsWith("/api/data-health")) return { scope: "Family", summary: { attention_count: 0 } };
+      if (url.startsWith("/api/data-health")) {
+        return { scope: "Family", empty: true, summary: { attention_count: 0 }, sources: [], items: [] };
+      }
       if (url.startsWith("/api/analytics/look-through")) {
         lookThroughCall += 1;
         return lookThroughCall === 1 ? slowEpoch0.promise : fastEpoch1.promise;
@@ -1141,7 +1160,12 @@ describe("useLedgerData epoch invalidation", () => {
 
     // Slow epoch-0 response lands before epoch-1 resolves -> must be ignored.
     await act(async () => {
-      slowEpoch0.resolve({ portfolio_value: "0" });
+      slowEpoch0.resolve({
+        total_value: null,
+        funds: [],
+        uncovered_holdings: [],
+        underlying_stocks: [],
+      });
       await Promise.resolve();
     });
     expect(result.current.lookThrough).toBeNull();
@@ -1149,20 +1173,33 @@ describe("useLedgerData epoch invalidation", () => {
 
     // Epoch-1 resolves with fresh data.
     await act(async () => {
-      fastEpoch1.resolve({ portfolio_value: "999999" });
+      fastEpoch1.resolve({
+        total_value: "999999",
+        funds: [{ instrument_id: 1, name: "Nifty 50", value: "999999" }],
+        uncovered_holdings: [],
+        underlying_stocks: [{ isin: "INE002A01018", name: "Reliance", value: "99999" }],
+      });
       await Promise.resolve();
     });
-    await waitFor(() =>
-      expect((result.current.lookThrough as { portfolio_value?: string } | null)?.portfolio_value).toBe(
-        "999999"
-      )
-    );
+    await waitFor(() => expect(result.current.lookThrough?.total_value).toBe("999999"));
     expect(result.current.loadedTabs.overlap).toBe(true);
   });
 
   it("ignores a slow Data Health response from an older epoch after a write bump", async () => {
-    const slowEpoch0 = deferred<{ scope: string; summary: { attention_count: number; statements_count: number } }>();
-    const fastEpoch1 = deferred<{ scope: string; summary: { attention_count: number; statements_count: number } }>();
+    const slowEpoch0 = deferred<{
+      scope: string;
+      empty: boolean;
+      summary: { attention_count: number };
+      sources: unknown[];
+      items: unknown[];
+    }>();
+    const fastEpoch1 = deferred<{
+      scope: string;
+      empty: boolean;
+      summary: { attention_count: number };
+      sources: unknown[];
+      items: unknown[];
+    }>();
     let healthCall = 0;
 
     apiJsonMock.mockImplementation(async (url: string) => {
@@ -1194,7 +1231,13 @@ describe("useLedgerData epoch invalidation", () => {
 
     // Late epoch-0 response lands before epoch-1 -> must be ignored.
     await act(async () => {
-      slowEpoch0.resolve({ scope: "Family", summary: { attention_count: 0, statements_count: 0 } });
+      slowEpoch0.resolve({
+        scope: "Family",
+        empty: true,
+        summary: { attention_count: 0 },
+        sources: [],
+        items: [],
+      });
       await Promise.resolve();
     });
     expect(result.current.dataHealth).toBeNull();
@@ -1202,15 +1245,16 @@ describe("useLedgerData epoch invalidation", () => {
 
     // Epoch-1 resolves with fresh data.
     await act(async () => {
-      fastEpoch1.resolve({ scope: "Family", summary: { attention_count: 2, statements_count: 3 } });
+      fastEpoch1.resolve({
+        scope: "Family",
+        empty: false,
+        summary: { attention_count: 2 },
+        sources: [{ source_kind: "cas", account_id: 1, source_label: "CAMS CAS", account_label: "Primary", due: false }],
+        items: [],
+      });
       await refresh;
     });
-    await waitFor(() =>
-      expect(
-        (result.current.dataHealth as { summary?: { statements_count?: number } } | null)?.summary
-          ?.statements_count
-      ).toBe(3)
-    );
+    await waitFor(() => expect(result.current.dataHealth?.sources).toHaveLength(1));
     expect(result.current.loadedTabs.health).toBe(true);
   });
 
@@ -1330,5 +1374,298 @@ describe("useLedgerData epoch invalidation", () => {
     await waitFor(() =>
       expect((result.current.overview as { net_worth?: string } | null)?.net_worth).toBe("99999")
     );
+  });
+
+  it("never restores stale empty Look-through data on a second epoch bump while loading", async () => {
+    const emptyLookThrough = {
+      total_value: null,
+      funds: [],
+      uncovered_holdings: [],
+      underlying_stocks: [],
+      coverage_pct: null,
+      overlap_pairs: [],
+    };
+    const epoch1LookThrough = deferred<typeof emptyLookThrough>();
+    const epoch2LookThrough = deferred<{
+      total_value: string;
+      funds: Array<{ instrument_id: number; name: string; value: string }>;
+      uncovered_holdings: unknown[];
+      underlying_stocks: Array<{ isin: string; name: string; value: string }>;
+      coverage_pct: string;
+      overlap_pairs: unknown[];
+    }>();
+    let lookThroughCall = 0;
+
+    apiJsonMock.mockImplementation(async (url: string) => {
+      if (url === "/api/meta") {
+        return { current_fy: TEST_FY, pans: [], accounts: [], ledger_version: "v1" };
+      }
+      if (url.startsWith("/api/data-health")) {
+        return { scope: "Family", empty: true, summary: { attention_count: 0 }, sources: [], items: [] };
+      }
+      if (url.startsWith("/api/analytics/look-through")) {
+        lookThroughCall += 1;
+        if (lookThroughCall === 1) return emptyLookThrough;
+        if (lookThroughCall === 2) return epoch1LookThrough.promise;
+        return epoch2LookThrough.promise;
+      }
+      if (url === "/api/imports") return [];
+      if (url === "/api/jobs") return [];
+      if (url === "/api/settings/summary") return {};
+      if (url.startsWith("/api/overview")) return { net_worth: "500000" };
+      if (url === "/api/data-mode") return { data_mode: "real", ledger_version: "v2" };
+      throw new Error(`Unhandled ${url}`);
+    });
+
+    const snapshots: Array<{ loaded: boolean; hasData: boolean }> = [];
+    const { result, rerender } = renderHook(
+      (props) => {
+        const value = useLedgerData(props);
+        if (props.tab === "overlap" && value.dataEpoch > 0) {
+          snapshots.push({
+            loaded: Boolean(value.loadedTabs.overlap),
+            hasData: value.lookThrough !== null,
+          });
+        }
+        return value;
+      },
+      { initialProps: params({ tab: "overlap" }) }
+    );
+
+    // Epoch 0: empty Look-through loaded.
+    await waitFor(() => expect(result.current.loadedTabs.overlap).toBe(true));
+    expect(result.current.lookThrough?.total_value).toBeNull();
+
+    // Go to Inbox and import CSV (epoch 0 -> 1).
+    rerender(params({ tab: "inbox" }));
+    await waitFor(() => expect(result.current.loadedTabs.inbox).toBe(true));
+    await act(async () => {
+      await result.current.refreshAfterWrite();
+    });
+
+    // Navigate to Look-through; epoch 1 request stays in flight.
+    rerender(params({ tab: "overlap" }));
+    await waitFor(() => expect(lookThroughCall).toBe(2));
+    expect(result.current.loadedTabs.overlap).toBe(false);
+    expect(result.current.lookThrough).toBeNull();
+
+    // While epoch 1 is still loading, /api/data-mode reports changed ledger_version -> epoch 2.
+    act(() => {
+      result.current.noteLedgerVersion("v3");
+    });
+    await waitFor(() => expect(lookThroughCall).toBe(3));
+    expect(result.current.dataEpoch).toBe(2);
+
+    // Epoch-0 empty data must NEVER have been retained across epoch 1 -> 2.
+    expect(snapshots.length).toBeGreaterThan(0);
+    for (const snap of snapshots) {
+      expect(snap.loaded).toBe(false);
+      expect(snap.hasData).toBe(false);
+    }
+
+    await act(async () => {
+      epoch2LookThrough.resolve({
+        total_value: "500000",
+        funds: [{ instrument_id: 1, name: "Nifty 50", value: "500000" }],
+        uncovered_holdings: [],
+        underlying_stocks: [{ isin: "INE002A01018", name: "Reliance", value: "50000" }],
+        coverage_pct: "100",
+        overlap_pairs: [],
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(result.current.lookThrough?.total_value).toBe("500000"));
+    expect(result.current.loadedTabs.overlap).toBe(true);
+  });
+
+  it("never restores stale empty Look-through data when retrying a failed epoch-1 fetch", async () => {
+    const emptyLookThrough = {
+      total_value: null,
+      funds: [],
+      uncovered_holdings: [],
+      underlying_stocks: [],
+      coverage_pct: null,
+      overlap_pairs: [],
+    };
+    const epoch2LookThrough = deferred<{
+      total_value: string;
+      funds: Array<{ instrument_id: number; name: string; value: string }>;
+      uncovered_holdings: unknown[];
+      underlying_stocks: Array<{ isin: string; name: string; value: string }>;
+      coverage_pct: string;
+      overlap_pairs: unknown[];
+    }>();
+    let lookThroughCall = 0;
+
+    apiJsonMock.mockImplementation(async (url: string) => {
+      if (url === "/api/meta") return { current_fy: TEST_FY, pans: [], accounts: [] };
+      if (url.startsWith("/api/data-health")) {
+        return { scope: "Family", empty: true, summary: { attention_count: 0 }, sources: [], items: [] };
+      }
+      if (url.startsWith("/api/analytics/look-through")) {
+        lookThroughCall += 1;
+        if (lookThroughCall === 1) return emptyLookThrough;
+        if (lookThroughCall === 2) throw new Error("Temporary failure");
+        return epoch2LookThrough.promise;
+      }
+      if (url === "/api/imports") return [];
+      if (url === "/api/jobs") return [];
+      if (url === "/api/settings/summary") return {};
+      if (url.startsWith("/api/overview")) return { net_worth: "500000" };
+      if (url === "/api/data-mode") return { data_mode: "real", ledger_version: "v2" };
+      throw new Error(`Unhandled ${url}`);
+    });
+
+    const snapshots: Array<{ loaded: boolean; hasData: boolean }> = [];
+    const { result, rerender } = renderHook(
+      (props) => {
+        const value = useLedgerData(props);
+        if (props.tab === "overlap" && value.dataEpoch > 0) {
+          snapshots.push({
+            loaded: Boolean(value.loadedTabs.overlap),
+            hasData: value.lookThrough !== null,
+          });
+        }
+        return value;
+      },
+      { initialProps: params({ tab: "overlap" }) }
+    );
+
+    // Epoch 0: empty Look-through loaded.
+    await waitFor(() => expect(result.current.loadedTabs.overlap).toBe(true));
+
+    // Go to Inbox and import (epoch 0 -> 1).
+    rerender(params({ tab: "inbox" }));
+    await waitFor(() => expect(result.current.loadedTabs.inbox).toBe(true));
+    await act(async () => {
+      await result.current.refreshAfterWrite();
+    });
+
+    // Navigate to Look-through; epoch 1 fails.
+    rerender(params({ tab: "overlap" }));
+    await waitFor(() => expect(result.current.tabError).toBe("Temporary failure"));
+    expect(result.current.loadedTabs.overlap).toBe(false);
+    expect(result.current.lookThrough).toBeNull();
+
+    // Retry (epoch 1 -> 2): stale empty epoch-0 data must NEVER reappear.
+    let retryPromise!: Promise<void>;
+    act(() => {
+      retryPromise = result.current.refreshData();
+    });
+    await waitFor(() => expect(lookThroughCall).toBe(3));
+    for (const snap of snapshots) {
+      expect(snap.loaded).toBe(false);
+      expect(snap.hasData).toBe(false);
+    }
+
+    await act(async () => {
+      epoch2LookThrough.resolve({
+        total_value: "750000",
+        funds: [{ instrument_id: 1, name: "Sensex Fund", value: "750000" }],
+        uncovered_holdings: [],
+        underlying_stocks: [{ isin: "INE002A01018", name: "Reliance", value: "75000" }],
+        coverage_pct: "100",
+        overlap_pairs: [],
+      });
+      await retryPromise;
+    });
+
+    await waitFor(() => expect(result.current.lookThrough?.total_value).toBe("750000"));
+    expect(result.current.loadedTabs.overlap).toBe(true);
+    expect(result.current.tabError).toBeNull();
+  });
+
+  it("does not retain Look-through when an Inbox write finishes after navigating to Look-through", async () => {
+    const emptyLookThrough = {
+      total_value: null,
+      funds: [],
+      uncovered_holdings: [],
+      underlying_stocks: [],
+      coverage_pct: null,
+      overlap_pairs: [],
+    };
+    const epoch1LookThrough = deferred<{
+      total_value: string;
+      funds: Array<{ instrument_id: number; name: string; value: string }>;
+      uncovered_holdings: unknown[];
+      underlying_stocks: Array<{ isin: string; name: string; value: string }>;
+      coverage_pct: string;
+      overlap_pairs: unknown[];
+    }>();
+    let lookThroughCall = 0;
+
+    apiJsonMock.mockImplementation(async (url: string) => {
+      if (url === "/api/meta") return { current_fy: TEST_FY, pans: [], accounts: [] };
+      if (url.startsWith("/api/data-health")) {
+        return { scope: "Family", empty: true, summary: { attention_count: 0 }, sources: [], items: [] };
+      }
+      if (url.startsWith("/api/analytics/look-through")) {
+        lookThroughCall += 1;
+        return lookThroughCall === 1 ? emptyLookThrough : epoch1LookThrough.promise;
+      }
+      if (url === "/api/imports") return [];
+      if (url === "/api/jobs") return [];
+      if (url === "/api/settings/summary") return {};
+      if (url.startsWith("/api/overview")) return { net_worth: "500000" };
+      if (url === "/api/data-mode") return { data_mode: "real", ledger_version: "v2" };
+      throw new Error(`Unhandled ${url}`);
+    });
+
+    const snapshots: Array<{ loaded: boolean; hasData: boolean }> = [];
+    const { result, rerender } = renderHook(
+      (props) => {
+        const value = useLedgerData(props);
+        if (props.tab === "overlap" && value.dataEpoch > 0) {
+          snapshots.push({
+            loaded: Boolean(value.loadedTabs.overlap),
+            hasData: value.lookThrough !== null,
+          });
+        }
+        return value;
+      },
+      { initialProps: params({ tab: "overlap" }) }
+    );
+
+    // Preload empty Look-through at epoch 0.
+    await waitFor(() => expect(result.current.loadedTabs.overlap).toBe(true));
+
+    // Move to Inbox and capture the refreshAfterWrite closure owned by the Inbox write.
+    rerender(params({ tab: "inbox" }));
+    await waitFor(() => expect(result.current.loadedTabs.inbox).toBe(true));
+    const inboxRefreshAfterWrite = result.current.refreshAfterWrite;
+
+    // User navigates to Look-through BEFORE the Inbox write resolves.
+    rerender(params({ tab: "overlap" }));
+    await waitFor(() => expect(result.current.loadedTabs.overlap).toBe(true));
+
+    // Now the stale Inbox write finishes and fires its captured refreshAfterWrite.
+    await act(async () => {
+      await inboxRefreshAfterWrite();
+    });
+
+    await waitFor(() => expect(lookThroughCall).toBe(2));
+    // Look-through was NOT the tab being refreshed by the Inbox write, so stale empty epoch-0
+    // data must NOT be retained while epoch 1 loads.
+    expect(snapshots.length).toBeGreaterThan(0);
+    for (const snap of snapshots) {
+      expect(snap.loaded).toBe(false);
+      expect(snap.hasData).toBe(false);
+    }
+
+    await act(async () => {
+      epoch1LookThrough.resolve({
+        total_value: "600000",
+        funds: [{ instrument_id: 1, name: "Midcap Fund", value: "600000" }],
+        uncovered_holdings: [],
+        underlying_stocks: [{ isin: "INE002A01018", name: "Reliance", value: "60000" }],
+        coverage_pct: "100",
+        overlap_pairs: [],
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(result.current.lookThrough?.total_value).toBe("600000"));
+    expect(result.current.loadedTabs.overlap).toBe(true);
   });
 });

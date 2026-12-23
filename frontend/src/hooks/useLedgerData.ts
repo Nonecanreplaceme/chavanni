@@ -319,6 +319,7 @@ export function useLedgerData({
 
   const epochRef = useRef(0);
   const loadedEpochsRef = useRef<Partial<Record<NavTab, number>>>({});
+  const loadedScopesRef = useRef<Partial<Record<NavTab, string>>>({});
   const retainedTabRef = useRef<{ tab: NavTab; epoch: number; scope: string } | null>(null);
   const metaEpochRef = useRef(-1);
   const metaRef = useRef<MetaResponse | null>(null);
@@ -447,6 +448,10 @@ export function useLedgerData({
         loadedEpochsRef.current[targetTab] === epoch
           ? loadedEpochsRef.current
           : { ...loadedEpochsRef.current, [targetTab]: epoch };
+      loadedScopesRef.current =
+        loadedScopesRef.current[targetTab] === scope
+          ? loadedScopesRef.current
+          : { ...loadedScopesRef.current, [targetTab]: scope };
       setLoadedEpochs((prev) =>
         prev[targetTab] === epoch ? prev : { ...prev, [targetTab]: epoch }
       );
@@ -1064,18 +1069,32 @@ export function useLedgerData({
     const activeKey = liveActiveKeyRef.current;
     const prevEpoch = epochRef.current;
     const prevEntry = activeKey ? cacheRef.current.get(activeKey) : undefined;
+    const loadedScopeMatches =
+      activeTab === "inbox" ||
+      activeTab === "settings" ||
+      loadedScopesRef.current[activeTab] === activeScope;
+    const wasRetainedAtPrevEpoch = Boolean(
+      retainedTabRef.current &&
+        retainedTabRef.current.tab === activeTab &&
+        retainedTabRef.current.epoch === prevEpoch &&
+        (activeTab === "inbox" ||
+          activeTab === "settings" ||
+          retainedTabRef.current.scope === activeScope)
+    );
     const hadActiveData =
-      loadedEpochsRef.current[activeTab] !== undefined ||
+      (loadedEpochsRef.current[activeTab] === prevEpoch && loadedScopeMatches) ||
       Boolean(prevEntry && prevEntry.epoch === prevEpoch) ||
-      Boolean(
-        retainedTabRef.current &&
-          retainedTabRef.current.tab === activeTab &&
-          (activeTab === "inbox" ||
-            activeTab === "settings" ||
-            retainedTabRef.current.scope === activeScope)
-      );
-    // Keep the currently visible tab's state intact while it revalidates in place.
-    if (prevEntry && prevEntry.epoch === prevEpoch && loadedEpochsRef.current[activeTab] !== prevEpoch) {
+      wasRetainedAtPrevEpoch;
+    // Only retain the tab that is both currently active and being refreshed from valid prevEpoch
+    // data. If the user navigated away before an async write finished (or the tab had not finished
+    // loading prevEpoch yet), do not retain stale data from an older epoch.
+    const shouldRetain = activeTab === tab && hadActiveData;
+    if (
+      shouldRetain &&
+      prevEntry &&
+      prevEntry.epoch === prevEpoch &&
+      loadedEpochsRef.current[activeTab] !== prevEpoch
+    ) {
       applyPayload(activeTab, prevEntry.payload, tabScope(activeTab, activeScope), prevEpoch);
     }
 
@@ -1108,13 +1127,15 @@ export function useLedgerData({
     healthAbortRef.current = null;
     healthPromiseRef.current.clear();
 
-    const nextRetained = hadActiveData
+    const nextRetained = shouldRetain
       ? { tab: activeTab, epoch: nextEpoch, scope: activeScope }
       : null;
     retainedTabRef.current = nextRetained;
     setRetainedTab(nextRetained);
     setDataEpoch(nextEpoch);
-    await fetchForTab(tab, nextEpoch);
+    if (activeTab === tab) {
+      await fetchForTab(tab, nextEpoch);
+    }
     // A local write changed the server ledger too; remember its new token so the next poll does
     // not trigger a duplicate revalidation of the page we just refreshed.
     void apiJson<{ data_mode: string; ledger_version?: string; plugins_version?: string }>("/api/data-mode")
@@ -1129,7 +1150,9 @@ export function useLedgerData({
 
   const refreshAfterWrite = useCallback(async () => {
     await refreshData();
-    void fetchForTab("overview", epochRef.current);
+    if (activeTabRef.current !== "overview") {
+      void fetchForTab("overview", epochRef.current);
+    }
   }, [refreshData, fetchForTab]);
 
   const noteLedgerVersion = useCallback(
@@ -1222,6 +1245,7 @@ export function useLedgerData({
     healthPromiseRef.current.clear();
     setDataEpoch(nextEpoch);
     loadedEpochsRef.current = {};
+    loadedScopesRef.current = {};
     retainedTabRef.current = null;
     setLoadedEpochs({});
     setRetainedTab(null);
