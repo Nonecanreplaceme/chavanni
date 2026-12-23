@@ -279,7 +279,8 @@ def refresh_instruments(
                 }
                 if hist_errored:
                     errors["sync_historical_equity"] = (
-                        f"Network error fetching history for instruments {sorted(hist_errored)}"
+                        f"Yahoo Finance gave no price history for {len(hist_errored)} of "
+                        f"{len(eq_hist_ids)} shares it was asked about"
                     )
                     errored_ids.update(hist_errored)
 

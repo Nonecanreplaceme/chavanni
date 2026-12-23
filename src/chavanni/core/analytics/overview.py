@@ -382,6 +382,7 @@ def compute_overview(
         empty=is_empty_ov,
         pan_id=ov_pid,
         has_events=has_events_ov,
+        old_price_ids=twr_res.old_price_ids,
     )
     provenance = provenance_dates(ledger, holdings_list, pan=pan or None)
 
