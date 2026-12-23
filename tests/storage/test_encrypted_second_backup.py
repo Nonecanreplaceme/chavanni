@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from chavanni.core import backup_encryption, backup_folders, jobs
 from chavanni.core.analytics.data_health import build_data_health
+from chavanni.core.clock import today_ist
 from chavanni.core.config import Config
 from chavanni.core.db import full_backup as fb
 from chavanni.core.db.connect import connect_rw
@@ -522,7 +523,7 @@ def test_a_damaged_encrypted_copy_is_not_shown_as_the_last_good_one(
     home: Install, folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home.encrypt()
-    today = date.today() - timedelta(days=1)
+    today = today_ist() - timedelta(days=1)
     monkeypatch.setattr(jobs, "today_ist", lambda: today)
     first = home.backup()
     today += timedelta(days=1)
@@ -604,6 +605,7 @@ def test_a_badly_copied_monthly_file_is_reported_and_not_kept(
 
 _RUN_AS_SCHEDULER = """
 import json, resource, sys
+from chavanni.core.clock import today_ist
 from chavanni.core.config import Config
 from chavanni.core.jobs import run_job
 second = run_job(Config.load(), "backup").summary["second_backup"]
