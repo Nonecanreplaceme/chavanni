@@ -14,6 +14,7 @@ import { ApiError, apiJson } from "../../lib/api";
 import { formatIst } from "../../lib/istDate";
 import { isBalanceAsset } from "../../lib/manualAccounts";
 import { maskPan, maskPanText } from "../../lib/pan";
+import { maskInrText } from "../../lib/privacy";
 import { sourceKindLabel } from "../../lib/sourceLabels";
 import { Money } from "../money/Money";
 import { PanText } from "../common/PanText";
@@ -106,6 +107,17 @@ function rowValue(
 /** A connected app wrote this, so any number in it can be an amount. */
 function reasonText(reason: string, privacy: boolean): string {
   return privacy ? reason.replace(/\d[\d,.]*/g, "•••") : reason;
+}
+
+/** A title, label or quote a connected app may have written. A split keeps its ratio and date. */
+function appText(
+  text: string | null | undefined,
+  changeSetKind: string | null | undefined,
+  privacy: boolean
+): string {
+  const safe = maskPanText(text);
+  if (changeSetKind === "transaction") return reasonText(safe, privacy);
+  return privacy ? maskInrText(safe) : safe;
 }
 
 export const InboxReviewTab: React.FC<{
@@ -263,7 +275,7 @@ export const InboxReviewTab: React.FC<{
       setPreview(null);
       setPdfPassword("");
       setPasswordRequired(false);
-      setStatusMessage(`Approved "${updated.title}".`);
+      setStatusMessage(`Approved "${appText(updated.title, updated.change_set_kind, privacy)}".`);
       await loadList();
       await onMutated?.();
     } catch (err) {
@@ -294,7 +306,7 @@ export const InboxReviewTab: React.FC<{
       });
       setDetail(updated);
       setPreview(null);
-      setStatusMessage(`Rejected "${updated.title}".`);
+      setStatusMessage(`Rejected "${appText(updated.title, updated.change_set_kind, privacy)}".`);
       await loadList();
       await onMutated?.();
     } catch (err) {
@@ -314,7 +326,7 @@ export const InboxReviewTab: React.FC<{
         method: "POST",
       });
       setDetail(updated);
-      setStatusMessage(`Reopened "${updated.title}".`);
+      setStatusMessage(`Reopened "${appText(updated.title, updated.change_set_kind, privacy)}".`);
       await loadList();
       await loadDetailAndPreview(updated.id);
       await onMutated?.();
@@ -335,7 +347,7 @@ export const InboxReviewTab: React.FC<{
         method: "POST",
       });
       setDetail(updated);
-      setStatusMessage(`Undid "${updated.title}".`);
+      setStatusMessage(`Undid "${appText(updated.title, updated.change_set_kind, privacy)}".`);
       await loadList();
       await onMutated?.();
     } catch (err) {
@@ -502,7 +514,7 @@ export const InboxReviewTab: React.FC<{
                       >
                         <div className="flex items-start justify-between gap-2">
                           <span className="text-[13px] font-semibold break-words">
-                            {maskPanText(it.title)}
+                            {appText(it.title, it.change_set_kind, privacy)}
                           </span>
                           <span
                             className={`shrink-0 px-1.5 py-0.5 text-[10px] rounded-[2px] border font-semibold ${
@@ -553,7 +565,7 @@ export const InboxReviewTab: React.FC<{
                       >
                         <div className="flex items-start justify-between gap-2">
                           <span className="text-[13px] font-medium break-words">
-                            {maskPanText(it.title)}
+                            {appText(it.title, it.change_set_kind, privacy)}
                           </span>
                           <span
                             className={`shrink-0 px-1.5 py-0.5 text-[10px] rounded-[2px] border font-semibold capitalize ${stateBadgeClass(it.state)}`}
@@ -584,7 +596,7 @@ export const InboxReviewTab: React.FC<{
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-[16px] font-semibold break-words">
-                        {maskPanText(detail.title)}
+                        {appText(detail.title, detail.change_set_kind, privacy)}
                       </h2>
                       <span
                         className={`px-2 py-0.5 text-[11px] rounded-[2px] border font-semibold capitalize ${stateBadgeClass(detail.state)}`}
@@ -825,7 +837,7 @@ export const InboxReviewTab: React.FC<{
                           />
                           <div className="text-[12.5px]">
                             <div className="flex flex-wrap items-center gap-1.5 font-semibold">
-                              <span>{opt.label}</span>
+                              <span>{appText(opt.label, detail.change_set_kind, privacy)}</span>
                               {opt.inferred_from_prices && (
                                 <span className="px-1.5 py-0.5 text-[10px] rounded-[2px] border border-[var(--cv-warning)]/60 bg-[var(--cv-warning-soft)] text-[var(--cv-warning)] font-semibold">
                                   Inferred from prices
@@ -855,7 +867,7 @@ export const InboxReviewTab: React.FC<{
                         className="p-3 rounded-[2px] border-l-2 border-[var(--cv-accent)] bg-[var(--cv-surface)] text-[12.5px] space-y-1"
                       >
                         <div className="flex flex-wrap items-center gap-2 font-semibold">
-                          <span>{ev.source}</span>
+                          <span>{appText(ev.source, detail.change_set_kind, privacy)}</span>
                           {ev.url && (
                             <a
                               href={ev.url}
@@ -869,7 +881,9 @@ export const InboxReviewTab: React.FC<{
                           )}
                         </div>
                         {ev.quote && (
-                          <p className="text-[var(--cv-ink-muted)] italic">&ldquo;{ev.quote}&rdquo;</p>
+                          <p className="text-[var(--cv-ink-muted)] italic">
+                            &ldquo;{appText(ev.quote, detail.change_set_kind, privacy)}&rdquo;
+                          </p>
                         )}
                       </blockquote>
                     ))}

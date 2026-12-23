@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from tests.support.corporate_action_world import PAN_A, World
 
+from chavanni.core.ledger.corporate_actions import CorporateActionError
 from chavanni.core.ledger.engine import compute_holdings, load_ledger, replay_lots
 from chavanni.core.review_queue import (
     ReviewConflictError,
@@ -92,6 +93,30 @@ def test_cost_is_the_one_holdings_shows(world: World, change: dict[str, Any]) ->
     assert after == (D("25000") if "fees" in change else None)
 
 
+def test_a_fee_change_shows_when_another_lot_has_no_known_cost(world: World) -> None:
+    inst = world.instrument(isin=ALPHA)
+    buy = world.event(world.acc_a, inst, "BUY", "2025-05-05", "10", "20000", "100")
+    world.buy(world.acc_a, inst, "2025-05-06", "5", "0")  # nobody gave its price
+    expected = {
+        "event_type": "BUY",
+        "trade_date": "2025-05-05",
+        "quantity": "10",
+        "price": "0",
+        "amount": "20000",
+        "fees": "100",
+    }
+    changes = {"price": "2000", "fees": "500"}
+    edit = {"op": "transaction_edit", "event_id": buy, "expected": expected, "changes": changes}
+    enqueue_transaction_change_set(
+        world.conn, changes=[edit], producer="mcp_token:1", producer_label="Agent"
+    )
+    item_id = int(list_review_items(world.conn, state="pending")["items"][0]["id"])
+    overall = _preview(world, item_id)["change_set_preview"]["overall_impact"]
+    assert _holdings_cost(world, inst) is None
+    assert overall["holdings_affected"] == 1
+    assert overall["before_cost"] is overall["after_cost"] is None
+
+
 def test_a_split_shows_the_gain_it_changes(world: World) -> None:
     inst = world.instrument(isin=ALPHA)
     world.buy(world.acc_a, inst, "2025-05-05", "10", "20000")
@@ -159,6 +184,32 @@ def test_an_id_and_isin_of_two_shares_cannot_be_approved(world: World) -> None:
     change = _preview(world, _propose(world, split))["change_set_preview"]
     assert not change["can_apply"]
     assert ALPHA in change["blocking_errors"][0] and "Beta Ltd" in change["blocking_errors"][0]
+
+
+def test_an_unknown_isin_cannot_be_approved_for_a_share_without_one(world: World) -> None:
+    inst = world.instrument(isin=None)
+    world.buy(world.acc_a, inst, "2025-05-05", "10", "1000")
+    split = {"action_kind": "SPLIT", "instrument_id": inst, "ex_date": "2025-07-01", "ratio_num": "5"}
+    preview = _preview(world, _propose(world, {**split, "isin": ALPHA}))
+    change = preview["change_set_preview"]
+    assert not change["can_apply"] and ALPHA in change["blocking_errors"][0]
+    with pytest.raises(CorporateActionError):
+        _approve(world, preview)
+
+
+def test_the_title_names_the_only_alternative(world: World) -> None:
+    world.buy(world.acc_a, world.instrument(isin=ALPHA), "2025-05-05", "10", "1000")
+    split = {"action_kind": "SPLIT", "isin": ALPHA, "ex_date": "2025-07-01"}
+    enqueue_change_set(
+        world.conn,
+        operations=[{**split, "ratio_num": "5"}],
+        choices=[{"label": "Two for one", "operations": [{**split, "ratio_num": "2"}]}],
+        producer="mcp_token:1",
+        producer_label="Agent",
+    )
+    item_id = int(list_review_items(world.conn, state="pending")["items"][0]["id"])
+    approved = _approve(world, _preview(world, item_id))
+    assert "2:1" in approved["title"] and "5:1" not in approved["title"]
 
 
 def test_the_title_names_the_option_that_was_approved(world: World) -> None:

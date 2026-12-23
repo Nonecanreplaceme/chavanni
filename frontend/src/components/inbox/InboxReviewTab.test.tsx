@@ -212,7 +212,7 @@ describe("InboxReviewTab", () => {
       state: "pending",
       producer: "mcp_token:3",
       producer_label: "Fee Bot",
-      title: "Fix fees & remove duplicate",
+      title: "Fix a price of 1502 & remove duplicate",
       summary: "2 edits, 1 deletion",
       source_count: 1,
       transcribed_by_agent: false,
@@ -231,7 +231,7 @@ describe("InboxReviewTab", () => {
         confirmed_shortfalls_signature: "",
       },
       preview_revision: "rev-t1",
-      evidence: [],
+      evidence: [{ source: "Contract note", quote: "Total ₹3000", url: null }],
       options: [],
     };
 

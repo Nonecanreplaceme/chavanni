@@ -1206,11 +1206,9 @@ def _check_op_isin(conn: sqlite3.Connection, op: Mapping[str, Any], inst_id: int
         return
     named = stored_instrument_row_by_isin(conn, isin) or resolve_isin_row(conn, isin)
     held = conn.execute("SELECT name, isin FROM instruments WHERE id = ?", (inst_id,)).fetchone()
-    if named is None:
-        same = not held["isin"]
-    else:
-        same = canonical_instrument_id(conn, int(named["id"])) == canonical_instrument_id(conn, inst_id)
-    if not same:
+    if named is None or (
+        canonical_instrument_id(conn, int(named["id"])) != canonical_instrument_id(conn, inst_id)
+    ):
         raise corp_actions.CorporateActionError(
             f"This proposal names ISIN {isin}, but it would change {held['name']}"
             f"{' (' + str(held['isin']) + ')' if held['isin'] else ''}. "
@@ -1361,6 +1359,7 @@ def _summarize_holdings_by_account(
     """Map `(account_id, canonical_instrument_id)` -> units, cost, value, kind across ALL accounts.
 
     The cost is the one Holdings shows: with fees, and None when part of it is unknown.
+    `known_cost` is the part that is known, so a change to it still counts as a change.
     """
     totals: dict[tuple[int, int], dict[str, Any]] = {}
     for lot in replay.open_lots:
@@ -1369,9 +1368,11 @@ def _summarize_holdings_by_account(
         if entry is None:
             inst = ledger.instruments.get(lot.instrument_id)
             kind = "custom" if inst is not None and inst.kind == "custom" else "units"
-            entry = {"units": ZERO, "cost": ZERO, "value": None, "kind": kind}
+            entry = {"units": ZERO, "cost": ZERO, "known_cost": ZERO, "value": None, "kind": kind}
             totals[key] = entry
         entry["units"] += lot.remaining_units
+        if lot.cost_known:
+            entry["known_cost"] += lot.paid_cost_with_fees
         entry["cost"] = (
             entry["cost"] + lot.paid_cost_with_fees
             if entry["cost"] is not None and lot.cost_known
@@ -1389,6 +1390,7 @@ def _summarize_holdings_by_account(
         totals[(acc_id, inst_id)] = {
             "units": state.balance,
             "cost": state.invested if state.invested_known else None,
+            "known_cost": state.invested if state.invested_known else ZERO,
             "value": state.balance,
             "kind": "cash",
         }
@@ -1413,9 +1415,11 @@ def _build_account_impacts(
         a_units = a["units"] if a is not None else ZERO
         b_cost = b["cost"] if b is not None else ZERO
         a_cost = a["cost"] if a is not None else ZERO
+        b_known = b["known_cost"] if b is not None else ZERO
+        a_known = a["known_cost"] if a is not None else ZERO
         b_val = b["value"] if b is not None else None
         a_val = a["value"] if a is not None else None
-        if b_units == a_units and b_cost == a_cost and b_val == a_val:
+        if (b_units, b_cost, b_known, b_val) == (a_units, a_cost, a_known, a_val):
             continue
         acc = after_ledger.accounts.get(acc_id) or before_ledger.accounts.get(acc_id)
         inst = after_ledger.instruments.get(inst_id) or before_ledger.instruments.get(inst_id)

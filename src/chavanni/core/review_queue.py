@@ -2377,7 +2377,7 @@ def approve_review_item(
                         new_name=op.get("new_name"),
                     )
             applied_result["selected_option_id"] = chosen["id"]
-            if len(options) > 1:
+            if chosen["operations"] != payload.get("operations"):
                 # The title came from the first proposal; name the one that was recorded.
                 approved_title = _clean_title(
                     None, " + ".join(describe_operation(op) for op in chosen["operations"])
