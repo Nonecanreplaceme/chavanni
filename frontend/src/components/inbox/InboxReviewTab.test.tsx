@@ -247,6 +247,7 @@ describe("InboxReviewTab", () => {
         return { items: [item], pending_count: 1, review_queue_version: "v2" };
       }
       if (url === "/api/review-items/99") return item;
+      if (url === "/api/review-items/99/approve") return { ...item, state: "applied" };
       if (url === "/api/review-items/99/preview") {
         const body = JSON.parse(String(init?.body || "{}")) as {
           owner_choices?: Record<string, unknown>;
@@ -433,6 +434,12 @@ describe("InboxReviewTab", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", false);
     });
+
+    // The result names the item, and hides its amount when privacy mode is turned on later.
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await screen.findByText(/^Approved .*1502/);
+    rerender(<InboxReviewTab pans={PANS} privacy={true} />);
+    expect(container.textContent).not.toContain("1502");
   });
 
   it.each([
