@@ -35,7 +35,7 @@ Add a line under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md) only when a chan
 
 ## Issues and PRs
 
-- `gh` and the API can skip templates. Fill in every part of [the PR template](.github/pull_request_template.md) or the matching [issue form](.github/ISSUE_TEMPLATE) yourself.
+- `gh` and the API can skip templates. Fill in every part of [the PR template](.github/pull_request_template.md) or the matching [issue template](.github/ISSUE_TEMPLATE) yourself.
 - Upload images with `--attach` on `gh pr create` or `gh issue create`. Don't commit them.
 - Have the user read it before you post.
 - When the maintainer asks for a PR or issue, open it without waiting for them to read it first. The three-PR limit doesn't apply to them.

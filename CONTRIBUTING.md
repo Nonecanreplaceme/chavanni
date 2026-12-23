@@ -6,11 +6,11 @@ Chavanni is a private, local-first portfolio and Indian tax workbench for a hous
 
 | You want to… | Do this |
 | --- | --- |
-| Report a bug | [Open a bug](https://github.com/shantanugoel/chavanni/issues/new?template=bug.yml) |
+| Report a bug | [Open a bug](https://github.com/shantanugoel/chavanni/issues/new?template=bug.md) |
 | Fix a clear bug, docs or tests | Open a PR |
 | Add or request a broker CSV/Excel format | [Open a broker recipe](https://github.com/shantanugoel/chavanni/issues/new?template=broker-recipe.yml) |
 | Build a plugin or connected app | Use [Extending Chavanni](docs/extending/README.md) and keep it in your own repo |
-| Change anything listed below | [Open a proposal](https://github.com/shantanugoel/chavanni/issues/new?template=proposal.yml) first |
+| Change anything listed below | [Open a proposal](https://github.com/shantanugoel/chavanni/issues/new?template=proposal.md) first |
 | Report a security problem | Follow [SECURITY.md](SECURITY.md) |
 
 ## Propose first
@@ -18,7 +18,7 @@ Chavanni is a private, local-first portfolio and Indian tax workbench for a hous
 Open a proposal before writing code for a new feature, asset type, page or file parser, a redesign, a database migration, a new dependency or network request, a tax interpretation, or a change to the API, MCP tools or extension contract.
 
 1. Read [Core or extension?](docs/extending/README.md#core-or-extension) and search existing issues. If one covers it, comment there.
-2. Fill in the proposal form. You can link a prototype branch or sketch.
+2. Fill in the proposal template. You can link a prototype branch or sketch.
 3. Wait for the maintainer to add the `accepted` label and confirm the scope, then open the PR. If the scope changes, update the issue first.
 
 A PR that skips this will be closed with a link back here, however good the code is.
