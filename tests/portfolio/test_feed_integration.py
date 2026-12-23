@@ -44,6 +44,47 @@ def _auth_client(tmp_path: Path) -> tuple[Config, TestClient]:
     return cfg, client
 
 
+def test_empty_db_has_no_feed_or_backup_attention_items_until_data_exists(tmp_path: Path) -> None:
+    cfg, client = _auth_client(tmp_path)
+
+    with client:
+        ov_empty = client.get("/api/overview").json()
+        assert ov_empty["freshness_chips"] == []
+
+        health_empty = client.get("/api/data-health").json()
+        assert health_empty["empty"] is True
+        assert health_empty["summary"]["attention_count"] == 0
+        assert [
+            i for i in health_empty["items"] if i["category"] in ("feed", "backup", "source")
+        ] == []
+
+        # Once a statement is imported, feed freshness chips and backup/feed health checks appear.
+        conn = connect_rw(cfg.db_path)
+        z_csv = (
+            b"symbol,isin,trade_date,exchange,trade_type,quantity,price,trade_id\n"
+            b"INFY,INE009A01021,2026-04-10,NSE,buy,5,1800.00,T1\n"
+        )
+        prev = preview_import(conn, z_csv, "tradebook.csv")
+        commit_import(
+            conn,
+            cfg,
+            prev,
+            z_csv,
+            pan_confirmations={u.account_key: "ABCDE1234F" for u in prev.unconfirmed_accounts},
+        )
+        conn.close()
+
+        ov_pop = client.get("/api/overview").json()
+        kinds = {c["source_kind"] for c in ov_pop["freshness_chips"]}
+        assert {"sync-nav", "sync-bhavcopy", "sync-benchmark"} <= kinds
+
+        health_pop = client.get("/api/data-health").json()
+        assert health_pop["empty"] is False
+        codes = {i["code"] for i in health_pop["items"]}
+        assert "feed_stale" in codes
+        assert "backup_missing" in codes
+
+
 def test_freshness_chips_omit_unimported_sources_and_track_imported(tmp_path: Path) -> None:
     cfg, client = _auth_client(tmp_path)
     conn = connect_rw(cfg.db_path)

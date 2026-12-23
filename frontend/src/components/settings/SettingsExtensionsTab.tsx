@@ -333,7 +333,15 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
             <p className="text-[12.5px] text-[var(--cv-ink-muted)] leading-relaxed">
               Plugins run offline inside an isolated WebAssembly sandbox with no network,
               filesystem, or secret access. Every plugin starts switched off — preview it on
-              sample data before enabling.
+              sample data before enabling.{" "}
+              <a
+                href="https://github.com/shantanugoel/chavanni/blob/main/docs/extending/wasm-plugins.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline text-[var(--cv-accent)]"
+              >
+                How to build a plugin
+              </a>
             </p>
           </div>
           <div data-testid="plugins-global-toggle">

@@ -566,35 +566,53 @@ def compute_overview(
             )
     # Feed freshness chips: age is the date of the data fetched, not when the job last ran, so a
     # job that succeeds but only finds old prices still shows as old.
-    for jname, label, thresh in [
-        ("sync-nav", "AMFI NAV", nav_thresh),
-        ("sync-bhavcopy", "NSE Bhavcopy", bhav_thresh),
-    ]:
-        check = latest_feed_check(conn, jname)
-        ld = latest_feed_data_date(conn, jname)
-        age = (today - ld).days if ld else None
+    # Omit feed chips on an empty ledger so a fresh install doesn't show stale-feed noise in Inbox.
+    has_scope_snapshots = any(
+        snap.as_of <= ledger.as_of
+        and (acc := ledger.accounts.get(snap.account_id)) is not None
+        and acc.status != "superseded"
+        and acc.superseded_by is None
+        and (not pan or acc.owner_pan == pan)
+        and (inst := ledger.instruments.get(snap.instrument_id)) is not None
+        and inst.matches_bucket(bucket)
+        for snap in ledger.snapshots
+    )
+    has_ledger_data = bool(
+        holdings_list
+        or has_scope_events(ledger, pan=pan or None, bucket=bucket)
+        or has_scope_snapshots
+        or chips
+    )
+    if has_ledger_data:
+        for jname, label, thresh in [
+            ("sync-nav", "AMFI NAV", nav_thresh),
+            ("sync-bhavcopy", "NSE Bhavcopy", bhav_thresh),
+        ]:
+            check = latest_feed_check(conn, jname)
+            ld = latest_feed_data_date(conn, jname)
+            age = (today - ld).days if ld else None
+            chips.append(
+                FreshnessChipData(
+                    source_kind=jname,
+                    label=label,
+                    last_date=ld.isoformat() if ld else None,
+                    age_days=age,
+                    stale=(age is None or age > thresh),
+                    last_checked_at=check.last_checked_at,
+                )
+            )
+        bld = latest_feed_data_date(conn, "sync-benchmark")
+        bage = (today - bld).days if bld else None
         chips.append(
             FreshnessChipData(
-                source_kind=jname,
-                label=label,
-                last_date=ld.isoformat() if ld else None,
-                age_days=age,
-                stale=(age is None or age > thresh),
-                last_checked_at=check.last_checked_at,
+                source_kind="sync-benchmark",
+                label="Nifty 50 TRI",
+                last_date=bld.isoformat() if bld else None,
+                age_days=bage,
+                stale=(bage is None or bage > max(nav_thresh, 5)),
+                last_checked_at=latest_feed_check(conn, "sync-benchmark").last_checked_at,
             )
         )
-    bld = latest_feed_data_date(conn, "sync-benchmark")
-    bage = (today - bld).days if bld else None
-    chips.append(
-        FreshnessChipData(
-            source_kind="sync-benchmark",
-            label="Nifty 50 TRI",
-            last_date=bld.isoformat() if bld else None,
-            age_days=bage,
-            stale=(bage is None or bage > max(nav_thresh, 5)),
-            last_checked_at=latest_feed_check(conn, "sync-benchmark").last_checked_at,
-        )
-    )
 
     # Allocation table and look-through coverage
     lt = compute_look_through(

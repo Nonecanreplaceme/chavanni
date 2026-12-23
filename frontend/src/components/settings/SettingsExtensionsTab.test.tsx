@@ -97,6 +97,12 @@ describe("SettingsExtensionsTab", () => {
     await waitFor(() => {
       expect(screen.getByText("Asset drift")).toBeTruthy();
     });
+    const pluginDocLink = screen.getByRole("link", { name: /How to build a plugin/i });
+    expect(pluginDocLink.getAttribute("href")).toBe(
+      "https://github.com/shantanugoel/chavanni/blob/main/docs/extending/wasm-plugins.md"
+    );
+    expect(pluginDocLink.getAttribute("target")).toBe("_blank");
+    expect(pluginDocLink.getAttribute("rel")).toBe("noopener noreferrer");
     expect(screen.getByText("Bundled")).toBeTruthy();
 
     // Preview on sample data
