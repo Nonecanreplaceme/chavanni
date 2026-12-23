@@ -4424,12 +4424,10 @@ def _solve_demat_balances(
     for aid, evs in by_account.items():
         ordered = sorted(evs, key=lambda e: _opening_sort_key(ledger, e))
         known = [ev for ev in ordered if _opening_cost_known(ev)]
-        candidates = known or ordered
-        best = candidates[0]
+        # Statements of several days can be replayed on one day: of those with the most units, the
+        # earliest stands for all of them, whatever an earlier replay already took off each row.
+        best = min(known or ordered, key=lambda e: (-_opening_q(e), _statement_day(e)))
         best_q = _opening_q(best)
-        for ev in candidates[1:]:
-            if _opening_q(ev) > best_q:
-                best, best_q = ev, _opening_q(ev)
         primary[aid] = (best, best_q, ordered)
         for ev in ordered:
             if ev is not best:
@@ -4528,12 +4526,13 @@ def _solve_demat_balances(
             broker_used_unknown[aid] = take
     donor_limits = {aid: surplus[aid] for aid in s_aids if surplus[aid] > ZERO}
     for aid in s_aids:
+        moved = ZERO
         if needs[aid] > ZERO and donor_limits:
             moved = _move_oldest_lots(
                 ledger, lots_by_acc, donor_limits, aid, needs[aid], account_rank, next_lot_id
             )
             needs[aid] -= moved
-        best_ev, q, _ordered = primary[aid]
+        best_ev, q, ordered = primary[aid]
         added = needs[aid]
         if part_settled:
             # Units of a purchase that was still settling: the purchase itself brings them.
@@ -4541,18 +4540,25 @@ def _solve_demat_balances(
             if aid in (rounded_with or {}) and added <= _PART_SETTLED_TOLERANCE:
                 added = ZERO
         if balances is not None:
-            balances.append(
-                _DematBalance(
-                    row_id=best_ev.id,
-                    account_id=aid,
-                    instrument_id=instrument_id,
-                    day=statement_day_map.get(best_ev.id, best_ev.trade_date),
-                    stated=q,
-                    own=own[aid],
-                    at_brokers=at_brokers[aid],
-                    added=added,
+            for ev in ordered:
+                # Another replay can keep these rows on days of their own, so each one is reported.
+                # A row after the one that stands for the day finds that row's units already there.
+                day = statement_day_map.get(ev.id, ev.trade_date)
+                follows = ev is not best_ev and day >= statement_day_map.get(
+                    best_ev.id, best_ev.trade_date
                 )
-            )
+                balances.append(
+                    _DematBalance(
+                        row_id=ev.id,
+                        account_id=aid,
+                        instrument_id=instrument_id,
+                        day=day,
+                        stated=_opening_q(ev),
+                        own=own[aid] + (moved + added if follows else ZERO),
+                        at_brokers=at_brokers[aid],
+                        added=added if ev is best_ev else ZERO,
+                    )
+                )
         decisions[best_ev.id] = (added, q - added, q)
         broker_assigned.set(
             aid, broker_used.get(aid, ZERO), broker_used_unknown.get(aid, ZERO)
