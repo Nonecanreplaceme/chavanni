@@ -68,6 +68,7 @@ export const DatabaseBackupCard: React.FC<DatabaseBackupCardProps> = ({
   const copyValue = async (kind: "command" | "path", value: string) => {
     try {
       await navigator.clipboard.writeText(value);
+      setError(null);
       setCopiedState({ kind, value });
       setTimeout(
         () =>
@@ -78,6 +79,7 @@ export const DatabaseBackupCard: React.FC<DatabaseBackupCardProps> = ({
       );
     } catch {
       setCopiedState(null);
+      setError(`Could not copy to clipboard. Copy manually: ${value}`);
     }
   };
 

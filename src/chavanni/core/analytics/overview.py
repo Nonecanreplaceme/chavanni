@@ -567,22 +567,16 @@ def compute_overview(
     # Feed freshness chips: age is the date of the data fetched, not when the job last ran, so a
     # job that succeeds but only finds old prices still shows as old.
     # Omit feed chips on an empty ledger so a fresh install doesn't show stale-feed noise in Inbox.
-    has_scope_snapshots = any(
+    # Use a ledger-wide check so feed chips don't flicker inconsistently across PAN/bucket filters
+    # or import formats.
+    has_any_snapshots = any(
         snap.as_of <= ledger.as_of
         and (acc := ledger.accounts.get(snap.account_id)) is not None
         and acc.status != "superseded"
         and acc.superseded_by is None
-        and (not pan or acc.owner_pan == pan)
-        and (inst := ledger.instruments.get(snap.instrument_id)) is not None
-        and inst.matches_bucket(bucket)
         for snap in ledger.snapshots
     )
-    has_ledger_data = bool(
-        holdings_list
-        or has_scope_events(ledger, pan=pan or None, bucket=bucket)
-        or has_scope_snapshots
-        or chips
-    )
+    has_ledger_data = bool(has_scope_events(ledger) or has_any_snapshots or chips)
     if has_ledger_data:
         for jname, label, thresh in [
             ("sync-nav", "AMFI NAV", nav_thresh),

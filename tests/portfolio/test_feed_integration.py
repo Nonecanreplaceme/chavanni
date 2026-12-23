@@ -78,6 +78,64 @@ def test_empty_db_has_no_feed_or_backup_attention_items_until_data_exists(tmp_pa
         kinds = {c["source_kind"] for c in ov_pop["freshness_chips"]}
         assert {"sync-nav", "sync-bhavcopy", "sync-benchmark"} <= kinds
 
+        # Feed chips remain consistent when filtering to an empty bucket or another PAN.
+        ov_mf = client.get("/api/overview", params={"bucket": "mutual_funds"}).json()
+        assert {"sync-nav", "sync-bhavcopy", "sync-benchmark"} <= {
+            c["source_kind"] for c in ov_mf["freshness_chips"]
+        }
+        other_pan_res = client.post(
+            "/api/settings/pans",
+            json={"pan": "ZZZZZ9999Z", "label": "Spouse"},
+            headers={"Origin": "https://localhost"},
+        )
+        assert other_pan_res.status_code == 200
+        other_pan_id = other_pan_res.json()["pan_id"]
+        ov_other_pan = client.get("/api/overview", params={"pan_id": other_pan_id}).json()
+        assert {"sync-nav", "sync-bhavcopy", "sync-benchmark"} <= {
+            c["source_kind"] for c in ov_other_pan["freshness_chips"]
+        }
+
+
+def test_feed_freshness_chips_consistent_with_generic_csv_and_empty_filters(tmp_path: Path) -> None:
+    """Chavanni CSV emits no import-source chip; feed chips must still stay consistent across filters."""
+    cfg, client = _auth_client(tmp_path)
+    conn = connect_rw(cfg.db_path)
+    generic_csv = (
+        b"account,pan,kind,isin,ticker,name,event_type,trade_date,quantity,price,amount,fees\n"
+        b"My Broker,ABCDE1234F,equity,INE009A01021,INFY,Infosys Ltd,BUY,2026-04-10,5,1800.00,9000.00,0\n"
+    )
+    prev = preview_import(conn, generic_csv, "trades.csv")
+    commit_import(
+        conn,
+        cfg,
+        prev,
+        generic_csv,
+        pan_confirmations={u.account_key: "ABCDE1234F" for u in prev.unconfirmed_accounts},
+    )
+    conn.close()
+
+    with client:
+        ov_all = client.get("/api/overview").json()
+        assert {"sync-nav", "sync-bhavcopy", "sync-benchmark"} <= {
+            c["source_kind"] for c in ov_all["freshness_chips"]
+        }
+        ov_mf = client.get("/api/overview", params={"bucket": "mutual_funds"}).json()
+        assert {"sync-nav", "sync-bhavcopy", "sync-benchmark"} <= {
+            c["source_kind"] for c in ov_mf["freshness_chips"]
+        }
+        other_pan_res = client.post(
+            "/api/settings/pans",
+            json={"pan": "ZZZZZ9999Z", "label": "Spouse"},
+            headers={"Origin": "https://localhost"},
+        )
+        assert other_pan_res.status_code == 200
+        ov_other_pan = client.get(
+            "/api/overview", params={"pan_id": other_pan_res.json()["pan_id"]}
+        ).json()
+        assert {"sync-nav", "sync-bhavcopy", "sync-benchmark"} <= {
+            c["source_kind"] for c in ov_other_pan["freshness_chips"]
+        }
+
         health_pop = client.get("/api/data-health").json()
         assert health_pop["empty"] is False
         codes = {i["code"] for i in health_pop["items"]}
