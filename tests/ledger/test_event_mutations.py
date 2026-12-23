@@ -402,6 +402,7 @@ def _insert_event(
     price: str = "1",
     amount: str = "1000",
     fees: str = "0",
+    isin: str | None = None,
 ) -> int:
     conn = connect_rw(cfg.db_path)
     try:
@@ -415,8 +416,8 @@ def _insert_event(
             (account_kind, f"ACC-{inst_kind}-{event_type}-{name}"),
         ).lastrowid
         inst_id = conn.execute(
-            "INSERT INTO instruments (kind, name) VALUES (?, ?)",
-            (inst_kind, name),
+            "INSERT INTO instruments (kind, name, isin) VALUES (?, ?, ?)",
+            (inst_kind, name, isin),
         ).lastrowid
         ev_id = conn.execute(
             "INSERT INTO ledger_events ("
@@ -454,7 +455,7 @@ def test_patch_event_rejects_disallowed_kind_event_type_transitions(tmp_path: Pa
         ("fixed_income", "ppf", "CONTRIBUTION", ["BUY", "SELL", "DIVIDEND", "TRANSFER_OUT", "REDEMPTION"]),
         ("fixed_income", "fixed_deposit", "CONTRIBUTION", ["BUY", "SELL", "DIVIDEND", "VALUATION", "OPENING_LOT"]),
         ("fixed_income", "custom", "BUY", ["CONTRIBUTION", "WITHDRAWAL", "SWITCH_IN", "REDEMPTION", "DIVIDEND_REINVEST", "INTEREST", "SGB_ISSUE", "RSU_VEST", "SEGREGATION"]),
-        ("nps", "nps", "BUY", ["SELL", "INTEREST", "DIVIDEND", "CONTRIBUTION", "WITHDRAWAL"]),
+        ("nps", "nps", "BUY", ["SELL", "INTEREST", "DIVIDEND", "CONTRIBUTION", "WITHDRAWAL", "TRANSFER_IN", "TRANSFER_OUT"]),
     ]
 
     with client:
@@ -582,3 +583,195 @@ def test_patch_event_allows_legacy_same_type_and_consistent_amount_only_updates(
         r = client.patch(f"/api/events/{mf_buy}", json={"event_type": "SWITCH_IN"}, headers=hdrs)
         assert r.status_code == 200, r.text
         assert r.json()["event_type"] == "SWITCH_IN"
+
+
+def test_patch_event_normalizes_hidden_fields_on_type_change_and_checks_reverse(
+    tmp_path: Path,
+) -> None:
+    cfg, client = _auth_client(tmp_path)
+    hdrs = {"Origin": "https://localhost"}
+
+    eq_buy = _insert_event(
+        cfg, account_kind="demat", inst_kind="equity", name="RELIANCE",
+        event_type="BUY", quantity="10", price="100", amount="1000", fees="25",
+    )
+    eq_div = _insert_event(
+        cfg, account_kind="demat", inst_kind="equity", name="ITC",
+        event_type="DIVIDEND", quantity="1", price="1", amount="1000", fees="0",
+    )
+    custom_buy = _insert_event(
+        cfg, account_kind="fixed_income", inst_kind="custom", name="Silver Bars",
+        event_type="BUY", quantity="2", price="500", amount="1000", fees="25",
+    )
+    custom_transfer = _insert_event(
+        cfg, account_kind="fixed_income", inst_kind="custom", name="Gift Ring",
+        event_type="BUY", quantity="1", price="5000", amount="5000", fees="0",
+    )
+    epf_contrib = _insert_event(
+        cfg, account_kind="fixed_income", inst_kind="epf", name="EPF A",
+        event_type="CONTRIBUTION", quantity="1", price="1", amount="12000", fees="0",
+    )
+    epf_open = _insert_event(
+        cfg, account_kind="fixed_income", inst_kind="epf", name="EPF B",
+        event_type="OPENING_LOT", quantity="1", price="50000", amount="50000", fees="0",
+    )
+
+    with client:
+        # BUY -> DIVIDEND normalizes hidden quantity/price/fees to create convention (1/1/0).
+        r = client.patch(f"/api/events/{eq_buy}", json={"event_type": "DIVIDEND"}, headers=hdrs)
+        assert r.status_code == 200, r.text
+        assert r.json()["event_type"] == "DIVIDEND"
+        assert r.json()["quantity"] == "1.0000"
+        assert r.json()["price"] == "1.00"
+        assert r.json()["amount"] == "1000.00"
+        assert r.json()["fees"] == "0.00"
+
+        # Reverse direction: DIVIDEND -> BUY runs unit-based pricing validation.
+        r = client.patch(f"/api/events/{eq_div}", json={"event_type": "BUY"}, headers=hdrs)
+        assert r.status_code == 400, r.text
+        assert "BUY" in r.json()["detail"]
+
+        r = client.patch(
+            f"/api/events/{eq_div}",
+            json={"event_type": "BUY", "quantity": "5", "price": "200"},
+            headers=hdrs,
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["event_type"] == "BUY"
+        assert r.json()["quantity"] == "5.0000"
+        assert r.json()["price"] == "200.00"
+        assert r.json()["amount"] == "1000.00"
+
+        # Custom BUY -> VALUATION resets fees to 0 and computes price from amount / units.
+        r = client.patch(
+            f"/api/events/{custom_buy}",
+            json={"event_type": "VALUATION", "quantity": "3", "amount": "1800"},
+            headers=hdrs,
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["event_type"] == "VALUATION"
+        assert r.json()["quantity"] == "3.0000"
+        assert r.json()["amount"] == "1800.00"
+        assert r.json()["price"] == "600.00"
+        assert r.json()["fees"] == "0.00"
+
+        # Direct API price-only edit on custom VALUATION is still refused.
+        val_id = r.json()["id"]
+        r = client.patch(f"/api/events/{val_id}", json={"price": "750"}, headers=hdrs)
+        assert r.status_code == 400, r.text
+
+        # Custom supports TRANSFER_IN / TRANSFER_OUT edits (matching create).
+        r = client.patch(
+            f"/api/events/{custom_transfer}",
+            json={"event_type": "TRANSFER_OUT", "confirm_shortfall": True},
+            headers=hdrs,
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["event_type"] == "TRANSFER_OUT"
+        r = client.patch(
+            f"/api/events/{r.json()['id']}",
+            json={"event_type": "TRANSFER_IN"},
+            headers=hdrs,
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["event_type"] == "TRANSFER_IN"
+
+        # EPF CONTRIBUTION -> OPENING_LOT sets price = amount (not stale 1.00).
+        r = client.patch(
+            f"/api/events/{epf_contrib}", json={"event_type": "OPENING_LOT"}, headers=hdrs
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["event_type"] == "OPENING_LOT"
+        assert r.json()["quantity"] == "1.0000"
+        assert r.json()["price"] == "12000.00"
+        assert r.json()["amount"] == "12000.00"
+        assert r.json()["fees"] == "0.00"
+
+        # EPF OPENING_LOT -> CONTRIBUTION resets price back to 1.00.
+        r = client.patch(
+            f"/api/events/{epf_open}", json={"event_type": "CONTRIBUTION"}, headers=hdrs
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["event_type"] == "CONTRIBUTION"
+        assert r.json()["quantity"] == "1.0000"
+        assert r.json()["price"] == "1.00"
+        assert r.json()["amount"] == "50000.00"
+        assert r.json()["fees"] == "0.00"
+
+
+def test_patch_event_uses_effective_kind_and_allows_legacy_fd_and_custom_edits(
+    tmp_path: Path,
+) -> None:
+    cfg, client = _auth_client(tmp_path)
+    hdrs = {"Origin": "https://localhost"}
+
+    sgb_as_equity = _insert_event(
+        cfg,
+        account_kind="demat",
+        inst_kind="equity",
+        name="SGB 2.5% Aug 2029",
+        event_type="BUY",
+        quantity="5",
+        price="4700",
+        amount="23500",
+        isin="IN0020210228",
+    )
+    legacy_fd = _insert_event(
+        cfg,
+        account_kind="fixed_income",
+        inst_kind="fixed_deposit",
+        name="Legacy FD",
+        event_type="OPENING_LOT",
+        amount="25000",
+    )
+    legacy_custom = _insert_event(
+        cfg,
+        account_kind="fixed_income",
+        inst_kind="custom",
+        name="Legacy Custom",
+        event_type="CONTRIBUTION",
+        amount="8000",
+    )
+    legacy_epf_buy = _insert_event(
+        cfg,
+        account_kind="fixed_income",
+        inst_kind="epf",
+        name="Legacy EPF Buy",
+        event_type="BUY",
+        quantity="1",
+        price="1",
+        amount="4000",
+    )
+
+    with client:
+        events = client.get("/api/events").json()
+        sgb_ev = next(e for e in events if e["id"] == sgb_as_equity)
+        assert sgb_ev["instrument_kind"] == "sgb"
+
+        detail = client.get(f"/api/holdings/{sgb_ev['instrument_id']}").json()
+        assert detail["holding"]["kind"] == "sgb"
+        assert detail["events"][0]["instrument_kind"] == "sgb"
+
+        # Effective kind is sgb: DIVIDEND is rejected, SGB_ISSUE succeeds.
+        r = client.patch(
+            f"/api/events/{sgb_as_equity}", json={"event_type": "DIVIDEND"}, headers=hdrs
+        )
+        assert r.status_code == 400, r.text
+
+        r = client.patch(
+            f"/api/events/{sgb_as_equity}", json={"event_type": "SGB_ISSUE"}, headers=hdrs
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["event_type"] == "SGB_ISSUE"
+        assert r.json()["instrument_kind"] == "sgb"
+
+        # Legacy rows keep their stored type and accept amount-only edits.
+        for ev_id, new_amt, expected_type in (
+            (legacy_fd, "30000", "OPENING_LOT"),
+            (legacy_custom, "9500", "CONTRIBUTION"),
+            (legacy_epf_buy, "4500", "BUY"),
+        ):
+            r = client.patch(f"/api/events/{ev_id}", json={"amount": new_amt}, headers=hdrs)
+            assert r.status_code == 200, (ev_id, r.text)
+            assert r.json()["event_type"] == expected_type
+            assert Decimal(r.json()["amount"]) == Decimal(new_amt)

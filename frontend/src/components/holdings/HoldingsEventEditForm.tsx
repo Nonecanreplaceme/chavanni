@@ -102,7 +102,7 @@ export const HoldingsEventEditForm: React.FC<{
                   >
                     {editEventTypesForKind(
                       editingEv.instrument_kind,
-                      editDraft.event_type,
+                      editingEv.event_type,
                       undefined,
                       editingEv.event_type === "OPENING_LOT" && editingEv.statement_units != null
                     ).map((t) => (

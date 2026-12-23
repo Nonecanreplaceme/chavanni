@@ -116,10 +116,14 @@ describe("HoldingsEventEditForm field plan and event types (#233)", () => {
     expect(onCustomEdit.mock.calls[0][1]).not.toHaveProperty("fees");
   });
 
-  it("keeps legacy currentType for fixed_deposit and filters options per kind", () => {
+  it("keeps legacy currentType for fixed_deposit even when draft type switches away", () => {
     render(
       <HoldingsEventEditForm
-        ev={makeState("fixed_deposit", { event_type: "OPENING_LOT" })}
+        ev={makeState(
+          "fixed_deposit",
+          { event_type: "OPENING_LOT" },
+          { event_type: "CONTRIBUTION" }
+        )}
         onEditEvent={vi.fn().mockResolvedValue(undefined)}
       />
     );
@@ -127,5 +131,51 @@ describe("HoldingsEventEditForm field plan and event types (#233)", () => {
       (el) => el.textContent
     );
     expect(options).toEqual(["CONTRIBUTION", "INTEREST", "WITHDRAWAL", "OPENING_LOT"]);
+  });
+
+  it("strips hidden EPF and cleared price fields when switching event types", async () => {
+    const onEditEvent = vi.fn().mockResolvedValue(undefined);
+    const { unmount } = render(
+      <HoldingsEventEditForm
+        ev={makeState(
+          "epf",
+          {
+            event_type: "CONTRIBUTION",
+            quantity: "1",
+            price: "1",
+            amount: "10000",
+            fees: "0",
+            employee_amount: "6000",
+            employer_amount: "4000",
+          },
+          { event_type: "INTEREST", employee_amount: "bad", employer_amount: "bad" }
+        )}
+        onEditEvent={onEditEvent}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(onEditEvent).toHaveBeenCalledTimes(1));
+    expect(onEditEvent.mock.calls[0][1]).toMatchObject({ event_type: "INTEREST" });
+    expect(onEditEvent.mock.calls[0][1]).not.toHaveProperty("employee_amount");
+    expect(onEditEvent.mock.calls[0][1]).not.toHaveProperty("employer_amount");
+    unmount();
+
+    const onBuyToDiv = vi.fn().mockResolvedValue(undefined);
+    render(
+      <HoldingsEventEditForm
+        ev={makeState(
+          "equity",
+          { event_type: "BUY", quantity: "10", price: "100", amount: "1000", fees: "25" },
+          { event_type: "DIVIDEND", price: "", quantity: "10" }
+        )}
+        onEditEvent={onBuyToDiv}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(onBuyToDiv).toHaveBeenCalledTimes(1));
+    expect(onBuyToDiv.mock.calls[0][1]).toMatchObject({ event_type: "DIVIDEND" });
+    expect(onBuyToDiv.mock.calls[0][1]).not.toHaveProperty("price");
+    expect(onBuyToDiv.mock.calls[0][1]).not.toHaveProperty("quantity");
+    expect(onBuyToDiv.mock.calls[0][1]).not.toHaveProperty("fees");
   });
 });

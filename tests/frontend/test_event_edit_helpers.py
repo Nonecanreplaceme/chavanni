@@ -25,6 +25,7 @@ import assert from "node:assert/strict";
 import {
   changedEventFields,
   derivedPriceHint,
+  editEventChanges,
   eventEditHint,
   eventEditSavedMessage,
   eventFormValues,
@@ -322,7 +323,59 @@ assert.equal(
 );
 assert.equal(
   eventEditHint(customVal, { ...customVal, price: "750" }, "custom"),
-  "A stated value's price comes from its amount and units. Change the amount or the units."
+  null
+);
+assert.deepEqual(
+  editEventChanges(customVal, { ...customVal, price: "750", fees: "10" }, "custom"),
+  {}
+);
+
+// Hidden draft fields are filtered identically in editEventChanges and eventEditHint.
+const epfContrib = eventFormValues({
+  event_type: "CONTRIBUTION",
+  trade_date: "2025-04-01",
+  quantity: "1",
+  price: "1",
+  amount: "10000",
+  fees: "0",
+  employee_amount: "6000",
+  employer_amount: "4000",
+});
+assert.deepEqual(
+  editEventChanges(
+    epfContrib,
+    {
+      ...epfContrib,
+      event_type: "INTEREST",
+      employee_amount: "not-a-number",
+      employer_amount: "99999",
+      taxable_corpus: "bad",
+    },
+    "epf"
+  ),
+  { event_type: "INTEREST" }
+);
+assert.equal(
+  eventEditHint(
+    epfContrib,
+    {
+      ...epfContrib,
+      event_type: "INTEREST",
+      employee_amount: "not-a-number",
+      employer_amount: "99999",
+      taxable_corpus: "bad",
+    },
+    "epf"
+  ),
+  null
+);
+assert.deepEqual(
+  editEventChanges(lt, { ...lt, event_type: "DIVIDEND", price: "", quantity: "bad", fees: "bad" }, "equity"),
+  { event_type: "DIVIDEND" }
+);
+assert.equal(
+  eventEditHint(lt, { ...lt, event_type: "DIVIDEND", price: "", quantity: "bad", fees: "bad" }, "equity"),
+  null
 );
 """
 
@@ -352,10 +405,10 @@ def test_frontend_event_edit_helpers() -> None:
 
 _PARITY_SCRIPT = r"""
 import { readFileSync } from "node:fs";
-import { changedEventFields, eventEditHint } from "./frontend/src/lib/eventEdit.ts";
+import { editEventChanges, eventEditHint } from "./frontend/src/lib/eventEdit.ts";
 const cases = JSON.parse(readFileSync(0, "utf8"));
 console.log(JSON.stringify(cases.map(([original, draft, kind]) => ({
-  sent: changedEventFields(original, draft),
+  sent: editEventChanges(original, draft, kind),
   hint: eventEditHint(original, draft, kind),
 }))));
 """
@@ -473,10 +526,19 @@ def test_edit_hint_matches_the_api_on_random_edits(tmp_path: Path) -> None:
         match = re.fullmatch(r"(Price|Amount) will become \u20b9([0-9,.]+)", hint or "")
         if hint is None:
             seen["none"] += 1
-            # No hint means nothing was worked out: what was typed is what is stored.
-            agrees = all(
-                Decimal(str(stored[k])) == Decimal(draft[k]) for k in ("price", "amount")
-            )
+            # No hint means nothing was worked out: every visible field sent matches what is stored.
+            if draft["event_type"] == "DIVIDEND":
+                agrees = Decimal(str(stored["amount"])) == Decimal(draft["amount"])
+                if original["event_type"] != "DIVIDEND":
+                    agrees = agrees and (
+                        Decimal(str(stored["quantity"])) == Decimal("1")
+                        and Decimal(str(stored["price"])) == Decimal("1")
+                        and Decimal(str(stored["fees"])) == Decimal("0")
+                    )
+            else:
+                agrees = all(
+                    Decimal(str(stored[k])) == Decimal(draft[k]) for k in ("price", "amount")
+                )
         elif match:
             field = match.group(1).lower()
             seen[field] += 1

@@ -223,10 +223,18 @@ export function editEventChanges(
 ): Partial<EventFormValues> {
   const out = changedEventFields(original, draft);
   const evType = (draft.event_type || original.event_type).trim().toUpperCase();
-  const plan = manualFieldPlan((instrumentKind ?? "").trim().toLowerCase(), evType);
+  const kind = (instrumentKind ?? "").trim().toLowerCase();
+  const plan = manualFieldPlan(kind, evType);
   if (!plan.showQuantity) delete out.quantity;
   if (!plan.showPrice) delete out.price;
   if (plan.mode !== "units") delete out.fees;
+  if (!(kind === "epf" && evType === "CONTRIBUTION")) {
+    delete out.employee_amount;
+    delete out.employer_amount;
+  }
+  if (!(kind === "epf" && evType === "OPENING_LOT")) {
+    delete out.taxable_corpus;
+  }
   return out;
 }
 
@@ -370,7 +378,7 @@ export function eventEditHint(
   draft: EventFormValues,
   instrumentKind?: string | null
 ): string | null {
-  const changed = changedEventFields(original, draft);
+  const changed = editEventChanges(original, draft, instrumentKind);
   if (Object.keys(changed).length === 0) return null;
   // Same order as the API parses numeric fields: quantity, amount, fees, price.
   for (const field of ["quantity", "amount", "fees", "price"] as const) {
@@ -392,14 +400,6 @@ export function eventEditHint(
     return null;
   }
   if (plan.mode === "custom_valuation") {
-    if (
-      changed.price !== undefined &&
-      changed.amount === undefined &&
-      changed.quantity === undefined &&
-      !typeChanged
-    ) {
-      return "A stated value's price comes from its amount and units. Change the amount or the units.";
-    }
     const qty = toDec(changed.quantity ?? original.quantity);
     if (!isPositive(qty)) {
       return "Enter the number of units this stated value is for. A custom asset is counted in units; for a one-off asset such as a plot, enter 1.";

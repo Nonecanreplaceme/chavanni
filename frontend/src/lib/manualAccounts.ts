@@ -79,12 +79,12 @@ const EXTRA_EDIT_EVENT_TYPES_BY_KIND: Record<string, string[]> = {
     "DIVIDEND_REINVEST",
     "SEGREGATION",
   ],
-  custom: [],
+  custom: ["TRANSFER_IN", "TRANSFER_OUT"],
   sgb: ["REDEMPTION"],
   epf: [],
   ppf: [],
   fixed_deposit: [],
-  nps: ["TRANSFER_IN", "TRANSFER_OUT"],
+  nps: [],
 };
 
 const EDIT_EVENT_TYPES = [

@@ -190,17 +190,64 @@ describe("HoldingEventEditForm field plan and event types (#233)", () => {
     expect(customVal.onEditEvent.mock.calls[0][1]).not.toHaveProperty("fees");
   });
 
-  it("keeps legacy currentType in fixed_deposit dropdown and restricts other kinds", () => {
-    const fd = makeProps("fixed_deposit", {
-      event_type: "VALUATION",
-      quantity: "1",
-      price: "1",
-      amount: "50000",
-    });
+  it("keeps legacy currentType in fixed_deposit dropdown even after switching draft type away", () => {
+    const fd = makeProps(
+      "fixed_deposit",
+      {
+        event_type: "VALUATION",
+        quantity: "1",
+        price: "1",
+        amount: "50000",
+      },
+      { event_type: "CONTRIBUTION" }
+    );
     render(<HoldingEventEditForm {...fd.props} />);
     const options = Array.from(screen.getByLabelText("Event type").querySelectorAll("option")).map(
       (el) => el.textContent
     );
     expect(options).toEqual(["CONTRIBUTION", "INTEREST", "WITHDRAWAL", "VALUATION"]);
+  });
+
+  it("ignores and strips stale hidden fields when switching event types", async () => {
+    const epf = makeProps(
+      "epf",
+      {
+        event_type: "CONTRIBUTION",
+        quantity: "1",
+        price: "1",
+        amount: "10000",
+        fees: "0",
+        employee_amount: "6000",
+        employer_amount: "4000",
+      },
+      {
+        event_type: "INTEREST",
+        employee_amount: "invalid",
+        employer_amount: "4000",
+        taxable_corpus: "invalid",
+      }
+    );
+    const { unmount } = render(<HoldingEventEditForm {...epf.props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(epf.onEditEvent).toHaveBeenCalledTimes(1));
+    expect(epf.onEditEvent.mock.calls[0][1]).toMatchObject({ event_type: "INTEREST" });
+    expect(epf.onEditEvent.mock.calls[0][1]).not.toHaveProperty("employee_amount");
+    expect(epf.onEditEvent.mock.calls[0][1]).not.toHaveProperty("employer_amount");
+    expect(epf.onEditEvent.mock.calls[0][1]).not.toHaveProperty("taxable_corpus");
+    unmount();
+
+    const buyToDiv = makeProps(
+      "equity",
+      { event_type: "BUY", quantity: "10", price: "100", amount: "1000", fees: "25" },
+      { event_type: "DIVIDEND", price: "", quantity: "abc", fees: "bad" }
+    );
+    render(<HoldingEventEditForm {...buyToDiv.props} />);
+    expect(screen.queryByText(/must be a number/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(buyToDiv.onEditEvent).toHaveBeenCalledTimes(1));
+    expect(buyToDiv.onEditEvent.mock.calls[0][1]).toMatchObject({ event_type: "DIVIDEND" });
+    expect(buyToDiv.onEditEvent.mock.calls[0][1]).not.toHaveProperty("price");
+    expect(buyToDiv.onEditEvent.mock.calls[0][1]).not.toHaveProperty("quantity");
+    expect(buyToDiv.onEditEvent.mock.calls[0][1]).not.toHaveProperty("fees");
   });
 });

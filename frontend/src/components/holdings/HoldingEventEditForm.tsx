@@ -118,13 +118,12 @@ export const HoldingEventEditForm: React.FC<{
                         >
                           {editEventTypesForKind(
                             detail.holding.kind,
-                            evDraft.event_type,
+                            baseValues?.event_type ?? evDraft.event_type,
                             undefined,
-                            detail.events.some(
-                              (ev) =>
-                                ev.id === editingEvId &&
-                                ev.event_type === "OPENING_LOT" &&
-                                ev.statement_units != null
+                            Boolean(
+                              original &&
+                                original.event_type === "OPENING_LOT" &&
+                                original.statement_units != null
                             )
                           ).map((t) => (
                             <option key={t} value={t}>

@@ -137,18 +137,19 @@ describe("event types offered in the manual entry form", () => {
       "OPENING_LOT",
       "DIVIDEND",
       "VALUATION",
-    ]);
-    expect(editEventTypesForKind("nps", "BUY")).toEqual([
-      "BUY",
       "TRANSFER_IN",
       "TRANSFER_OUT",
     ]);
+    expect(editEventTypesForKind("nps", "BUY")).toEqual(["BUY"]);
+    // Existing NPS transfer rows still keep their own currentType via fallback.
+    expect(editEventTypesForKind("nps", "TRANSFER_OUT")).toEqual(["BUY", "TRANSFER_OUT"]);
     expect(editEventTypesForKind("equity", "BUY")).not.toContain("VALUATION");
     expect(editEventTypesForKind("epf", "VALUATION")).toContain("VALUATION");
     expect(editEventTypesForKind("equity", "OPENING_LOT", undefined, true)).toEqual(["OPENING_LOT"]);
     expect(editEventTypesForKind("epf", "BUY")).not.toContain("DIVIDEND");
     expect(editEventTypesForKind("epf", "BUY")).toContain("BUY");
-    expect(editEventTypesForKind("custom", "BUY")).not.toContain("TRANSFER_IN");
+    expect(editEventTypesForKind("custom", "BUY")).toContain("TRANSFER_IN");
+    expect(editEventTypesForKind("custom", "BUY")).toContain("TRANSFER_OUT");
     expect(editEventTypesForKind("epf", "TRANSFER_OUT")).toContain("TRANSFER_OUT");
     expect(eventTypesForKind("equity")).toContain("TRANSFER_IN");
     expect(eventTypesForKind("equity")).toContain("TRANSFER_OUT");
