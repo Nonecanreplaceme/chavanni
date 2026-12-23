@@ -1234,3 +1234,148 @@ def test_run_propose_corporate_actions_syncs_when_enabled_and_skips_when_off(
         assert res_partial.summary["notices_submitted"] == 0
     finally:
         conn.close()
+
+
+def test_import_catchup_retries_on_lock_contention_and_resets_on_start_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    from chavanni.core.feeds import immediate
+
+    cfg, conn = _setup(tmp_path)
+    try:
+        with write_tx(conn):
+            conn.execute(
+                "INSERT OR IGNORE INTO pans (pan, pan_id, label, is_primary, created_at) "
+                "VALUES ('ABCDE1234F', 'p_ABCDE', 'Owner ABCDE', 1, '2026-01-01T00:00:00+00:00')"
+            )
+            fid_eq = conn.execute(
+                "INSERT INTO import_files (filename, source_kind, parser_version, sha256, imported_at, status) "
+                "VALUES ('eq.csv', 'zerodha_tradebook', '1', 'sha-retry', '2026-12-20T00:00:00+00:00', 'committed')"
+            ).lastrowid
+            aid = conn.execute(
+                "INSERT INTO accounts (kind, institution, external_id, owner_pan, created_at) "
+                "VALUES ('demat', 'Zerodha', 'EXT-RETRY', 'ABCDE1234F', '2026-01-01')"
+            ).lastrowid
+            eq_id = conn.execute(
+                "INSERT INTO instruments (isin, ticker, name, kind, currency) "
+                "VALUES ('INE009A01021', 'INFY', 'Infosys', 'equity', 'INR')"
+            ).lastrowid
+            conn.execute(
+                "INSERT INTO ledger_events (account_id, instrument_id, import_file_id, trade_date, event_type, quantity, price, amount, fees, source_kind, dedup_key, created_at) "
+                "VALUES (?, ?, ?, '2026-12-10', 'BUY', '10', '1000', '10000', '0', 'zerodha_tradebook', 'k-retry', '2026-12-20')",
+                (aid, eq_id, fid_eq),
+            )
+
+        monkeypatch.setattr(immediate, "_CA_LOCK_RETRY_DELAY_SECONDS", 0.01)
+        monkeypatch.setattr(immediate, "_CA_MAX_LOCK_RETRIES", 3)
+
+        attempts: list[str] = []
+
+        def _contended_runner(_c, j: str) -> None:
+            attempts.append(j)
+            if len(attempts) < 3:
+                raise RuntimeError("Job 'sync-corporate-actions' is already running.")
+
+        t = immediate.schedule_corporate_action_catchup(
+            cfg, conn, import_file_id=int(fid_eq), runner=_contended_runner
+        )
+        assert t is not None
+        t.join(timeout=2.0)
+        assert attempts == [
+            "sync-corporate-actions",
+            "sync-corporate-actions",
+            "sync-corporate-actions",
+        ]
+
+        # If thread.start() fails, admission state is reset and later calls still run.
+        orig_start = threading.Thread.start
+
+        def _boom_start(self) -> None:
+            raise RuntimeError("can't start new thread")
+
+        monkeypatch.setattr(threading.Thread, "start", _boom_start)
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            immediate.schedule_corporate_action_catchup(
+                cfg, conn, import_file_id=int(fid_eq), runner=lambda _c, _j: None
+            )
+        assert immediate.is_running() is False
+
+        monkeypatch.setattr(threading.Thread, "start", orig_start)
+        ran: list[str] = []
+        t2 = immediate.schedule_corporate_action_catchup(
+            cfg, conn, import_file_id=int(fid_eq), runner=lambda _c, j: ran.append(j)
+        )
+        assert t2 is not None
+        t2.join(timeout=2.0)
+        assert ran == ["sync-corporate-actions"]
+    finally:
+        conn.close()
+
+
+def test_proposer_double_run_distinguishes_created_vs_already_in_inbox(tmp_path: Path) -> None:
+    from chavanni.core.jobs import run_job
+
+    cfg, conn = _setup(tmp_path)
+    try:
+        _add_holding(conn, isin="INE009A01021", symbol="INFY", trade_date="2026-12-01")
+        _insert_feed(
+            conn,
+            source="nse_pr_bc",
+            exchange="NSE",
+            symbol="INFY",
+            isin="INE009A01021",
+            ex_date="2026-12-20",
+            raw_purpose="BONUS 1:1",
+            event_category="bonus",
+        )
+        set_app_settings(conn, {"sched_sync_corporate_actions_enabled": "false"})
+
+        r1 = run_job(cfg, "propose-corporate-actions")
+        assert r1.summary["proposals_submitted"] == 1
+        assert r1.summary["proposals_created"] == 1
+        assert r1.summary["proposals_deduplicated"] == 0
+        assert r1.summary["notices_created"] == 0
+        assert r1.summary["notices_deduplicated"] == 0
+
+        r2 = run_job(cfg, "propose-corporate-actions")
+        assert r2.summary["proposals_submitted"] == 1
+        assert r2.summary["proposals_created"] == 0
+        assert r2.summary["proposals_deduplicated"] == 1
+        assert conn.execute("SELECT COUNT(*) FROM review_items WHERE state = 'pending'").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_sync_corporate_actions_offline_runs_cached_proposer(tmp_path: Path) -> None:
+    import httpx
+
+    from chavanni.core.feeds.corporate_actions_sync import CorporateActionsPartialFailure
+
+    _cfg, conn = _setup(tmp_path)
+    try:
+        _add_holding(conn, isin="INE009A01021", symbol="INFY", trade_date="2026-12-01")
+        _insert_feed(
+            conn,
+            source="nse_pr_bc",
+            exchange="NSE",
+            symbol="INFY",
+            isin="INE009A01021",
+            ex_date="2026-12-20",
+            raw_purpose="BONUS 1:1",
+            event_category="bonus",
+        )
+
+        client = httpx.Client(
+            transport=httpx.MockTransport(lambda _req: httpx.Response(503))
+        )
+        with pytest.raises(CorporateActionsPartialFailure) as exc_info:
+            sync_corporate_actions_data(conn, client, as_of=date(2026, 12, 22))
+
+        prop = exc_info.value.partial_summary["proposer"]
+        assert isinstance(prop, dict)
+        assert prop["proposals_created"] == 1
+        assert conn.execute("SELECT COUNT(*) FROM review_items WHERE state = 'pending'").fetchone()[0] == 1
+    finally:
+        conn.close()

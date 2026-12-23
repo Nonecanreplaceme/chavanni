@@ -121,7 +121,14 @@ def sync_corporate_actions_data(
     from chavanni.core.settings import get_app_settings
 
     proposer_on = get_app_settings(conn).get(BUILTIN_CA_PROPOSER_ENABLED_KEY, "true") == "true"
-    if proposer_on and (nse_result is not None or (bse_result is not None and not bse_result.get("skipped"))):
+    has_cached_feed = (
+        conn.execute("SELECT 1 FROM corporate_action_feed LIMIT 1").fetchone() is not None
+    )
+    if proposer_on and (
+        nse_result is not None
+        or (bse_result is not None and not bse_result.get("skipped"))
+        or has_cached_feed
+    ):
         try:
             from chavanni.core.extensions.corporate_action_proposer import (
                 run_corporate_action_proposer,

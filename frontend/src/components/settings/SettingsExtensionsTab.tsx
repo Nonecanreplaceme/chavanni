@@ -65,8 +65,25 @@ function formatProposerOutcome(res: JobRunResultPayload | void): {
     };
   }
   const scanned = typeof s.feed_rows_scanned === "number" ? s.feed_rows_scanned : 0;
-  const proposals = typeof s.proposals_submitted === "number" ? s.proposals_submitted : 0;
-  const notices = typeof s.notices_submitted === "number" ? s.notices_submitted : 0;
+  const hasCreatedCounts =
+    typeof s.proposals_created === "number" || typeof s.notices_created === "number";
+  const proposals = hasCreatedCounts
+    ? typeof s.proposals_created === "number"
+      ? s.proposals_created
+      : 0
+    : typeof s.proposals_submitted === "number"
+    ? s.proposals_submitted
+    : 0;
+  const notices = hasCreatedCounts
+    ? typeof s.notices_created === "number"
+      ? s.notices_created
+      : 0
+    : typeof s.notices_submitted === "number"
+    ? s.notices_submitted
+    : 0;
+  const alreadyInInbox =
+    (typeof s.proposals_deduplicated === "number" ? s.proposals_deduplicated : 0) +
+    (typeof s.notices_deduplicated === "number" ? s.notices_deduplicated : 0);
   const syncSkipped = s.sync_skipped === true;
   const syncOk = s.sync_ok;
   const syncError = typeof s.sync_error === "string" && s.sync_error ? s.sync_error : null;
@@ -74,50 +91,40 @@ function formatProposerOutcome(res: JobRunResultPayload | void): {
   const proposalLabel = `${proposals} proposal${proposals === 1 ? "" : "s"}`;
   const noticeLabel = `${notices} notice${notices === 1 ? "" : "s"}`;
   const rowLabel = `${scanned} corporate-action row${scanned === 1 ? "" : "s"}`;
+  const localRowLabel = `${scanned} local corporate-action row${scanned === 1 ? "" : "s"}`;
+  const alreadySuffix = alreadyInInbox > 0 ? ` (${alreadyInInbox} already in Inbox)` : "";
+  const countSentence =
+    proposals > 0 || notices > 0
+      ? `: ${proposalLabel} and ${noticeLabel} added to Inbox${alreadySuffix}.`
+      : alreadyInInbox > 0
+      ? ` — no new corporate actions added (${alreadyInInbox} already in Inbox).`
+      : " — no matching corporate actions found for your holdings.";
 
   if (syncSkipped) {
-    if (scanned === 0 && proposals === 0 && notices === 0) {
+    if (scanned === 0 && proposals === 0 && notices === 0 && alreadyInInbox === 0) {
       return {
         isError: false,
         message:
           "Corporate-action data sync is off (0 rows scanned). Turn on Corporate-action data sync in Settings → Sync & Backups to fetch NSE/BSE notices.",
       };
     }
-    if (proposals > 0 || notices > 0) {
-      return {
-        isError: false,
-        message: `Corporate-action data sync is off. Scanned ${scanned} local corporate-action row${scanned === 1 ? "" : "s"}: ${proposalLabel} and ${noticeLabel} added to Inbox.`,
-      };
-    }
     return {
       isError: false,
-      message: `Corporate-action data sync is off. Scanned ${scanned} local corporate-action row${scanned === 1 ? "" : "s"} — no matching corporate actions found for your holdings.`,
+      message: `Corporate-action data sync is off. Scanned ${localRowLabel}${countSentence}`,
     };
   }
 
   if (syncOk === false) {
     const errPart = syncError ? ` (${syncError})` : "";
-    if (proposals > 0 || notices > 0) {
-      return {
-        isError: true,
-        message: `Corporate-action sync had an error${errPart}. Scanned ${rowLabel}: ${proposalLabel} and ${noticeLabel} added to Inbox.`,
-      };
-    }
     return {
       isError: true,
-      message: `Corporate-action sync had an error${errPart}. Scanned ${rowLabel} — no matching corporate actions found for your holdings.`,
+      message: `Corporate-action sync had an error${errPart}. Scanned ${rowLabel}${countSentence}`,
     };
   }
 
-  if (proposals > 0 || notices > 0) {
-    return {
-      isError: false,
-      message: `Scanned ${rowLabel}: ${proposalLabel} and ${noticeLabel} added to Inbox.`,
-    };
-  }
   return {
     isError: false,
-    message: `Scanned ${rowLabel} — no matching corporate actions found for your holdings.`,
+    message: `Scanned ${rowLabel}${countSentence}`,
   };
 }
 

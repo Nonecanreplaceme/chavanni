@@ -408,6 +408,25 @@ def _run_sync_corporate_actions(conn: sqlite3.Connection, _cfg: Config) -> dict[
     return sync_corporate_actions_data(conn)
 
 
+def _extract_proposer_counts(prop_res: dict[str, object]) -> dict[str, int]:
+    submitted_p = int(prop_res.get("proposals_submitted") or 0)
+    submitted_n = int(prop_res.get("notices_submitted") or 0)
+    has_created = "proposals_created" in prop_res or "notices_created" in prop_res
+    return {
+        "feed_rows_scanned": int(prop_res.get("feed_rows_scanned") or 0),
+        "proposals_submitted": submitted_p,
+        "notices_submitted": submitted_n,
+        "proposals_created": (
+            int(prop_res.get("proposals_created") or 0) if has_created else submitted_p
+        ),
+        "notices_created": (
+            int(prop_res.get("notices_created") or 0) if has_created else submitted_n
+        ),
+        "proposals_deduplicated": int(prop_res.get("proposals_deduplicated") or 0),
+        "notices_deduplicated": int(prop_res.get("notices_deduplicated") or 0),
+    }
+
+
 def _run_propose_corporate_actions(conn: sqlite3.Connection, cfg: Config) -> dict[str, object]:
     from chavanni.core.extensions.corporate_action_proposer import run_corporate_action_proposer
     from chavanni.core.feeds.corporate_actions_sync import (
@@ -423,6 +442,10 @@ def _run_propose_corporate_actions(conn: sqlite3.Connection, cfg: Config) -> dic
             "feed_rows_scanned": 0,
             "proposals_submitted": 0,
             "notices_submitted": 0,
+            "proposals_created": 0,
+            "notices_created": 0,
+            "proposals_deduplicated": 0,
+            "notices_deduplicated": 0,
             "sync_skipped": True,
             "sync_ok": None,
             "sync_error": None,
@@ -432,9 +455,7 @@ def _run_propose_corporate_actions(conn: sqlite3.Connection, cfg: Config) -> dic
         prop_res = run_corporate_action_proposer(conn)
         return {
             **prop_res,
-            "feed_rows_scanned": int(prop_res.get("feed_rows_scanned") or 0),
-            "proposals_submitted": int(prop_res.get("proposals_submitted") or 0),
-            "notices_submitted": int(prop_res.get("notices_submitted") or 0),
+            **_extract_proposer_counts(prop_res),
             "sync_skipped": True,
             "sync_ok": None,
             "sync_error": None,
@@ -463,9 +484,7 @@ def _run_propose_corporate_actions(conn: sqlite3.Connection, cfg: Config) -> dic
         return {
             "skipped": False,
             "as_of": prop_res.get("as_of"),
-            "feed_rows_scanned": int(prop_res.get("feed_rows_scanned") or 0),
-            "proposals_submitted": int(prop_res.get("proposals_submitted") or 0),
-            "notices_submitted": int(prop_res.get("notices_submitted") or 0),
+            **_extract_proposer_counts(prop_res),
             "sync_skipped": False,
             "sync_ok": False,
             "sync_error": str(exc),
@@ -482,9 +501,7 @@ def _run_propose_corporate_actions(conn: sqlite3.Connection, cfg: Config) -> dic
     return {
         "skipped": False,
         "as_of": prop_res.get("as_of"),
-        "feed_rows_scanned": int(prop_res.get("feed_rows_scanned") or 0),
-        "proposals_submitted": int(prop_res.get("proposals_submitted") or 0),
-        "notices_submitted": int(prop_res.get("notices_submitted") or 0),
+        **_extract_proposer_counts(prop_res),
         "sync_skipped": False,
         "sync_ok": True,
         "sync_error": None,

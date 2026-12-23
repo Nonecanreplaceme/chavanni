@@ -44,6 +44,9 @@ _exec_lock = threading.Lock()
 _ca_running = False
 _ca_pending = False
 _ca_thread: threading.Thread | None = None
+_ca_pause_event = threading.Event()
+_CA_LOCK_RETRY_DELAY_SECONDS = 1.0
+_CA_MAX_LOCK_RETRIES = 10
 
 # (database key) -> (IST date, instrument ids already asked successfully that day)
 _attempted_lock = threading.Lock()
@@ -338,6 +341,7 @@ def pause_and_wait(timeout: float = 5.0) -> bool:
         _paused = True
         _pending = False
         _ca_pending = False
+        _ca_pause_event.set()
         threads = [t for t in (_worker_thread, _ca_thread) if t is not None and t.is_alive()]
     if not threads:
         return True
@@ -353,6 +357,7 @@ def resume() -> None:
     global _paused
     with _state_lock:
         _paused = False
+        _ca_pause_event.clear()
 
 
 def _worker_loop(config: Config) -> None:
@@ -477,6 +482,7 @@ def _ca_catchup_worker_loop(
     from chavanni.core.jobs import run_job
 
     exec_job = runner or run_job
+    lock_retries = 0
     while True:
         conn: sqlite3.Connection | None = None
         job_name: str | None = None
@@ -499,16 +505,52 @@ def _ca_catchup_worker_loop(
             if conn is not None:
                 conn.close()
 
+        retrying_lock = False
         if job_name is not None:
             try:
                 exec_job(config, job_name)
+                lock_retries = 0
             except RuntimeError as exc:
                 if "already running" in str(exc).lower():
-                    log.info("Corporate-action catch-up coalesced (%s): %s", job_name, exc)
+                    if lock_retries < _CA_MAX_LOCK_RETRIES:
+                        lock_retries += 1
+                        retrying_lock = True
+                        log.info(
+                            "Corporate-action catch-up hit busy lock (%s); retrying (%d/%d).",
+                            job_name,
+                            lock_retries,
+                            _CA_MAX_LOCK_RETRIES,
+                        )
+                    else:
+                        log.warning(
+                            "Corporate-action catch-up (%s) gave up after %d lock retries: %s",
+                            job_name,
+                            _CA_MAX_LOCK_RETRIES,
+                            exc,
+                        )
+                        lock_retries = 0
                 else:
+                    lock_retries = 0
                     log.warning("Corporate-action catch-up (%s) failed: %s", job_name, exc)
             except Exception:
+                lock_retries = 0
                 log.warning("Corporate-action catch-up (%s) failed", job_name, exc_info=True)
+
+        if retrying_lock:
+            if _ca_pause_event.wait(timeout=_CA_LOCK_RETRY_DELAY_SECONDS):
+                with _state_lock:
+                    _ca_running = False
+                    _ca_pending = False
+                    _ca_thread = None
+                    return
+            with _state_lock:
+                if _paused:
+                    _ca_running = False
+                    _ca_pending = False
+                    _ca_thread = None
+                    return
+                _ca_pending = False
+            continue
 
         with _state_lock:
             if not _ca_pending or _paused:
@@ -555,5 +597,13 @@ def schedule_corporate_action_catchup(
             daemon=True,
         )
         _ca_thread = thread
-    thread.start()
+    try:
+        thread.start()
+    except Exception:
+        with _state_lock:
+            _ca_running = False
+            _ca_pending = False
+            if _ca_thread is thread:
+                _ca_thread = None
+        raise
     return thread

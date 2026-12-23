@@ -896,9 +896,12 @@ def api_import_commit(
     # or fails the commit when the network is slow or down.
     schedule_price_refresh_if_needed(cfg, conn)
     if not res.already_imported and (res.inserted_events > 0 or res.inserted_snapshots > 0):
-        schedule_corporate_action_catchup_if_needed(
-            cfg, conn, import_file_id=res.import_file_id
-        )
+        try:
+            schedule_corporate_action_catchup_if_needed(
+                cfg, conn, import_file_id=res.import_file_id
+            )
+        except Exception:
+            log.warning("Could not schedule corporate-action catch-up after import", exc_info=True)
     with _PREVIEW_LOCK:
         _PREVIEW_CACHE.pop(body.preview_token, None)
     return ImportCommitResponse(

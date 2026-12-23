@@ -112,9 +112,43 @@ describe("SettingsExtensionsTab", () => {
           feed_rows_scanned: 4,
           proposals_submitted: 1,
           notices_submitted: 0,
+          proposals_created: 1,
+          notices_created: 0,
+          proposals_deduplicated: 0,
+          notices_deduplicated: 0,
           sync_skipped: false,
           sync_ok: false,
           sync_error: "BSE download failed: HTTP 403",
+        },
+      })
+      .mockResolvedValueOnce({
+        job_name: "propose-corporate-actions",
+        status: "ok",
+        summary: {
+          feed_rows_scanned: 4,
+          proposals_submitted: 1,
+          notices_submitted: 0,
+          proposals_created: 0,
+          notices_created: 0,
+          proposals_deduplicated: 1,
+          notices_deduplicated: 0,
+          sync_skipped: false,
+          sync_ok: true,
+        },
+      })
+      .mockResolvedValueOnce({
+        job_name: "propose-corporate-actions",
+        status: "ok",
+        summary: {
+          feed_rows_scanned: 6,
+          proposals_submitted: 3,
+          notices_submitted: 0,
+          proposals_created: 1,
+          notices_created: 0,
+          proposals_deduplicated: 2,
+          notices_deduplicated: 0,
+          sync_skipped: false,
+          sync_ok: true,
         },
       });
     const setErrMsg = vi.fn();
@@ -157,6 +191,20 @@ describe("SettingsExtensionsTab", () => {
     await waitFor(() => {
       expect(setErrMsg).toHaveBeenCalledWith(
         "Corporate-action sync had an error (BSE download failed: HTTP 403). Scanned 4 corporate-action rows: 1 proposal and 0 notices added to Inbox."
+      );
+    });
+
+    fireEvent.click(btn);
+    await waitFor(() => {
+      expect(setStatusMsg).toHaveBeenCalledWith(
+        "Scanned 4 corporate-action rows — no new corporate actions added (1 already in Inbox)."
+      );
+    });
+
+    fireEvent.click(btn);
+    await waitFor(() => {
+      expect(setStatusMsg).toHaveBeenCalledWith(
+        "Scanned 6 corporate-action rows: 1 proposal and 0 notices added to Inbox (2 already in Inbox)."
       );
     });
   });
