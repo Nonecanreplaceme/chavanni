@@ -1290,6 +1290,11 @@ class ReconcileRowDto(BaseModel):
     note: str = Field(default="", description="Why a row can't be compared, or how mixed dates were compared.")
     transcribed_by_agent: bool = False
     corporate_action_hint: str | None = None
+    outside_broker_hint: str | None = Field(
+        default=None,
+        description="Set when a broker marked as settling outside Chavanni may hold the same units "
+        "as this statement of the person's only demat, so they may be counted twice.",
+    )
     quality: QualityDto
 
 
@@ -2232,6 +2237,10 @@ class DepositoryGroupDto(BaseModel):
     suggested_answer: str | None = Field(
         default=None,
         description="Answer that fits when the units are already held there or at a linked broker (skip), never preselected.",
+    )
+    add_keeps_cost: bool = Field(
+        default=False,
+        description="Add carries over the cost recorded with the transfer out of the person's other demat.",
     )
 
 

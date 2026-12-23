@@ -1144,6 +1144,7 @@ describe("a batch that meets an outdated preview", () => {
     has_broker_trades: true,
     question_prompt:
       "Answer: choose Add or Skip for the unmatched depository rows of HDFC Bank Ltd (******234F): this file adds 3 units.",
+    add_keeps_cost: false,
     suggested_answer: null,
   };
 

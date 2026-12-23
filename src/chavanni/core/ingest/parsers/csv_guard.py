@@ -378,6 +378,32 @@ def _heading_multiline_bad_offset(
     return None
 
 
+def _heading_swallowed_next_row(
+    heading_texts: Sequence[str], idx: int, delimiter: str, rows: Sequence[object]
+) -> bool:
+    """A damaged quotation mark joined this heading to the first cell of the next row.
+
+    The rest of that row then follows as headings, so the heading row holds data and is wider than
+    the rows below it. A wrapped heading before real date headings ("31-03-2025") has rows as wide
+    as itself.
+    """
+    text = heading_texts[idx].replace("\r\n", "\n").replace("\r", "\n")
+    first, *wrapped = text.split("\n")
+    if not any(line.strip() for line in wrapped):
+        return False
+    after = [cell.strip() for cell in heading_texts[idx + 1 :]]
+    if any(_ISIN_RE.fullmatch(cell) or _PAN_RE.fullmatch(cell) for cell in after):
+        return True
+    if not any(_is_data_value(cell) for cell in after):
+        return False
+    columns = idx + len(first.split(delimiter))
+    for row in rows:
+        cells = _row_parts(row)[1]
+        if any(cell is not None and str(cell).strip() for cell in cells[columns:]):
+            return False
+    return True
+
+
 def validate_csv_rows(
     heading_cells: Sequence[object],
     rows: Iterable[object],
@@ -390,6 +416,7 @@ def validate_csv_rows(
     row_word: str = "line",
 ) -> None:
     width = len(heading_cells)
+    rows = list(rows)
     if heading_line is not None:
         heading_texts = ["" if cell is None else str(cell) for cell in heading_cells]
         for idx in sorted(heading_quote_cells):
@@ -418,6 +445,14 @@ def validate_csv_rows(
                     raise IngestionError(
                         f"{label} {row_word} {found_line}: a quoted cell spans lines and looks "
                         f"like it contains more rows of this table. {CSV_FIX_HELP}"
+                    )
+                if _heading_swallowed_next_row(heading_texts, idx, delimiter, rows):
+                    name = cell.replace("\r", "\n").split("\n")[0].strip()
+                    where = f"the heading {name!r}" if name else f"heading {idx + 1}"
+                    raise IngestionError(
+                        f"{label} {row_word} {heading_line}: a damaged quotation mark in the "
+                        f"heading row joins {where} to the next row, so that row would be lost. "
+                        f"{CSV_FIX_HELP}"
                     )
             offsets = _row_like_line_offsets(cell, heading_cells, delimiter)
             if offsets:
