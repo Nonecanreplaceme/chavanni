@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from chavanni.core.ingest.models import IngestionError
 from chavanni.core.ingest.parsers.status_columns import unicode_words
+from chavanni.core.ledger.disclosure_rows import valid_isin
 
 CSV_FIX_HELP = (
     "Open the file in Excel or LibreOffice, check that line, and save it as CSV or XLSX."
@@ -384,30 +385,39 @@ def _heading_swallowed_next_row(
 ) -> bool:
     """A damaged quotation mark joined this heading to the first cell of the next row.
 
-    The rest of that row then follows as headings: put back together it fits the columns, and the
-    rows below are narrower than the heading row. A wrapped heading before real date headings
-    ("31-03-2025") has rows as wide as itself, even when that column is empty.
+    The rest of that row then follows as headings. Put back together, it is told from real date or
+    year headings ("31-03-2025", "2025") by the rows below: its dates stand where theirs do, and it
+    has a quantity or an ISIN too. Rows as wide as the heading row show that its columns are real.
     """
     text = heading_texts[idx].replace("\r\n", "\n").replace("\r", "\n")
-    first, *wrapped = text.split("\n")
+    wrapped = text.split("\n")[1:]
     if not any(line.strip() for line in wrapped):
         return False
-    columns = [*heading_texts[:idx], *first.split(delimiter)]
-    for row in rows:
-        cells = ["" if cell is None else str(cell) for cell in _row_parts(row)[1]]
-        if len(cells) >= len(heading_texts) or any(cell.strip() for cell in cells[len(columns) :]):
-            return False
-    joined = [*"\n".join(wrapped).split(delimiter), *heading_texts[idx + 1 :]]
-    if sum(1 for cell in joined if _is_data_value(cell)) < 2:
+    below = [
+        ["" if cell is None else str(cell).strip() for cell in _row_parts(row)[1]] for row in rows
+    ]
+    if any(len(cells) >= len(heading_texts) for cells in below):
         return False
-    in_place = sum(
-        1
-        for cell, heading in zip(joined, columns, strict=False)
-        if _ISIN_RE.fullmatch(cell.strip())
-        or (_heading_kind(heading) == "date" and _looks_like_date(cell))
-        or (_heading_kind(heading) == "number" and _looks_like_number(cell))
-    )
-    return in_place >= 2 or len(joined) == len(columns)
+    joined = [
+        cell.strip()
+        for cell in [*"\n".join(wrapped).split(delimiter), *heading_texts[idx + 1 :]]
+    ]
+    if any(valid_isin(cell) or _PAN_RE.fullmatch(cell) for cell in joined):
+        return True
+    dates = {col for col, cell in enumerate(joined) if _looks_like_date(cell)}
+    has_number = any(_looks_like_number(cell) for cell in joined)
+    dated_rows = [cells for cells in below if any(map(_looks_like_date, cells))]
+    if not dated_rows:
+        return has_number and sum(map(_is_data_value, joined)) >= 2
+    date_columns = [
+        {col for col, cell in enumerate(cells) if _looks_like_date(cell)} for cells in dated_rows
+    ]
+    if not dates or not dates <= set.union(*date_columns):
+        return False
+    always_dates = set.intersection(*date_columns) - dates
+    if any(col < len(joined) and joined[col] for col in always_dates):
+        return False
+    return has_number or any(len(cells) == len(joined) for cells in dated_rows)
 
 
 def validate_csv_rows(

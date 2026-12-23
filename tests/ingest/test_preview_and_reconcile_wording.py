@@ -404,6 +404,9 @@ def test_heading_that_swallowed_a_plain_text_cell_is_refused(heading, make, read
     assert "that row would be lost" in text and "Excel or LibreOffice" in text
 
 
+QUARTERS = "31-03-2025,30-06-2025,30-09-2025,31-12-2025"
+
+
 @pytest.mark.parametrize(
     ("heading", "row"),
     [
@@ -418,6 +421,11 @@ def test_heading_that_swallowed_a_plain_text_cell_is_refused(heading, make, read
             'Date,Name,Buy/Sell,Quantity,"Net\nPrice",31-03-2025,30-06-2025',
             "2026-04-01,Aaa,buy,1,100,,",
         ),
+        # Four empty quarters, with the trailing commas left out: as many cells as a trade has.
+        (f'Date,Name,Buy/Sell,Quantity,"Net\nPrice",{QUARTERS}', "2026-04-01,Aaa,buy,1,100"),
+        (f'Name,Date,Buy/Sell,Quantity,"Net\nPrice",{QUARTERS}', "Aaa,2026-04-01,buy,1,100"),
+        ('Name,Date,Buy/Sell,Quantity,"Net\nPrice",2022,2023,2024', "Aaa,2026-04-01,buy,1,100"),
+        ('Name,Quantity,Buy/Sell,Date,"Net\nPrice",2023,2024', "Aaa,1,buy,2026-04-01,100"),
     ],
 )
 def test_wrapped_heading_of_a_valid_file_is_still_read(heading: str, row: str) -> None:
@@ -430,6 +438,30 @@ def test_swallowed_row_is_refused_when_rows_end_with_an_extra_comma() -> None:
     raw = _swallow(MAPPED_HEAD, [_mapped_row(name) + "," for name in ("DAYA", "DAYB")])
     with pytest.raises(IngestionError, match="that row would be lost"):
         mapped_columns.load_table(raw, "g.csv")
+
+
+@pytest.mark.parametrize(
+    ("heading", "first", "below"),
+    [
+        # Run-together headings, and the empty remarks field at the end of the row left out.
+        (heading, first, below)
+        for heading, first in [
+            ("Stock,TradeDate,Side,TradeQty,TradePrice,Remarks", "DAYA,2026-04-01,buy,1,100"),
+            ("Stock,TradeDate,SettleDate,Side,TradeQty,TradePrice,Remarks", "DAYA,2026-04-01,,buy,1,100"),
+            ("Stock,TradeDate,Side,TradeQty,TradePrice,Remarks", "DAYA,2026-04-01,buy,1 Nos,Rs 100"),
+        ]
+        for below in (
+            [first.replace("DAYA", "DAYB").replace(",,", ",2026-04-02,")] * 2,
+            [first.replace("DAYA", "DAYB") + ",ok, later"] + [first.replace("DAYA", "DAYC")],
+            *([[], ["Total,,,1,100"]] if "Nos" not in first else []),
+        )
+    ],
+)
+def test_swallowed_row_without_its_last_field_is_refused(
+    heading: str, first: str, below: list[str]
+) -> None:
+    with pytest.raises(IngestionError, match="'Remarks' to the next row, so that row would be lost"):
+        mapped_columns.load_table(_swallow(heading, [first, *below]), "g.csv")
 
 
 # --------------------------------------------------------------------------- own-demat credits
