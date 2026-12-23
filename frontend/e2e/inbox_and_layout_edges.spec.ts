@@ -133,7 +133,7 @@ test("typing and choosing in the matching form keeps text and focus", async ({ p
   const planResponse = page.waitForResponse(
     (res) => res.url().includes("/api/imports/mapping/plan") && res.request().method() === "POST"
   );
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.type("Shares");
   await expect(kind).toHaveValue("shares_etf");
   await planResponse;
   await expect(kind).toBeFocused();

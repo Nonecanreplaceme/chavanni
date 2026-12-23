@@ -72,6 +72,7 @@ export interface AppShellProps {
   onCancelPrefetchPanChoices?: () => void;
   badges?: Partial<Record<NavTab, NavBadge>>;
   loading?: boolean;
+  ariaHidden?: boolean;
   rightPanel?: React.ReactNode;
   children: React.ReactNode;
 }
@@ -138,6 +139,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   onCancelPrefetchPanChoices,
   badges = {},
   loading = false,
+  ariaHidden = false,
   rightPanel,
   children,
 }) => {
@@ -242,7 +244,10 @@ export const AppShell: React.FC<AppShellProps> = ({
   const mobileMoreTabs: NavTab[] = ["reconcile", "overlap", "settings"];
 
   return (
-    <div className="min-h-screen flex bg-[var(--cv-surface)] text-[var(--cv-ink)]">
+    <div
+      aria-hidden={ariaHidden || undefined}
+      className="min-h-screen flex bg-[var(--cv-surface)] text-[var(--cv-ink)]"
+    >
       {/* Desktop & Tablet Left Rail: contents spine at xl, 60px at md */}
       <aside aria-label="Left navigation rail" className="hidden md:flex md:flex-col md:w-[60px] xl:w-[188px] shrink-0 border-r border-[var(--cv-rule)] bg-[var(--cv-rail)] sticky top-0 h-screen">
         <div className="h-[52px] px-3.5 flex items-center gap-2.5 border-b border-[var(--cv-rule)]">

@@ -65,7 +65,7 @@ export const QualityBadge: React.FC<QualityBadgeProps> = ({
         onNavigate={linkPath && (ui.navigate || ui.fix) ? handleNavigate : undefined}
       >
         <span
-          className={`cv-quality-badge-label ${compact ? "text-[9px]" : "text-[9.5px]"} font-mono-code font-semibold uppercase tracking-[0.05em] underline decoration-dotted underline-offset-2 whitespace-nowrap ${badgeTone(
+          className={`cv-quality-badge-label ${compact ? "text-[9px]" : "text-[9.5px]"} font-mono-code font-semibold uppercase tracking-[0.05em] underline decoration-dotted underline-offset-2 ${badgeTone(
             quality.state
           )}`}
         >

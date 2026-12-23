@@ -314,11 +314,11 @@ test("matches the columns of an unknown CSV by keyboard and imports it", async (
   await page.keyboard.type("Made Up Broker");
   const kind = page.getByLabel("What kind of holdings are in this file?");
   await kind.focus();
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.type("Shares");
   await expect(kind).toHaveValue("shares_etf");
   const dateOrder = page.getByLabel("Date order");
   await dateOrder.focus();
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.type("Day");
   await expect(dateOrder).toHaveValue("dmy");
 
   await expect(page.getByText("First rows as Chavanni reads them")).toBeVisible();
@@ -349,8 +349,13 @@ test("matches the columns of an unknown CSV by keyboard and imports it", async (
   await expect(reopened).toHaveCount(0);
   // Choose a PAN by keyboard; the mapping is kept when the preview refreshes.
   const panSelect = page.getByLabel(/PAN for Made Up Broker/);
+  await expect
+    .poll(() => panSelect.locator("option").count())
+    .toBeGreaterThan(1);
+  const firstPanLabel = ((await panSelect.locator("option").nth(1).textContent()) || "").trim();
+  expect(firstPanLabel.length).toBeGreaterThan(0);
   await panSelect.focus();
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.type(firstPanLabel.slice(0, 6));
   await expect(panSelect).not.toHaveValue("");
   await expect(page.getByText("Before you can commit:")).toHaveCount(0);
 

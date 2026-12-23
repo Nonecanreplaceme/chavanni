@@ -17,6 +17,7 @@ export const InboxPreview: React.FC<{
   const previewNotReady = previewReady === false;
   const previewHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const firstMissingRef = useRef<HTMLLIElement | null>(null);
+  const panEditedDuringFocusRef = useRef<Record<string, boolean>>({});
   const missingCountRef = useRef(missingPoints.length);
   missingCountRef.current = missingPoints.length;
   const [sharedPan, setSharedPan] = useState("");
@@ -403,10 +404,18 @@ export const InboxPreview: React.FC<{
                                   aria-label={`PAN for ${acc.institution} ${acc.external_id}`}
                                   autoComplete="off"
                                   value={panMap[key] || ""}
-                                  onChange={(e) =>
-                                    choosePan(key, e.target.value.toUpperCase())
-                                  }
-                                  onBlur={() => void repreviewWithPanMap(panMap)}
+                                  onFocus={() => {
+                                    panEditedDuringFocusRef.current[key] = false;
+                                  }}
+                                  onChange={(e) => {
+                                    panEditedDuringFocusRef.current[key] = true;
+                                    choosePan(key, e.target.value.toUpperCase());
+                                  }}
+                                  onBlur={() => {
+                                    const untouched = panEditedDuringFocusRef.current[key] === false;
+                                    delete panEditedDuringFocusRef.current[key];
+                                    if (!untouched) void repreviewWithPanMap(panMap);
+                                  }}
                                   placeholder="ABCDE1234F"
                                   className="w-28 px-2 py-1 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface-raised)] font-mono-code text-[12px]"
                                 />

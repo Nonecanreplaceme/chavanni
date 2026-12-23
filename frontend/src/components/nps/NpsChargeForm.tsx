@@ -18,11 +18,15 @@ export const NpsChargeForm: React.FC<NpsChargeFormProps> = ({
   onSaved,
   onError,
 }) => {
-  const [form, setForm] = useState({
-    account_id: "",
-    instrument_id: "",
-    trade_date: todayIstDate(),
-    quantity: "",
+  const [form, setForm] = useState(() => {
+    const first = holdings[0];
+    const matching = first ? accountsForHolding(accounts, first) : [];
+    return {
+      account_id: matching.length === 1 ? String(matching[0].id) : "",
+      instrument_id: first ? String(first.instrument_id) : "",
+      trade_date: todayIstDate(),
+      quantity: "",
+    };
   });
   const [busy, setBusy] = useState(false);
   const [saveKey, setSaveKey] = useState(() => makeSaveKey());

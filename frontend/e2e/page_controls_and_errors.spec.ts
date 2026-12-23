@@ -184,7 +184,7 @@ test("Commit is inactive while typing a PAN re-previews, then commits on a click
   const panInput = page.getByLabel(/^PAN for /).first();
   await expect(panInput).toBeVisible();
   await panInput.focus();
-  await page.keyboard.press("Control+a");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("QQQQQ1111Q");
   // Leaving the field starts the re-preview; Commit is disabled, says there is nothing to
   // commit yet and the page says why until the preview it would commit is current.

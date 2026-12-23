@@ -134,6 +134,86 @@ test("at 390px the holding Transactions delete button stays in view without side
   }
 });
 
+for (const width of [360, 390]) {
+  test(`at ${width}px a long transaction quality badge wraps without overflowing or overlapping Action buttons`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.route("**/api/holdings/*", async (route) => {
+      if (!/\/api\/holdings\/\d+(?:\?|$)/.test(route.request().url())) {
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      const body = (await response.json()) as {
+        events?: Array<{ quality?: Record<string, unknown> | null }>;
+      };
+      if (body.events && body.events.length > 0) {
+        body.events[0].quality = {
+          state: "incomplete",
+          label: "EPF employee amount missing",
+          summary: "EPF employee contribution split is missing.",
+          reasons: [
+            {
+              code: "epf_employee_amount_missing",
+              label: "EPF employee amount missing",
+              detail: "Enter the employee share so taxable EPF interest can be checked.",
+            },
+          ],
+          link_path: null,
+          link_label: null,
+        };
+      }
+      await route.fulfill({
+        response,
+        contentType: "application/json",
+        body: JSON.stringify(body),
+      });
+    });
+    await openApp(page, "/holdings");
+    await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+    await page
+      .getByTestId("holdings-cards")
+      .getByRole("button", { name: `View details for ${HOLDING.name}` })
+      .click();
+    const panel = page.getByRole("complementary", { name: HOLDING.name });
+    await expect(panel).toBeVisible();
+    const table = panel.locator("table.cv-transactions-table").first();
+    const badge = table.locator(".cv-quality-badge-label", {
+      hasText: /EPF employee amount missing/i,
+    });
+    await expect(badge).toBeVisible();
+    await badge.scrollIntoViewIfNeeded();
+    const badgeMetrics = await badge.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      whiteSpace: getComputedStyle(el).whiteSpace,
+    }));
+    expect(badgeMetrics.whiteSpace).toBe("normal");
+    expect(badgeMetrics.scrollWidth).toBeLessThanOrEqual(badgeMetrics.clientWidth + 1);
+    const wrapper = table.locator("xpath=..");
+    const dims = await wrapper.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }));
+    expect(dims.scrollWidth).toBeLessThanOrEqual(dims.clientWidth + 1);
+    const row = table.locator("tbody tr").first();
+    const badgeBox = await badge.boundingBox();
+    const editBox = await row.getByRole("button", { name: /^Edit transaction/ }).boundingBox();
+    const delBox = await row.getByRole("button", { name: /^Delete transaction/ }).boundingBox();
+    const wrapperBox = await wrapper.boundingBox();
+    expect(badgeBox).not.toBeNull();
+    expect(editBox).not.toBeNull();
+    expect(delBox).not.toBeNull();
+    expect(wrapperBox).not.toBeNull();
+    if (badgeBox && editBox && delBox && wrapperBox) {
+      expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(editBox.x + 1);
+      expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(delBox.x + 1);
+      expect(delBox.x + delBox.width).toBeLessThanOrEqual(wrapperBox.x + wrapperBox.width + 1);
+    }
+  });
+}
+
 for (const width of [390, 1280]) test(`Transactions fit at ${width}px for every sample holding`, async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width, height: 844 });
