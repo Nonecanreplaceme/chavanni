@@ -2079,16 +2079,19 @@ def preview_change_set(
         before_ledger, before_replay, after_ledger, after_replay
     )
 
-    gains_impacts, overall_impact = _build_gains_and_overall_impact(
-        before_ledger,
-        before_replay,
-        after_ledger,
-        after_replay,
-        account_impacts,
-        touched_fys=set(),
-        touched_pans=set(),
-        effective_as_of=effective_as_of,
-    )
+    gains_impacts: list[dict[str, Any]] = []
+    overall_impact: dict[str, Any] | None = None
+    if not blocking_errors:
+        gains_impacts, overall_impact = _build_gains_and_overall_impact(
+            before_ledger,
+            before_replay,
+            after_ledger,
+            after_replay,
+            account_impacts,
+            touched_fys=set(),
+            touched_pans=set(),
+            effective_as_of=effective_as_of,
+        )
 
     if not blocking_errors and not account_impacts:
         warnings.append(
