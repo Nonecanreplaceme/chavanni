@@ -2,6 +2,15 @@
 
 **Chavanni** is a local-first portfolio and Indian tax workbench for a multi-PAN household — stocks, mutual funds, SGBs, EPF/PPF and NPS, with no paid APIs and your ledger kept on your own machine.
 
+## Table of contents
+
+- [Showcase](#showcase)
+- [Features](#features)
+- [Quickstart](#quickstart)
+- [Documentation](#documentation)
+  - [Make Chavanni your own](#make-chavanni-your-own)
+- [License](#license)
+
 ## Showcase
 
 ![Chavanni demo walkthrough](docs/assets/demo.gif)
@@ -60,6 +69,16 @@ Open your configured domain and paste the bootstrap token. Prebuilt multi-arch i
 - [Changelog](CHANGELOG.md)
 - [Architecture](docs/architecture.md) · [Tax rules](docs/tax-rules.md) · [Tax examples](docs/tax-examples.md) · [Design language](docs/design-language.md) · [NPS](docs/nps.md) · [AMFI fund class decisions](docs/amfi-fund-class-decisions.md)
 - [GitHub Issues](https://github.com/shantanugoel/chavanni/issues)
+
+### Make Chavanni your own
+
+- [Extending overview](docs/extending/README.md) — Choose the right extension method for your job.
+- [CLI & MCP](docs/cli-and-mcp.md) — Run jobs, manage tokens, and connect agents.
+- [Connected apps](docs/extending/connected-apps.md) — Call Chavanni's REST/MCP APIs with scoped tokens.
+- [Built-in extensions](docs/extending/built-ins.md) — Switch or replace shipped parsers and proposers.
+- [WASM plugins](docs/extending/wasm-plugins.md) — Build sandboxed cards, alerts, and proposals.
+- [Broker recipes](docs/extending/recipes.md) — Map broker CSV and Excel export columns.
+- [Alert rules & webhooks](docs/extending/alerts-and-webhooks.md) — Tune Inbox alerts and phone notifications.
 
 ## License
 

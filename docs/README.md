@@ -24,6 +24,18 @@ Chavanni is a local-first Indian portfolio and tax workbench for a multi-PAN hou
 | [AMFI fund class decisions](amfi-fund-class-decisions.md) | Evidence and decisions behind mutual-fund tax classification |
 | [Development](development.md) | Local checks, test policy, privacy scan, CI, and releases |
 
+## Extending Chavanni
+
+| I want to… | Read |
+| --- | --- |
+| Choose how to extend Chavanni | [Extending overview](extending/README.md) |
+| Map a broker CSV/Excel export | [Broker recipes](extending/recipes.md) |
+| Build a sandboxed WASM plugin | [WASM plugins](extending/wasm-plugins.md) |
+| Understand or replace shipped built-ins | [Built-in extensions](extending/built-ins.md) |
+| Connect my own script or AI agent | [Connected apps](extending/connected-apps.md) |
+| Configure Inbox alerts and webhooks | [Alerts & webhooks](extending/alerts-and-webhooks.md) |
+| Use the CLI or full REST/MCP reference | [CLI & MCP](cli-and-mcp.md) |
+
 ## Project
 
 - [Changelog](../CHANGELOG.md)
