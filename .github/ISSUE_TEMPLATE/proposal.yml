@@ -1,0 +1,70 @@
+name: Proposal
+description: Suggest a feature or a bigger change, before writing code.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep this to one screen. Please wait for the `accepted` label before opening a PR ([why](https://github.com/shantanugoel/chavanni/blob/main/CONTRIBUTING.md#propose-first)).
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What's the problem, and who has it?
+    validations:
+      required: true
+
+  - type: textarea
+    id: change
+    attributes:
+      label: What's the smallest version that solves it?
+      description: Say what you'd leave out. Add a sketch for UI changes.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: place
+    attributes:
+      label: Where does it belong?
+      description: See [Core or extension?](https://github.com/shantanugoel/chavanni/blob/main/docs/extending/README.md#core-or-extension)
+      options:
+        - Core
+        - Built-in extension
+        - Extension contract (something extensions can't do yet)
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: why_there
+    attributes:
+      label: Why can't a recipe, alert rule, plugin or connected app do it?
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: affects
+    attributes:
+      label: What does it affect?
+      options:
+        - label: Ledger or database migration
+        - label: Tax or portfolio figures
+        - label: Personal data or network requests
+        - label: API, MCP or extension contract
+        - label: Navigation or page layout
+        - label: Dependencies
+
+  - type: textarea
+    id: open
+    attributes:
+      label: Alternatives and open questions
+      description: What else did you consider, and what needs deciding?
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: build
+    attributes:
+      label: Who would build it?
+      options:
+        - label: I'd like to build this once it's accepted.

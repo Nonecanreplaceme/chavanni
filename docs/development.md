@@ -1,6 +1,40 @@
 # Development & verification
 
-Run the full check suite — ruff lint, privacy scan of tracked files, pytest suite, OpenAPI TypeScript schema drift check, TypeScript typecheck, Vitest component tests, Vite production build, first-page JavaScript size check, and Playwright browser tests:
+What to propose, and what a PR needs, is in [Contributing](../CONTRIBUTING.md).
+
+## Set up
+
+Install the [direct-install requirements](getting-started.md#requirements-source--docker-installs), then:
+
+```bash
+uv sync --locked
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend test:e2e:install
+pnpm --dir frontend build
+```
+
+## Run it on throwaway data
+
+`chavanni` uses your real ledger by default, and `chavanni start` upgrades it to the branch's database version. Set both folders first, and reuse the same two in any other terminal:
+
+```bash
+export CHAVANNI_DATA_DIR="$(mktemp -d)" CHAVANNI_CONFIG_DIR="$(mktemp -d)"
+uv run chavanni start
+```
+
+Choose **Explore with sample data** for screenshots.
+
+## Run the checks
+
+While working, run only the tests near your change:
+
+```bash
+uv run pytest tests/tax
+pnpm --dir frontend exec vitest run src/lib
+pnpm --dir frontend build && pnpm --dir frontend exec playwright test e2e/review-queue.spec.ts
+```
+
+Before opening a PR, run the full check suite — ruff lint, privacy scan of tracked files, pytest suite, OpenAPI TypeScript schema drift check, TypeScript typecheck, Vitest component tests, Vite production build, first-page JavaScript size check, and Playwright browser tests:
 
 ```bash
 ./scripts/check.sh

@@ -19,7 +19,24 @@ Chavanni stays small and safe by giving each extension job the simplest tool tha
 - **Compute or display something in-app? WASM plugin.** Plugins run offline in a sandbox and can only return cards, alerts, proposals, and logs.
 - **Your own program or agent? Connected app.** It runs outside Chavanni and talks to the local REST/MCP endpoints with a scoped token.
 - **Only need thresholds and a phone ping? Alert rules + webhook.** No extension code.
-- **Need to change shipped parsing/proposer logic?** Fork or contribute a built-in; installed apps don't load arbitrary Python.
+
+## Core or extension?
+
+If a method in the table does the job, use it. A change belongs in core only when it:
+
+- changes the ledger, lots, tax rules, valuation or totals, which every screen, export and API must agree on;
+- improves a shared screen or flow that most households need; or
+- lets extensions do something they can't do yet. Propose the smallest addition.
+
+For US shares, for example, lot costs, currency conversion and tax rules are core, while a broker's CSV layout is a recipe. A parser or proposer that a recipe can't express is a [built-in](built-ins.md#contributing-a-built-in), which is reviewed like core.
+
+New core features and built-ins start with a [proposal](../../CONTRIBUTING.md#propose-first).
+
+## Community extensions
+
+Plugins and connected apps live in their authors' own repos. To list yours here, open a PR that adds a link and one line about it. Chavanni doesn't review or support listed extensions.
+
+None listed yet.
 
 ## Safety rules
 

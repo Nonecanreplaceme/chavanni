@@ -54,10 +54,10 @@ flowchart LR
   rail["Left rail: Portfolio, Operations, Tax & System"] --- main["Top scope bar + ledger area"] --- panel["Slide-over/docked panel: detail or manual entry"]
 ```
 
-- **Left rail (`AppShell.tsx`):** **Portfolio** — Summary, Holdings, Quality, Look-through; **Operations** — Imports, Reconcile; **Tax & System** — Tax, Settings. Plain-text counts sit beside Quality, Imports, and Reconcile where relevant. No desktop icons; the ¼ coin seal and serif wordmark head the rail.
+- **Left rail (`AppShell.tsx`):** **Portfolio** — Summary, Holdings, Quality, Look-through; **Operations** — Inbox, Reconcile; **Tax & System** — Tax, Settings. Plain-text counts sit beside Quality, Inbox, and Reconcile where relevant. No desktop icons; the ¼ coin seal and serif wordmark head the rail.
 - **Scope bar:** anchored on Summary, Holdings, Quality, Look-through, Tax, and Reconcile (`Family` or a PAN, plus bucket `All`, `MFs`, `Stocks`, `ETFs`, `NPS`, `Fixed/Gold`), alongside privacy, theme, command palette, shortcuts help, and sign-out.
 - **Detail panel (`RightPanel.tsx`):** from 1500 px it docks beside the table non-modally (focus stays on the page, Esc closes and returns focus). Below 1500 px it is a modal slide-over that traps focus. It is deep-linked by URL hash (`#holdings?instrument=<id>`). Manual saves show a banner naming the account saved to.
-- **Keyboard:** `⌘/Ctrl+K` command palette, `P` privacy, `/` filters the active table, `?` shortcut reference, `Esc` closes drawers/dialogs, and `g` + `o/h/d/t/i/r/l/s` jumps to Summary, Holdings, Quality, Tax, Imports, Reconcile, Look-through, Settings.
+- **Keyboard:** `⌘/Ctrl+K` command palette, `P` privacy, `/` filters the active table, `?` shortcut reference, `Esc` closes drawers/dialogs, and `g` + `o/h/d/t/i/r/l/s` jumps to Summary, Holdings, Quality, Tax, Inbox, Reconcile, Look-through, Settings.
 
 ## Components, states and copy
 
