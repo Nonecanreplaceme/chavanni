@@ -161,6 +161,7 @@ describe("InboxPreview commit guidance", () => {
           question_kind: "credit",
           needs_answer: true,
           reason: "This file adds 5 units of Reliance Industries that no broker trade explains: add them (cost unknown) or skip them.",
+          add_keeps_cost: false,
           has_broker_trades: true,
           question_prompt:
             "Choose Add or Skip for the unmatched depository rows of Reliance Industries (******234F): This file adds 5 units of Reliance Industries that no broker trade explains: add them (cost unknown) or skip them.",

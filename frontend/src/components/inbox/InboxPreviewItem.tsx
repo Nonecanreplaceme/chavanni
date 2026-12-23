@@ -438,7 +438,9 @@ export const InboxPreviewItem: React.FC<{
                                           {g.question_kind === "bonus"
                                             ? "Add as bonus (cost ₹0)"
                                             : g.question_kind === "credit"
-                                            ? "Add as transfer in (cost unknown)"
+                                            ? g.add_keeps_cost
+                                              ? "Add as transfer in (keeps its recorded cost)"
+                                              : "Add as transfer in (cost unknown)"
                                             : g.question_kind === "market_sale"
                                             ? "Add as a sale (price unknown)"
                                             : "Add as transfer out"}

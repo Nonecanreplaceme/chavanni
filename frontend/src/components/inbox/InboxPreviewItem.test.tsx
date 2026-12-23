@@ -238,6 +238,44 @@ describe("own-demat question and batch re-preview notice", () => {
     expect(container.textContent).toContain("CDSL · IN30123411112222");
   });
 
+  it.each([
+    [true, "Add as transfer in (keeps its recorded cost)"],
+    [false, "Add as transfer in (cost unknown)"],
+  ])("labels Add by whether the credit keeps its cost (%s)", (keepsCost, label) => {
+    const item = batchItem("no conflicts");
+    const preview = item.preview as unknown as { diff_events: unknown[]; depository_groups: unknown[] };
+    preview.diff_events = [];
+    preview.depository_groups = [
+      {
+        group_key: "g1",
+        pan: null,
+        instrument_key: "INE040A01034",
+        instrument_name: "HDFC Bank Ltd",
+        isin: "INE040A01034",
+        row_indices: [0],
+        add_units: "4.0000",
+        skip_units: "0.0000",
+        question_kind: "credit",
+        needs_answer: true,
+        reason: "This file adds 4 units.",
+        has_broker_trades: true,
+        question_prompt: "Choose Add or Skip.",
+        suggested_answer: null,
+        add_keeps_cost: keepsCost,
+      },
+    ];
+    render(
+      <InboxPreviewItem
+        item={item}
+        privacy={false}
+        setAnswers={noop}
+        setDiffFilter={setDiffFilter}
+        diffFilter={{}}
+      />
+    );
+    expect(screen.getByRole("option", { name: label })).toBeTruthy();
+  });
+
   it("shows the batch re-preview notice as plain status text", () => {
     const item = batchItem("no conflicts");
     item.previewNotice =

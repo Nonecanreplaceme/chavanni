@@ -4504,6 +4504,12 @@ export interface components {
              * @description Answer that fits when the units are already held there or at a linked broker (skip), never preselected.
              */
             suggested_answer?: string | null;
+            /**
+             * Add Keeps Cost
+             * @description Add carries over the cost recorded with the transfer out of the person's other demat.
+             * @default false
+             */
+            add_keeps_cost: boolean;
         };
         /** DiagnosticsResponse */
         DiagnosticsResponse: {
@@ -8060,6 +8066,11 @@ export interface components {
             transcribed_by_agent: boolean;
             /** Corporate Action Hint */
             corporate_action_hint?: string | null;
+            /**
+             * Outside Broker Hint
+             * @description Set when a broker marked as settling outside Chavanni may hold the same units as this statement of the person's only demat, so they may be counted twice.
+             */
+            outside_broker_hint?: string | null;
             quality: components["schemas"]["QualityDto"];
         };
         /** RecoveryKeyCreatedResponse */
