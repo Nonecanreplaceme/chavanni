@@ -9,6 +9,8 @@
  * accept those grouped values too.
  */
 
+import { manualFieldPlan } from "./manualEntry.ts";
+
 /** PATCH /api/events/{id}. Fields left out keep their current value. */
 export interface EventEditPayload {
   event_type?: string;
@@ -211,6 +213,24 @@ export function changedEventFields(
 }
 
 /**
+ * Changed fields for PATCH /api/events/{id}, omitting fields hidden by the shared per-kind/event
+ * field plan so amount-only and custom-valuation edits never submit stale price/quantity/fee edits.
+ */
+export function editEventChanges(
+  original: EventFormValues,
+  draft: EventFormValues,
+  instrumentKind?: string | null
+): Partial<EventFormValues> {
+  const out = changedEventFields(original, draft);
+  const evType = (draft.event_type || original.event_type).trim().toUpperCase();
+  const plan = manualFieldPlan((instrumentKind ?? "").trim().toLowerCase(), evType);
+  if (!plan.showQuantity) delete out.quantity;
+  if (!plan.showPrice) delete out.price;
+  if (plan.mode !== "units") delete out.fees;
+  return out;
+}
+
+/**
  * Strip a leading rupee sign and valid digit grouping ("1,20,000.50", "120,000.50") into the
  * plain decimal the API takes. Anything else is returned unchanged so the API's error message is
  * shown exactly as an API client would get it.
@@ -359,13 +379,33 @@ export function eventEditHint(
     const checked = checkPlainDecimal(text, field);
     if (!checked.ok) return checked.error;
   }
-  if (instrumentKind === "fixed_deposit") {
+  const evType = (draft.event_type || original.event_type).trim().toUpperCase();
+  const typeChanged = evType !== original.event_type.trim().toUpperCase();
+  const kind = (instrumentKind ?? "").trim().toLowerCase();
+  const plan = manualFieldPlan(kind, evType);
+  if (kind === "fixed_deposit") {
     return isPositive(toDec(changed.amount ?? original.amount))
       ? null
       : "Enter a fixed-deposit amount greater than zero.";
   }
-  const evType = (draft.event_type || original.event_type).trim().toUpperCase();
-  const typeChanged = evType !== original.event_type.trim().toUpperCase();
+  if (plan.mode === "amount") {
+    return null;
+  }
+  if (plan.mode === "custom_valuation") {
+    if (
+      changed.price !== undefined &&
+      changed.amount === undefined &&
+      changed.quantity === undefined &&
+      !typeChanged
+    ) {
+      return "A stated value's price comes from its amount and units. Change the amount or the units.";
+    }
+    const qty = toDec(changed.quantity ?? original.quantity);
+    if (!isPositive(qty)) {
+      return "Enter the number of units this stated value is for. A custom asset is counted in units; for a one-off asset such as a plot, enter 1.";
+    }
+    return null;
+  }
   const isBuySell = evType === "BUY" || evType === "SELL";
   const isCashValue = PRICED_CASH_VALUE_TYPES.has(evType);
   const changedQty = changed.quantity !== undefined;
