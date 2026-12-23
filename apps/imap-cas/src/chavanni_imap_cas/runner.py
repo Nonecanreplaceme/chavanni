@@ -13,7 +13,11 @@ from typing import Any
 import httpx
 
 from chavanni_imap_cas.config import ImapCasConfig
-from chavanni_imap_cas.dkim_verify import DnsLookupFn, verify_message_dkim
+from chavanni_imap_cas.dkim_verify import (
+    AMBIGUOUS_MESSAGE_REASONS,
+    DnsLookupFn,
+    verify_message_dkim,
+)
 from chavanni_imap_cas.imap_client import ImapFetchError, fetch_matching_messages
 from chavanni_imap_cas.submitter import ChavanniSubmitter, SubmitError
 
@@ -75,7 +79,7 @@ def run_once(
                 reasons = dkim_res.signature_failures or (dkim_res.reason,)
                 if "dkim_dns_error" in reasons and "dkim_dns_error" not in errors:
                     errors.append("dkim_dns_error")
-                if dkim_res.reason == "ambiguous_mime_headers" or not (
+                if dkim_res.reason in AMBIGUOUS_MESSAGE_REASONS or not (
                     dkim_res.passed or dkim_res.review_only or config.submit_on_dkim_failure
                 ):
                     skipped_dkim_failed += len(msg.attachments)
@@ -84,7 +88,7 @@ def run_once(
 
                 for att in msg.attachments:
                     media_type = att.media_type
-                    if dkim_res.review_only:
+                    if dkim_res.review_only and not config.submit_on_dkim_failure:
                         if not (
                             att.filename.lower().endswith(".pdf")
                             and att.content.lstrip().startswith(b"%PDF-")
@@ -121,7 +125,7 @@ def run_once(
 
         if submitted_for_review:
             log.info(
-                "Queued %d PDF(s) for manual review because MIME headers were not fully signed.",
+                "Queued %d attachment(s) for manual review because MIME headers were not fully signed.",
                 submitted_for_review,
             )
 
