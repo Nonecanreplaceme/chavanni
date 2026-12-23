@@ -143,18 +143,20 @@ def _own_prices(conn: sqlite3.Connection, ids: Collection[int]) -> list[tuple[da
 
 def _believable_prices(
     prices: list[tuple[date, Decimal]],
-    splits: list[date],
+    yahoo_splits: list[date],
+    recorded_splits: Collection[date],
     own_prices: list[tuple[date, Decimal]],
     *,
     isin_current_on: date | None,
 ) -> list[tuple[date, Decimal]]:
     """Leave out the days when a split makes Yahoo's prices wrong for this share's units.
 
-    - Before a split that Yahoo reports too small: the user's own price of that time is then far
-      above the close.
-    - From the first split after the last trade, unless a price file had this ISIN since
-      (`isin_current_on`): a split gives a share a new ISIN, and the ticker follows that one.
+    - Before a split that Yahoo reports too small or not at all: the user's own price of that time
+      is then far above the close.
+    - From the first split after the last trade, unless it is recorded or a price file had this ISIN
+      since (`isin_current_on`): a split gives a share a new ISIN, and the ticker follows that one.
     """
+    splits = sorted({*yahoo_splits, *recorded_splits})
     if not splits:
         return prices
     closes = dict(prices)
@@ -176,7 +178,13 @@ def _believable_prices(
     if own_prices:
         last_trade = own_prices[-1][0]
         end = next(
-            (s for s in splits if s > last_trade and (isin_current_on is None or isin_current_on < s)),
+            (
+                s
+                for s in splits
+                if s > last_trade
+                and s not in recorded_splits
+                and (isin_current_on is None or isin_current_on < s)
+            ),
             date.max,
         )
     return [(d, px) for d, px in prices if start <= d < end]
@@ -305,7 +313,7 @@ def sync_historical_equity_prices(
                 try:
                     resp = client.get(url)
                     if resp.status_code != 200:
-                        if resp.status_code == 429 or 500 <= resp.status_code < 600:
+                        if resp.status_code in (401, 403, 429) or resp.status_code >= 500:
                             had_network_error = True
                         continue
                     parsed, splits = _parse_yahoo_chart(resp.json(), recorded_splits)
@@ -322,7 +330,11 @@ def sync_historical_equity_prices(
                 continue
 
             believable = _believable_prices(
-                parsed, splits, _own_prices(conn, group), isin_current_on=isin_current_on
+                parsed,
+                splits,
+                recorded_splits,
+                _own_prices(conn, group),
+                isin_current_on=isin_current_on,
             )
             batch = [
                 (inst_id, d.isoformat(), str(px))
@@ -335,7 +347,7 @@ def sync_historical_equity_prices(
                         """
                         INSERT INTO prices (instrument_id, as_of, source, price, currency)
                         VALUES (?, ?, 'yahoo_historical', ?, 'INR')
-                        ON CONFLICT(instrument_id, as_of, source) DO NOTHING
+                        ON CONFLICT(instrument_id, as_of, source) DO UPDATE SET price = excluded.price
                         """,
                         batch,
                     )

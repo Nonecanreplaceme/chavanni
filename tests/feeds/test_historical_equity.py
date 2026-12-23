@@ -81,10 +81,11 @@ def _price_file(world: World, day: date, isin: str, price: str, ticker: str = "A
     _upsert_latest(world.conn, [BhavcopyRow(day, ticker, "EQ", isin, D(price), D(price))])
 
 
-def test_nothing_loaded_is_a_failure(world: World) -> None:
+@pytest.mark.parametrize("refused", [429, 403])
+def test_nothing_loaded_is_a_failure(world: World, refused: int) -> None:
     world.buy(world.acc_a, _share(world), "2025-01-06", "10", "1000")
     with pytest.raises(HistoryUnavailableError):
-        _sync(world, httpx.Response(429))
+        _sync(world, httpx.Response(refused))
     # Yahoo not knowing a ticker is an answer.
     assert _sync(world, httpx.Response(404))[0]["failed_tickers"] == ["ALPHA"]
 
@@ -106,6 +107,17 @@ SPLIT_DAY = date(2025, 6, 16)
 SAME_DAY = _yahoo(date(2025, 1, 1), {date.max: 930.0}, {SPLIT_DAY: 2})
 
 
+def _record(world: World, iid: int, kind: str, ratio_num: str) -> None:
+    draft = parse_draft(
+        instrument_id=iid,
+        action_kind=kind,
+        ex_date=SPLIT_DAY.isoformat(),
+        ratio_num=ratio_num,
+        ratio_den="1",
+    )
+    create_action(world.conn, draft)
+
+
 def test_split_and_bonus_on_one_day(world: World) -> None:
     iid = _share(world)
     world.buy(world.acc_a, iid, "2025-01-08", "10", "93000")
@@ -114,11 +126,8 @@ def test_split_and_bonus_on_one_day(world: World) -> None:
     # Bought at 9,300, so 1,860 can't have been the price: no price is better than that one.
     assert min(_history(world, iid)) >= SPLIT_DAY
 
-    for kind, num in (("SPLIT", "2"), ("BONUS", "4")):
-        draft = parse_draft(
-            instrument_id=iid, action_kind=kind, ex_date=SPLIT_DAY.isoformat(), ratio_num=num, ratio_den="1"
-        )
-        create_action(world.conn, draft)
+    _record(world, iid, "SPLIT", "2")
+    _record(world, iid, "BONUS", "4")
     # The time without prices is asked for again, now with the recorded actions.
     _sync(world, SAME_DAY, only_gaps=True)
     history = _history(world, iid)
@@ -147,3 +156,35 @@ def test_current_isin_keeps_prices_from_after_a_bonus(world: World) -> None:
     history = _history(world, iid)
     assert history[date(2025, 1, 1)] == D("220")
     assert max(history) > TODAY - timedelta(days=7)
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_recorded_bonus(world: World, listed: bool) -> None:
+    iid = _share(world)
+    world.buy(world.acc_a, iid, "2025-01-08", "10", "2200")
+    _record(world, iid, "BONUS", "1")
+    _sync(world, _yahoo(date(2025, 1, 1), {date.max: 110.0}, {SPLIT_DAY: 2} if listed else {}))
+    history = _history(world, iid)
+    # Prices after the bonus are for the units after it, so they are right without any price file.
+    assert max(history) > TODAY - timedelta(days=7)
+    if listed:
+        assert history[date(2025, 1, 1)] == D("220")
+    else:
+        # The closes count the bonus. 110 can't have been the price on a day when 220 was paid.
+        assert min(history) >= SPLIT_DAY
+
+
+def test_a_better_price_replaces_a_stored_one(world: World) -> None:
+    """Prices of before the actions were recorded, or from an older version, can be wrong."""
+    iid = _share(world)
+    world.buy(world.acc_a, iid, "2025-01-08", "10", "93000")
+    _record(world, iid, "SPLIT", "2")
+    _record(world, iid, "BONUS", "4")
+    with write_tx(world.conn):
+        world.conn.execute(
+            "INSERT INTO prices (instrument_id, as_of, source, price, currency) "
+            "VALUES (?, '2025-01-01', 'yahoo_historical', '1860', 'INR')",
+            (iid,),
+        )
+    _sync(world, SAME_DAY)
+    assert _history(world, iid)[date(2025, 1, 1)] == D("9300")
