@@ -1,6 +1,6 @@
 # Contributing
 
-Chavanni is a private, local-first portfolio and Indian tax workbench for a household. Budgeting, everyday banking and debt tracking aren't part of it today. Paid data feeds, getting around a site's bot protection and multi-tenant hosting won't be accepted.
+Chavanni is a private, local-first portfolio and Indian tax workbench for a household. Budgeting, everyday banking and debt tracking aren't part of it today; changing that needs a discussion with the maintainer in an issue first. Paid data feeds, getting around a site's bot protection and multi-tenant hosting won't be accepted.
 
 ## Where to start
 
