@@ -16,6 +16,7 @@ from chavanni.core.feeds.nse_bhavcopy import BhavcopyRow, _upsert_latest
 from chavanni.core.ingest.models import IngestionError
 from chavanni.core.ingest.parsers import mapped_columns
 from chavanni.core.ingest.parsers.chavanni_csv import parse_chavanni_csv
+from chavanni.core.ingest.parsers.mapped import analyze_mapping
 from chavanni.core.ingest.parsers.zerodha import parse_zerodha_tradebook
 from chavanni.core.ingest.pipeline import commit_import, preview_import
 from chavanni.core.ledger.account_links import set_account_link
@@ -201,6 +202,12 @@ def test_a_demat_statement_gives_the_full_name(tmp_path: Path) -> None:
         ("INFY", INFY, "INFY"),
         ("INFY", f"Security {INFY}", "INFY"),
         ("INFY", "500209", "INFY"),
+        ("INFY", "N/A", "INFY"),
+        ("INFY", "--", "INFY"),
+        ("N/A", "Infosys Ltd", "Infosys Ltd"),
+        ("unknown", "Infosys Ltd", "Infosys Ltd"),
+        (f"Security {INFY}", "Infosys Ltd", "Infosys Ltd"),
+        ("Infosys Ltd", "N/A", "Infosys Ltd"),
     ],
 )
 def test_only_a_ticker_or_empty_name_is_replaced(
@@ -212,6 +219,65 @@ def test_only_a_ticker_or_empty_name_is_replaced(
     conn.execute("UPDATE instruments SET name = ? WHERE isin = ?", (stored, INFY))
     _commit(cfg, conn, _chavanni_buy(incoming, "2025-09-11"), "a.csv")
     assert _name(conn) == expected
+    conn.close()
+
+
+@pytest.mark.parametrize("placeholder", ["N/A", "na", "None", "NULL", "-", "--", "Unknown", "n.a."])
+def test_a_placeholder_name_never_blocks_the_full_name(tmp_path: Path, placeholder: str) -> None:
+    """The placeholder comes first, both for a listed share and for one not seen before."""
+    for case, listed in enumerate([True, False]):
+        cfg, conn = _setup(tmp_path / str(case))
+        _add_pan(conn, PAN, "Asha")
+        if listed:
+            _price_list(conn)
+        _commit(cfg, conn, _chavanni_buy(placeholder, "2025-09-11"), "a.csv")
+        assert _name(conn) == ("INFY" if listed else placeholder)
+        _commit(cfg, conn, _chavanni_buy("Infosys Ltd", "2025-09-12"), "b.csv")
+        assert _name(conn) == "Infosys Ltd"
+        _commit(cfg, conn, _chavanni_buy(placeholder, "2025-09-13"), "c.csv")
+        assert _name(conn) == "Infosys Ltd"
+        conn.close()
+
+
+@pytest.mark.parametrize(
+    ("stored", "heading", "rows", "expected"),
+    [
+        ("INFY", "ISIN,Company", [f"{INFY},Infosys Ltd"], "Infosys Ltd"),
+        ("INFY", "Symbol,Company", ["INFY,Infosys Ltd"], "Infosys Ltd"),
+        ("N/A", "ISIN,Company", [f"{INFY},Infosys Ltd"], "Infosys Ltd"),
+        # The first row has no name; the second gives it.
+        ("INFY", "ISIN,Company", [f"{INFY},", f"{INFY},Infosys Ltd"], "Infosys Ltd"),
+        ("INFY", "ISIN,Company", [f"{INFY},N/A"], "INFY"),
+        ("My IT share", "ISIN,Company", [f"{INFY},Infosys Ltd"], "My IT share"),
+    ],
+)
+def test_a_mapped_csv_gives_the_full_name(
+    tmp_path: Path, stored: str, heading: str, rows: list[str], expected: str
+) -> None:
+    cfg, conn = _setup(tmp_path)
+    _add_pan(conn, PAN, "Asha")
+    _price_list(conn)
+    conn.execute("UPDATE instruments SET name = ? WHERE isin = ?", (stored, INFY))
+    raw = "".join(
+        f"{line}\n"
+        for line in [
+            f"Date,{heading},Type,Quantity,Price",
+            *(f"2025-09-1{n},{row},buy,3,1500" for n, row in enumerate(rows)),
+        ]
+    ).encode()
+    mapping = {
+        "fields": ["date", "isin" if "ISIN" in heading else "ticker", "name", "type", "quantity", "price"],
+        "columns": raw.decode().splitlines()[0].split(","),
+        "kind": "shares_etf",
+        "account_name": "Made Up",
+    }
+    plan = analyze_mapping(conn, raw, "m.csv", mapping=mapping)
+    assert plan["can_preview"], (plan["errors"], plan["missing"])
+    prev = preview_import(conn, raw, "m.csv", mapping=plan["mapping"])
+    assert {d.instrument_name for d in prev.diff_events} == {expected}
+    commit_import(conn, cfg, prev, raw, pan_confirmations=_confirm(prev))
+    assert _name(conn) == expected
+    assert conn.execute("SELECT count(*) FROM instruments WHERE ticker = 'INFY'").fetchone()[0] == 1
     conn.close()
 
 
@@ -258,6 +324,46 @@ def test_reconcile_points_out_an_outside_broker_the_only_demat_may_include(
         w.conn.close()
 
 
+@pytest.mark.parametrize(
+    ("linked", "outside", "named", "words"),
+    [
+        # The linked broker explains all 12, so the outside broker's 10 are other units.
+        (12, {"A": 10}, [], []),
+        # It explains 5: there is room for 7.
+        (5, {"A": 10}, [], []),
+        (5, {"A": 7}, ["A"], ["the 7 in this statement that no other broker's trades explain"]),
+        # Together they fit in 12; or each fits but not both; or only the smaller one fits.
+        (0, {"A": 7, "B": 5}, ["A", "B"], ["are marked", "already includes them"]),
+        (0, {"A": 10, "B": 5}, ["A", "B"], ["the units of one of them (there is no room for all)"]),
+        (0, {"A": 13, "B": 5}, ["B"], ["is marked"]),
+    ],
+)
+def test_the_outside_note_leaves_out_units_other_brokers_explain(
+    tmp_path: Path, linked: int, outside: dict[str, int], named: list[str], words: list[str]
+) -> None:
+    w = World(tmp_path)
+    try:
+        _add_demat(w, DEMAT)
+        for name, units in {**({"L": linked} if linked else {}), **outside}.items():
+            _import(w, _broker_file(name, [("BUY", "2025-01-10", units)]), f"{name}.csv", None)
+        ids = {r[0]: int(r[1]) for r in w.conn.execute("SELECT external_id, id FROM accounts")}
+        for name in outside:
+            set_account_link(w.conn, ids[name], None, outside=True)
+        if linked:
+            set_account_link(w.conn, ids["L"], ids[DEMAT])
+        _statement(w, "31-03-2025", 12)
+        ledger, rep = _ledger(w)
+        assert _total_units(ledger, rep) == D(12 + sum(outside.values()))
+        (row,) = compute_reconcile(ledger)
+        assert row.status == "match"
+        text = row.outside_broker_hint or ""
+        assert [n for n, units in outside.items() if f"{n} ({units} units)" in text] == named
+        assert bool(text) is bool(named)
+        assert all(word in text for word in words), text
+    finally:
+        w.conn.close()
+
+
 # --------------------------------------------------------------------------- damaged CSV heading
 
 MAPPED_HEAD = "Stock Name,ISIN,Date,Buy/Sell,Quantity,Price"
@@ -298,10 +404,32 @@ def test_heading_that_swallowed_a_plain_text_cell_is_refused(heading, make, read
     assert "that row would be lost" in text and "Excel or LibreOffice" in text
 
 
-def test_wrapped_heading_before_date_headings_is_still_read() -> None:
-    raw = b'Date,Buy/Sell,"Stock\nName",31-03-2025,Quantity,Price\n2026-04-01,buy,Aaa,5,1,100\n'
-    table = mapped_columns.load_table(raw, "g.csv")
-    assert table.columns[2] == "Stock Name" and len(table.rows) == 1
+@pytest.mark.parametrize(
+    ("heading", "row"),
+    [
+        ('Date,Buy/Sell,"Stock\nName",31-03-2025,Quantity,Price', "2026-04-01,buy,Aaa,5,1,100"),
+        # 12 capital letters are not an ISIN.
+        ('Date,Buy/Sell,Quantity,"Net\nPrice",SECURITYNAME', "2026-04-01,buy,1,100,Aaa"),
+        ('Date,Buy/Sell,Quantity,"Net\nPrice",SECURITYNAME', "2026-04-01,buy,1,100,"),
+        # A date column with no values, with and without its trailing comma.
+        ('Date,Name,Buy/Sell,Quantity,"Net\nPrice",31-03-2025', "2026-04-01,Aaa,buy,1,100,"),
+        ('Date,Name,Buy/Sell,Quantity,"Net\nPrice",31-03-2025', "2026-04-01,Aaa,buy,1,100"),
+        (
+            'Date,Name,Buy/Sell,Quantity,"Net\nPrice",31-03-2025,30-06-2025',
+            "2026-04-01,Aaa,buy,1,100,,",
+        ),
+    ],
+)
+def test_wrapped_heading_of_a_valid_file_is_still_read(heading: str, row: str) -> None:
+    table = mapped_columns.load_table(f"{heading}\n{row}\n{row}\n".encode(), "g.csv")
+    assert len(table.rows) == 2
+    assert {"Stock Name", "Net Price"} & set(table.columns)
+
+
+def test_swallowed_row_is_refused_when_rows_end_with_an_extra_comma() -> None:
+    raw = _swallow(MAPPED_HEAD, [_mapped_row(name) + "," for name in ("DAYA", "DAYB")])
+    with pytest.raises(IngestionError, match="that row would be lost"):
+        mapped_columns.load_table(raw, "g.csv")
 
 
 # --------------------------------------------------------------------------- own-demat credits

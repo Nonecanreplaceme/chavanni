@@ -173,7 +173,8 @@ _DATE_RE = re.compile(
     r"[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{2,4}$)"
 )
 _PAN_RE = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
-_ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{10}$")
+# The last character is a check digit, so a heading such as SECURITYNAME is not an ISIN.
+_ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$")
 
 
 def _looks_like_date(text: str) -> bool:
@@ -383,25 +384,30 @@ def _heading_swallowed_next_row(
 ) -> bool:
     """A damaged quotation mark joined this heading to the first cell of the next row.
 
-    The rest of that row then follows as headings, so the heading row holds data and is wider than
-    the rows below it. A wrapped heading before real date headings ("31-03-2025") has rows as wide
-    as itself.
+    The rest of that row then follows as headings: put back together it fits the columns, and the
+    rows below are narrower than the heading row. A wrapped heading before real date headings
+    ("31-03-2025") has rows as wide as itself, even when that column is empty.
     """
     text = heading_texts[idx].replace("\r\n", "\n").replace("\r", "\n")
     first, *wrapped = text.split("\n")
     if not any(line.strip() for line in wrapped):
         return False
-    after = [cell.strip() for cell in heading_texts[idx + 1 :]]
-    if any(_ISIN_RE.fullmatch(cell) or _PAN_RE.fullmatch(cell) for cell in after):
-        return True
-    if not any(_is_data_value(cell) for cell in after):
-        return False
-    columns = idx + len(first.split(delimiter))
+    columns = [*heading_texts[:idx], *first.split(delimiter)]
     for row in rows:
-        cells = _row_parts(row)[1]
-        if any(cell is not None and str(cell).strip() for cell in cells[columns:]):
+        cells = ["" if cell is None else str(cell) for cell in _row_parts(row)[1]]
+        if len(cells) >= len(heading_texts) or any(cell.strip() for cell in cells[len(columns) :]):
             return False
-    return True
+    joined = [*"\n".join(wrapped).split(delimiter), *heading_texts[idx + 1 :]]
+    if sum(1 for cell in joined if _is_data_value(cell)) < 2:
+        return False
+    in_place = sum(
+        1
+        for cell, heading in zip(joined, columns, strict=False)
+        if _ISIN_RE.fullmatch(cell.strip())
+        or (_heading_kind(heading) == "date" and _looks_like_date(cell))
+        or (_heading_kind(heading) == "number" and _looks_like_number(cell))
+    )
+    return in_place >= 2 or len(joined) == len(columns)
 
 
 def validate_csv_rows(

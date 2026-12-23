@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Mapping
@@ -41,6 +40,7 @@ from chavanni.core.ingest.depository import (
     stored_settlements_from_states,
 )
 from chavanni.core.ingest.instrument_kind import kind_for_isin
+from chavanni.core.ingest.instrument_names import fuller_name
 from chavanni.core.ingest.models import (
     CommitBlockedError,
     DepositoryGroupPreview,
@@ -187,32 +187,6 @@ def _upsert_account(
     return int(cur.lastrowid)
 
 
-def _fuller_name(row: sqlite3.Row, inst: ParsedInstrument) -> str | None:
-    """The file's full name for a share stored with only its ticker as its name (or no name).
-
-    The exchange price list has no company names, so it stores the ticker. Any other stored name is
-    kept, and a ticker, ISIN or number from the file is never used as a better name.
-    """
-    if inst.kind not in ("equity", "etf", "sgb"):
-        return None
-
-    def symbol(value: object) -> str:
-        text = str(value or "").strip().upper()
-        for suffix in (".NS", ".BO"):
-            text = text.removesuffix(suffix)
-        return re.sub(r"[\s-]+(?:EQ|BE)$", "", text)
-
-    codes = {symbol(v) for v in (row["ticker"], inst.ticker, row["isin"], inst.isin)}
-    new_name = " ".join(str(inst.name or "").split())
-    if symbol(row["name"]) not in codes | {""}:
-        return None
-    if symbol(new_name) in codes | {""} or not any(ch.isalpha() for ch in new_name):
-        return None
-    if any(code and code in new_name.upper() for code in (row["isin"], inst.isin)):
-        return None  # a placeholder such as "Security INE..."
-    return new_name
-
-
 def _upsert_instrument(
     conn: sqlite3.Connection, inst: ParsedInstrument, fd_account_id: int | None = None,
 ) -> int:
@@ -230,7 +204,9 @@ def _upsert_instrument(
                 "UPDATE instruments SET kind = ? WHERE id = ?",
                 (corrected, int(row["id"])),
             )
-        better_name = _fuller_name(row, inst)
+        better_name = fuller_name(
+            inst.kind, row["name"], inst.name, (row["ticker"], inst.ticker, row["isin"], inst.isin)
+        )
         if better_name is not None:
             conn.execute(
                 "UPDATE instruments SET name = ? WHERE id = ?", (better_name, int(row["id"]))
