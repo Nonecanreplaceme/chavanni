@@ -1924,7 +1924,13 @@ def _normalize_owner_choices(
                 "confirm_shortfall": confirm_shortfall,
                 "confirmed_shortfalls_signature": confirmed_sig,
             }
-        return {"selected_option_id": selected}
+        choices: dict[str, Any] = {"selected_option_id": selected}
+        if merged.get("confirm_shortfall") is True:
+            choices["confirm_shortfall"] = True
+            choices["confirmed_shortfalls_signature"] = str(
+                merged.get("confirmed_shortfalls_signature") or ""
+            )
+        return choices
     # Statement choices: keep only stable keys (never ephemeral per-process masked keys).
     out: dict[str, Any] = {}
     if isinstance(merged.get("pan_confirmations"), Mapping):
@@ -2142,7 +2148,6 @@ def preview_review_item(
             selected_id = stable_choices.get("selected_option_id")
             chosen = next((o for o in options if o["id"] == selected_id), options[0])
             ops = chosen["operations"]
-            is_txn = is_transaction_change_set(ops)
             cs_preview = preview_change_set(
                 conn,
                 ops,
@@ -2151,24 +2156,17 @@ def preview_review_item(
                 confirm_shortfall=bool(stable_choices.get("confirm_shortfall", False)),
                 frozen_nps_expansions=payload.get("frozen_nps_expansions") or {},
             )
-            if is_txn:
-                sim_sig = str(cs_preview.get("shortfalls_signature") or "")
-                req_conf = bool(cs_preview.get("requires_shortfall_confirmation"))
-                if stable_choices.get("confirm_shortfall"):
-                    prev_sig = str(stable_choices.get("confirmed_shortfalls_signature") or "")
-                    if not req_conf:
-                        stable_choices["confirm_shortfall"] = False
-                        stable_choices["confirmed_shortfalls_signature"] = ""
-                    elif prev_sig and prev_sig != sim_sig:
-                        # Shortfalls changed since consent: reset confirmation!
-                        stable_choices["confirm_shortfall"] = False
-                        stable_choices["confirmed_shortfalls_signature"] = ""
-                        cs_preview["can_apply"] = False
-                    else:
-                        stable_choices["confirmed_shortfalls_signature"] = sim_sig
+            sim_sig = str(cs_preview.get("shortfalls_signature") or "")
+            if stable_choices.get("confirm_shortfall"):
+                prev_sig = str(stable_choices.get("confirmed_shortfalls_signature") or "")
+                if cs_preview.get("requires_shortfall_confirmation") and prev_sig in ("", sim_sig):
+                    stable_choices["confirmed_shortfalls_signature"] = sim_sig
                 else:
-                    stable_choices["confirmed_shortfalls_signature"] = ""
-                result["owner_choices"] = stable_choices
+                    # Nothing to confirm any more, or other shortfalls than the confirmed ones.
+                    cs_preview["can_apply"] = bool(cs_preview["can_apply"]) and not sim_sig
+                    stable_choices.update(confirm_shortfall=False, confirmed_shortfalls_signature="")
+                    stable_choices = _normalize_owner_choices(kind, {}, stable_choices, payload)
+            result["owner_choices"] = stable_choices
             result["change_set_preview"] = cs_preview
             result["selected_option_id"] = chosen["id"]
 
@@ -2227,6 +2225,7 @@ def approve_review_item(
         raise ReviewQueueError("preview_revision is required to approve a review item.")
     effective_as_of = as_of or today_ist()
     now = datetime.now(UTC).isoformat()
+    approved_title: str | None = None
     preparsed = _preparse_file_item_outside_tx(
         conn, config, item_id, owner_choices=owner_choices, password=password
     )
@@ -2378,11 +2377,17 @@ def approve_review_item(
                         new_name=op.get("new_name"),
                     )
             applied_result["selected_option_id"] = chosen["id"]
+            if len(options) > 1:
+                # The title came from the first proposal; name the one that was recorded.
+                approved_title = _clean_title(
+                    None, " + ".join(describe_operation(op) for op in chosen["operations"])
+                )
 
         conn.execute(
             """
             UPDATE review_items
             SET state = 'applied',
+                title = COALESCE(?, title),
                 owner_choices_json = ?,
                 applied_result_json = ?,
                 error = NULL,
@@ -2391,6 +2396,7 @@ def approve_review_item(
             WHERE id = ?
             """,
             (
+                approved_title,
                 _canonical_json(stable_choices),
                 _canonical_json(applied_result),
                 now,

@@ -8302,9 +8302,9 @@ export interface components {
             /** Delta Units */
             delta_units: string;
             /** Before Cost */
-            before_cost: string;
+            before_cost: string | null;
             /** After Cost */
-            after_cost: string;
+            after_cost: string | null;
             /** Before Value */
             before_value?: string | null;
             /** After Value */
@@ -8686,17 +8686,17 @@ export interface components {
              * Before Cost
              * @default 0.00
              */
-            before_cost: string;
+            before_cost: string | null;
             /**
              * After Cost
              * @default 0.00
              */
-            after_cost: string;
+            after_cost: string | null;
             /**
              * Delta Cost
              * @default 0.00
              */
-            delta_cost: string;
+            delta_cost: string | null;
             /**
              * Before Realized Gain
              * @default 0.00

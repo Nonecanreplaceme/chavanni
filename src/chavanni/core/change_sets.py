@@ -58,6 +58,7 @@ from chavanni.core.ledger.mutations import (
     edit_event,
     format_event_decimal,
     parse_event_decimal,
+    raise_new_shortfalls,
     unmatched_units_by_key,
 )
 from chavanni.core.ledger.quality import ACQUIRED_ON_KEY, CUSTOM_VALUE_ORDER_KEY, plain_units
@@ -332,7 +333,10 @@ def _validate_corporate_action_op(raw: Mapping[str, Any], path: str) -> dict[str
         raise ChangeSetValidationError(f"{path} must be a JSON object.")
     unknown = sorted(set(raw.keys()) - _ALLOWED_CA_OP_KEYS)
     if unknown:
-        raise ChangeSetValidationError(f"{path}: unknown field(s): {', '.join(unknown)}.")
+        raise ChangeSetValidationError(
+            f"{path}: unknown field(s): {', '.join(unknown)}. "
+            f"Valid fields: {', '.join(sorted(_ALLOWED_CA_OP_KEYS - {'op'}))}."
+        )
 
     action_kind = str(raw.get("action_kind") or "").strip().upper()
     if action_kind not in corp_actions.SUPPORTED_KINDS:
@@ -1191,6 +1195,29 @@ def all_ops_already_recorded(conn: sqlite3.Connection, ops: Sequence[Mapping[str
     return True
 
 
+def _check_op_isin(conn: sqlite3.Connection, op: Mapping[str, Any], inst_id: int) -> None:
+    """Refuse an operation whose `isin` and `instrument_id` are two different holdings.
+
+    Its title names the ISIN, but the id decides which units change. The agent isn't told when it
+    proposes this, as the answer would show what is held.
+    """
+    isin = clean_isin(op.get("isin"))
+    if not isin or op.get("instrument_id") is None:
+        return
+    named = stored_instrument_row_by_isin(conn, isin) or resolve_isin_row(conn, isin)
+    held = conn.execute("SELECT name, isin FROM instruments WHERE id = ?", (inst_id,)).fetchone()
+    if named is None:
+        same = not held["isin"]
+    else:
+        same = canonical_instrument_id(conn, int(named["id"])) == canonical_instrument_id(conn, inst_id)
+    if not same:
+        raise corp_actions.CorporateActionError(
+            f"This proposal names ISIN {isin}, but it would change {held['name']}"
+            f"{' (' + str(held['isin']) + ')' if held['isin'] else ''}. "
+            "Reject it and ask for one with the right ISIN."
+        )
+
+
 def _build_draft_for_op(conn: sqlite3.Connection, op: Mapping[str, Any]) -> corp_actions.ActionDraft:
     inst_id = _resolve_op_instrument_id(conn, op)
     if inst_id is None:
@@ -1198,6 +1225,7 @@ def _build_draft_for_op(conn: sqlite3.Connection, op: Mapping[str, Any]) -> corp
         raise corp_actions.CorporateActionNotFound(
             f"Instrument {target} is not in your portfolio yet."
         )
+    _check_op_isin(conn, op, inst_id)
     return corp_actions.parse_draft(
         instrument_id=inst_id,
         action_kind=str(op["action_kind"]),
@@ -1323,10 +1351,17 @@ def _compute_field_diffs(
     return diffs
 
 
+def _paisa_text(value: Decimal | None) -> str | None:
+    return None if value is None else f"{to_paisa(value):.2f}"
+
+
 def _summarize_holdings_by_account(
     ledger: Any, replay: Any
 ) -> dict[tuple[int, int], dict[str, Any]]:
-    """Map `(account_id, canonical_instrument_id)` -> units, cost, value, kind across ALL accounts."""
+    """Map `(account_id, canonical_instrument_id)` -> units, cost, value, kind across ALL accounts.
+
+    The cost is the one Holdings shows: with fees, and None when part of it is unknown.
+    """
     totals: dict[tuple[int, int], dict[str, Any]] = {}
     for lot in replay.open_lots:
         key = (lot.account_id, lot.instrument_id)
@@ -1337,7 +1372,11 @@ def _summarize_holdings_by_account(
             entry = {"units": ZERO, "cost": ZERO, "value": None, "kind": kind}
             totals[key] = entry
         entry["units"] += lot.remaining_units
-        entry["cost"] += lot.remaining_cost
+        entry["cost"] = (
+            entry["cost"] + lot.paid_cost_with_fees
+            if entry["cost"] is not None and lot.cost_known
+            else None
+        )
 
     # Attach stated market value for custom assets so VALUATION edits show exact before -> after!
     for (acc_id, inst_id), entry in totals.items():
@@ -1349,7 +1388,7 @@ def _summarize_holdings_by_account(
     for (acc_id, inst_id), state in replay.cash_balances.items():
         totals[(acc_id, inst_id)] = {
             "units": state.balance,
-            "cost": state.invested,
+            "cost": state.invested if state.invested_known else None,
             "value": state.balance,
             "kind": "cash",
         }
@@ -1413,14 +1452,20 @@ def _build_account_impacts(
                 "before_units": b_u_txt,
                 "after_units": a_u_txt,
                 "delta_units": d_u_txt,
-                "before_cost": f"{to_paisa(b_cost):.2f}",
-                "after_cost": f"{to_paisa(a_cost):.2f}",
+                "before_cost": _paisa_text(b_cost),
+                "after_cost": _paisa_text(a_cost),
                 "before_value": b_v_txt,
                 "after_value": a_v_txt,
                 "delta_value": d_v_txt,
             }
         )
     return account_impacts
+
+
+def _known_total(costs: Sequence[str | None]) -> Decimal | None:
+    """The sum, or None when one of them is unknown."""
+    known = [Decimal(c) for c in costs if c is not None]
+    return sum(known, ZERO) if len(known) == len(costs) else None
 
 
 def _total_realized_gain(rep: Any) -> Decimal:
@@ -1505,13 +1550,15 @@ def _build_gains_and_overall_impact(
                 }
             )
 
-    tot_b_cost = sum((Decimal(str(i["before_cost"])) for i in account_impacts), ZERO)
-    tot_a_cost = sum((Decimal(str(i["after_cost"])) for i in account_impacts), ZERO)
+    tot_b_cost = _known_total([i["before_cost"] for i in account_impacts])
+    tot_a_cost = _known_total([i["after_cost"] for i in account_impacts])
     overall_impact = {
         "holdings_affected": len(account_impacts),
-        "before_cost": f"{to_paisa(tot_b_cost):.2f}",
-        "after_cost": f"{to_paisa(tot_a_cost):.2f}",
-        "delta_cost": f"{to_paisa(tot_a_cost - tot_b_cost):.2f}",
+        "before_cost": _paisa_text(tot_b_cost),
+        "after_cost": _paisa_text(tot_a_cost),
+        "delta_cost": _paisa_text(
+            tot_a_cost - tot_b_cost if tot_a_cost is not None and tot_b_cost is not None else None
+        ),
         "before_realized_gain": f"{to_paisa(tot_b_gain):.2f}",
         "after_realized_gain": f"{to_paisa(tot_a_gain):.2f}",
         "delta_realized_gain": f"{to_paisa(tot_a_gain - tot_b_gain):.2f}",
@@ -1536,6 +1583,41 @@ def _shortfalls_payload(exc: ShortfallRequiredError) -> list[dict[str, Any]]:
         }
         for s in exc.shortfalls
     ]
+
+
+def _check_action_shortfalls(
+    conn: sqlite3.Connection, before_replay: Any, after_ledger: Any, after_replay: Any
+) -> None:
+    """Raise ShortfallRequiredError for sales that recorded corporate actions leave unmatched."""
+
+    def unmatched(replay: Any) -> dict[tuple[int, int, date], Decimal]:
+        out: dict[tuple[int, int, date], Decimal] = {}
+        for ud in replay.unmatched_disposals:
+            # An ISIN change moves a sale to the new ISIN without making it a new shortfall.
+            key = (ud.account_id, canonical_instrument_id(conn, ud.instrument_id), ud.date)
+            out[key] = out.get(key, ZERO) + ud.units
+        return out
+
+    raise_new_shortfalls(
+        after_ledger,
+        unmatched(before_replay),
+        unmatched(after_replay),
+        verb="Approving",
+        confirm_word="approve",
+    )
+
+
+def _require_confirmed_shortfalls(
+    exc: ShortfallRequiredError, confirmed: bool, expected_signature: str | None
+) -> None:
+    """Raise unless the owner confirmed exactly these shortfalls."""
+    if not confirmed:
+        raise exc
+    actual = _shortfalls_signature(_shortfalls_payload(exc))
+    if expected_signature is not None and actual != expected_signature:
+        raise ChangeSetValidationError(
+            "Simulated shortfalls changed since preview. Refresh preview and re-confirm."
+        ) from exc
 
 
 def _shortfalls_signature(shortfalls: Sequence[Mapping[str, Any]]) -> str:
@@ -1765,8 +1847,8 @@ def _preview_transaction_change_set(
                     conn,
                     sorted(touched_inst_ids),
                     before_unmatched,
-                    verb="Applying these changes",
-                    confirm_word="apply",
+                    verb="Approving",
+                    confirm_word="approve",
                 )
             except ShortfallRequiredError as exc:
                 shortfalls = _shortfalls_payload(exc)
@@ -1875,7 +1957,7 @@ def preview_change_set(
                     else f"Account #{acc_id}"
                 )
                 u_txt = corp_actions.units_text(entry["units"])
-                c_txt = f"{to_paisa(entry['cost']):.2f}"
+                c_txt = _paisa_text(entry["cost"])
                 account_impacts.append(
                     {
                         "account_id": acc_id,
@@ -1935,6 +2017,8 @@ def preview_change_set(
     warnings: list[str] = []
     blocking_errors: list[str] = []
     created_ids: list[int] = []
+    shortfalls: list[dict[str, Any]] = []
+    shortfall_message: str | None = None
 
     sp_name = "chavanni_cs_preview"
     started_tx = not conn.in_transaction
@@ -1980,6 +2064,11 @@ def preview_change_set(
 
         after_ledger = load_ledger(conn, as_of=effective_as_of)
         after_replay = replay_lots(after_ledger)
+        try:
+            _check_action_shortfalls(conn, before_replay, after_ledger, after_replay)
+        except ShortfallRequiredError as exc:
+            shortfalls = _shortfalls_payload(exc)
+            shortfall_message = redact_text_keep_example(str(exc))
     finally:
         conn.execute(f"ROLLBACK TO {sp_name}")
         conn.execute(f"RELEASE {sp_name}")
@@ -1990,6 +2079,17 @@ def preview_change_set(
         before_ledger, before_replay, after_ledger, after_replay
     )
 
+    gains_impacts, overall_impact = _build_gains_and_overall_impact(
+        before_ledger,
+        before_replay,
+        after_ledger,
+        after_replay,
+        account_impacts,
+        touched_fys=set(),
+        touched_pans=set(),
+        effective_as_of=effective_as_of,
+    )
+
     if not blocking_errors and not account_impacts:
         warnings.append(
             "This change set has no unit or cost-basis impact on your current open holdings as of "
@@ -1998,17 +2098,21 @@ def preview_change_set(
 
     return {
         "as_of": effective_as_of.isoformat(),
-        "can_apply": len(blocking_errors) == 0 and len(created_ids) == len(ops),
+        "can_apply": (
+            len(blocking_errors) == 0
+            and len(created_ids) == len(ops)
+            and (not shortfalls or confirm_shortfall)
+        ),
         "blocking_errors": blocking_errors,
         "warnings": warnings,
         "operations": op_effects,
         "account_impacts": account_impacts,
-        "gains_impacts": [],
-        "overall_impact": None,
-        "shortfalls": [],
-        "shortfall_message": None,
-        "requires_shortfall_confirmation": False,
-        "shortfalls_signature": "",
+        "gains_impacts": gains_impacts,
+        "overall_impact": overall_impact,
+        "shortfalls": shortfalls,
+        "shortfall_message": shortfall_message,
+        "requires_shortfall_confirmation": bool(shortfalls),
+        "shortfalls_signature": _shortfalls_signature(shortfalls),
         "selected_count": len(ops),
         "stale_count": 0,
     }
@@ -2198,20 +2302,11 @@ def _apply_transaction_change_set(
                 conn,
                 sorted(touched_inst_ids),
                 before_unmatched,
-                verb="Applying these changes",
-                confirm_word="apply",
+                verb="Approving",
+                confirm_word="approve",
             )
         except ShortfallRequiredError as exc:
-            if not confirm_shortfall:
-                raise
-            actual_sig = _shortfalls_signature(_shortfalls_payload(exc))
-            if (
-                expected_shortfalls_signature is not None
-                and actual_sig != expected_shortfalls_signature
-            ):
-                raise ChangeSetValidationError(
-                    "Simulated shortfalls changed since preview. Refresh preview and re-confirm."
-                ) from exc
+            _require_confirmed_shortfalls(exc, confirm_shortfall, expected_shortfalls_signature)
 
     return {
         "kind": "transaction_change_set",
@@ -2255,11 +2350,17 @@ def apply_change_set(
         raise ChangeSetValidationError(
             "Informational corporate_action_notice items need full details and cannot be applied directly."
         )
+    before_replay = replay_lots(load_ledger(conn))
     action_ids: list[int] = []
     for op in ops:
         draft = _build_draft_for_op(conn, op)
         aid = corp_actions.create_action(conn, draft)
         action_ids.append(aid)
+    after_ledger = load_ledger(conn)
+    try:
+        _check_action_shortfalls(conn, before_replay, after_ledger, replay_lots(after_ledger))
+    except ShortfallRequiredError as exc:
+        _require_confirmed_shortfalls(exc, confirm_shortfall, expected_shortfalls_signature)
     return {"corporate_action_ids": action_ids}
 
 
