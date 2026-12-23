@@ -15,13 +15,13 @@ import json
 import logging
 import os
 import re
-import shlex
 import stat
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from chavanni.core.install_kind import restore_command
 from chavanni.core.installation import installation_id
 from chavanni.core.permissions import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE
 
@@ -429,7 +429,7 @@ def list_backup_files(config: Config) -> list[dict[str, object]]:
                 or datetime.fromtimestamp(st.st_mtime, tz=UTC).isoformat(),
                 "path": str(path),
                 "restore_command": (
-                    f"uv run chavanni restore {shlex.quote(str(restore_path))}"
+                    restore_command(restore_path)
                     if verified and restore_path is not None
                     else None
                 ),

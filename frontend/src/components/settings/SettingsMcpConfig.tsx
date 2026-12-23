@@ -61,6 +61,12 @@ export const SettingsMcpConfig: React.FC<{
                   Couldn&apos;t copy automatically — select the text and copy it by hand.
                 </p>
               )}
+              {stdioConfigSnippet.includes("/path/to/chavanni") && (
+                <p className="px-4 pt-2 text-[11px] text-[var(--cv-ink-muted)]">
+                  Replace <span className="font-mono-code">/path/to/chavanni</span> with the folder
+                  on your computer that holds docker-compose.yml.
+                </p>
+              )}
               <pre className="p-4 font-mono-code text-[11.5px] overflow-x-auto" tabIndex={0}>
                 {stdioConfigSnippet}
               </pre>

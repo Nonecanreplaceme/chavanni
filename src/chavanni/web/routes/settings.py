@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+import shlex
 import sqlite3
 import tempfile
 from datetime import UTC, datetime, timedelta
@@ -62,6 +63,7 @@ from chavanni.core.ingest.recipes import (
     list_all_recipes,
     set_recipe_enabled,
 )
+from chavanni.core.install_kind import stdio_mcp_argv
 from chavanni.core.ledger.account_links import set_account_link
 from chavanni.core.ledger.mutations import (
     list_ignored_instruments,
@@ -192,8 +194,7 @@ def get_settings_summary(request: Request, conn: DbDep) -> SettingsSummaryRespon
     scheme = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
     host = request.headers.get("host") or f"{cfg.hostname}:8765"
     mcp_url = f"{scheme}://{host}/mcp"
-    repo_root = Path(__file__).resolve().parents[4]
-    stdio_cmd = f"uv run --directory {repo_root} chavanni mcp"
+    stdio_argv = stdio_mcp_argv()
 
     return SettingsSummaryResponse(
         db_path=str(cfg.db_path),
@@ -202,7 +203,8 @@ def get_settings_summary(request: Request, conn: DbDep) -> SettingsSummaryRespon
         journal_mode=jmode,
         mcp_http_enabled=(prefs.get("mcp_http_enabled", "true") == "true"),
         mcp_http_url=mcp_url,
-        mcp_stdio_command=stdio_cmd,
+        mcp_stdio_command=shlex.join(stdio_argv),
+        mcp_stdio_argv=stdio_argv,
         preferences=prefs,
         dismissed_notes_count=dismissed_cnt,
         backups=backups,

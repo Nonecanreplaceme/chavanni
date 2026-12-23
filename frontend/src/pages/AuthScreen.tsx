@@ -20,6 +20,7 @@ export interface AuthScreenProps {
   scope?: string | null;
   dataMode?: "real" | "sample";
   launchMode?: "start" | "web";
+  isDesktopApp?: boolean;
   hasLegacyPasskeys?: boolean;
   themeMode?: ThemeMode;
   onCycleTheme?: () => void;
@@ -63,6 +64,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   scope,
   dataMode = "real",
   launchMode = "web",
+  isDesktopApp = false,
   hasLegacyPasskeys = false,
   themeMode = "system",
   onCycleTheme,
@@ -105,6 +107,33 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       // ignore clipboard errors on non-HTTPS contexts
     }
   };
+
+  // The desktop app installs no `chavanni` command.
+  const startCommandBox = !isDesktopApp && (
+    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface-sunken)]">
+      <code className="font-mono-code text-[12px] text-[var(--cv-ink)] truncate">
+        {startCommand}
+      </code>
+      <button
+        type="button"
+        aria-label="Copy chavanni start command"
+        onClick={() =>
+          copyText(startCommand, () => {
+            setCopiedStartCmd(true);
+            setTimeout(() => setCopiedStartCmd(false), 1600);
+          })
+        }
+        className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface-raised)] text-[11px] font-semibold hover:border-[var(--cv-accent)]"
+      >
+        {copiedStartCmd ? (
+          <Check className="w-3 h-3 text-[var(--cv-gain)]" />
+        ) : (
+          <Copy className="w-3 h-3" />
+        )}
+        <span>{copiedStartCmd ? "Copied" : "Copy"}</span>
+      </button>
+    </div>
+  );
 
   const handlePasskeyLogin = async () => {
     if (webauthnError) return;
@@ -463,38 +492,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
                 <div className="pt-4 border-t border-[var(--cv-rule)] space-y-2">
                   <p className="text-[12px] text-[var(--cv-ink-muted)]">
-                    Or reopen Chavanni to sign in automatically
+                    {isDesktopApp
+                      ? "Or open the Chavanni app again to sign in automatically"
+                      : "Or reopen Chavanni to sign in automatically"}
                   </p>
-                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface-sunken)]">
-                    <code className="font-mono-code text-[12px] text-[var(--cv-ink)] truncate">
-                      {startCommand}
-                    </code>
-                    <button
-                      type="button"
-                      aria-label="Copy chavanni start command"
-                      onClick={() =>
-                        copyText(startCommand, () => {
-                          setCopiedStartCmd(true);
-                          setTimeout(() => setCopiedStartCmd(false), 1600);
-                        })
-                      }
-                      className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface-raised)] text-[11px] font-semibold hover:border-[var(--cv-accent)]"
-                    >
-                      {copiedStartCmd ? (
-                        <Check className="w-3 h-3 text-[var(--cv-gain)]" />
-                      ) : (
-                        <Copy className="w-3 h-3" />
-                      )}
-                      <span>{copiedStartCmd ? "Copied" : "Copy"}</span>
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-[var(--cv-ink-muted)]">
-                    (or{" "}
-                    <code className="font-mono-code text-[var(--cv-ink)]">
-                      uv run chavanni start
-                    </code>{" "}
-                    for source installs)
-                  </p>
+                  {startCommandBox}
+                  {!isDesktopApp && (
+                    <p className="text-[11px] text-[var(--cv-ink-muted)]">
+                      (or{" "}
+                      <code className="font-mono-code text-[var(--cv-ink)]">
+                        uv run chavanni start
+                      </code>{" "}
+                      for source installs)
+                    </p>
+                  )}
                 </div>
               </div>
             ) : (
@@ -502,38 +513,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <div>
                   <h2 className="text-[20px] font-semibold tracking-tight">Sign in to Chavanni</h2>
                   <p className="text-[13px] text-[var(--cv-ink-muted)] mt-1 leading-relaxed">
-                    Run <code className="font-mono-code text-[var(--cv-ink)]">chavanni start</code>{" "}
-                    in your terminal (or{" "}
-                    <code className="font-mono-code text-[var(--cv-ink)]">
-                      uv run chavanni start
-                    </code>{" "}
-                    for source installs) to sign in automatically — no token or passkey is needed.
+                    {isDesktopApp ? (
+                      "Open the Chavanni app again to sign in automatically. No token or passkey is needed."
+                    ) : (
+                      <>
+                        Run <code className="font-mono-code text-[var(--cv-ink)]">chavanni start</code>{" "}
+                        in your terminal (or{" "}
+                        <code className="font-mono-code text-[var(--cv-ink)]">
+                          uv run chavanni start
+                        </code>{" "}
+                        for source installs) to sign in automatically — no token or passkey is needed.
+                      </>
+                    )}
                   </p>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface-sunken)]">
-                  <code className="font-mono-code text-[12px] text-[var(--cv-ink)] truncate">
-                    {startCommand}
-                  </code>
-                  <button
-                    type="button"
-                    aria-label="Copy chavanni start command"
-                    onClick={() =>
-                      copyText(startCommand, () => {
-                        setCopiedStartCmd(true);
-                        setTimeout(() => setCopiedStartCmd(false), 1600);
-                      })
-                    }
-                    className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface-raised)] text-[11px] font-semibold hover:border-[var(--cv-accent)]"
-                  >
-                    {copiedStartCmd ? (
-                      <Check className="w-3 h-3 text-[var(--cv-gain)]" />
-                    ) : (
-                      <Copy className="w-3 h-3" />
-                    )}
-                    <span>{copiedStartCmd ? "Copied" : "Copy"}</span>
-                  </button>
-                </div>
+                {startCommandBox}
               </div>
             )
           ) : mode === "passkey" ? (

@@ -308,26 +308,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     2
   );
 
+  const [stdioProgram = "uv", ...stdioArgs] = summary?.mcp_stdio_argv ?? [];
   const stdioConfigSnippet = JSON.stringify(
-    {
-      mcpServers: {
-        chavanni: {
-          command: "uv",
-          args: [
-            "run",
-            "--directory",
-            summary?.mcp_stdio_command.split("--directory ")[1]?.split(" chavanni")[0] ||
-              "/path/to/chavanni",
-            "chavanni",
-            "mcp",
-          ],
-        },
-      },
-    },
+    { mcpServers: { chavanni: { command: stdioProgram, args: stdioArgs } } },
     null,
     2
   );
-
 
   return (
     <div className="space-y-4">

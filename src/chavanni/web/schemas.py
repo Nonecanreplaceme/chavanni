@@ -110,6 +110,10 @@ class AuthStatusResponse(BaseModel):
         description="Why passkey registration and sign-in are unavailable on this host, if they are.",
     )
     launch_mode: Literal["start", "web"] = "web"
+    is_desktop_app: bool = Field(
+        default=False,
+        description="True for the Mac or Linux app, which has no `chavanni` command.",
+    )
     has_legacy_passkeys: bool = False
 
 
@@ -3810,6 +3814,9 @@ class SettingsSummaryResponse(BaseModel):
     mcp_http_enabled: bool
     mcp_http_url: str
     mcp_stdio_command: str
+    mcp_stdio_argv: list[str] = Field(
+        description="The same command as separate parts, for an AI app's config file.",
+    )
     preferences: dict[str, str]
     dismissed_notes_count: int
     backups: list[BackupFileDto]
