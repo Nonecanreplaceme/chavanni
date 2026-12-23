@@ -359,25 +359,24 @@ def _sync_all(conn: sqlite3.Connection, config: Config) -> dict[str, object]:
         except Exception as exc:
             out["sync_historical_nav"] = _error_summary(exc)
 
-    needs_hist_eq = (
+    holds_listed = (
         conn.execute(
             """
             SELECT 1 FROM instruments i
             JOIN ledger_events le ON le.instrument_id = i.id
             WHERE i.kind IN ('equity', 'etf', 'sgb')
               AND i.ticker IS NOT NULL AND trim(i.ticker) != ''
-              AND (SELECT count(*) FROM prices p WHERE p.instrument_id = i.id) < 5
             LIMIT 1
             """
         ).fetchone()
         is not None
     )
-    if needs_hist_eq:
+    if holds_listed:
         try:
             out["sync_historical_equity"] = _call_part(
                 conn,
                 "sync_historical_equity",
-                lambda: sync_historical_equity_prices(conn, min_existing_points=5),
+                lambda: sync_historical_equity_prices(conn, only_gaps=True),
             )
         except Exception as exc:
             out["sync_historical_equity"] = _error_summary(exc)
