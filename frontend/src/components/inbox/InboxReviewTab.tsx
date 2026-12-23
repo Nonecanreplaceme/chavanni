@@ -12,7 +12,9 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
 import { ApiError, apiJson } from "../../lib/api";
 import { formatIst } from "../../lib/istDate";
+import { isBalanceAsset } from "../../lib/manualAccounts";
 import { maskPan, maskPanText } from "../../lib/pan";
+import { maskInrText } from "../../lib/privacy";
 import { sourceKindLabel } from "../../lib/sourceLabels";
 import { Money } from "../money/Money";
 import { PanText } from "../common/PanText";
@@ -74,6 +76,50 @@ function isPreviewStaleError(err: unknown): boolean {
   return body?.code === "preview_stale" || /preview.*out of date/i.test(err.message);
 }
 
+function isPasswordRequiredError(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return false;
+  return (err.body as { code?: unknown } | undefined)?.code === "password_required";
+}
+
+const AMOUNT_FIELDS = new Set([
+  "price",
+  "amount",
+  "fees",
+  "employee_amount",
+  "employer_amount",
+  "voluntary_amount",
+  "taxable_corpus",
+]);
+/** A stored value of a proposed edit or deletion, exact, or masked in privacy mode. */
+function rowValue(
+  op: ReviewChangeSetOpEffectDto,
+  field: string,
+  value: unknown,
+  privacy: boolean
+): string {
+  if (value === null || value === undefined || value === "") return "—";
+  // The units of a balance asset can be rupees too.
+  const isAmount =
+    AMOUNT_FIELDS.has(field) || (field === "quantity" && isBalanceAsset(op.instrument_kind ?? ""));
+  return privacy && isAmount ? "₹ •••••" : String(value);
+}
+
+/** A connected app wrote this, so any number in it can be an amount. */
+function reasonText(reason: string, privacy: boolean): string {
+  return privacy ? reason.replace(/\d[\d,.]*/g, "•••") : reason;
+}
+
+/** A title, label or quote a connected app may have written. A split keeps its ratio and date. */
+function appText(
+  text: string | null | undefined,
+  changeSetKind: string | null | undefined,
+  privacy: boolean
+): string {
+  const safe = maskPanText(text);
+  if (changeSetKind === "transaction") return reasonText(safe, privacy);
+  return privacy ? maskInrText(safe) : safe;
+}
+
 export const InboxReviewTab: React.FC<{
   pans: PanDto[];
   privacy: boolean;
@@ -91,7 +137,7 @@ export const InboxReviewTab: React.FC<{
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [staleMessage, setStaleMessage] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [done, setDone] = useState<{ verb: string; item: ReviewItemDetailDto } | null>(null);
   const [pdfPassword, setPdfPassword] = useState("");
   const [passwordRequired, setPasswordRequired] = useState(false);
   const detailReqSeqRef = useRef(0);
@@ -147,7 +193,7 @@ export const InboxReviewTab: React.FC<{
       } catch (err) {
         if (detailReqSeqRef.current !== reqId) return;
         const msg = err instanceof Error ? err.message : "Failed to load item preview.";
-        if (msg.toLowerCase().includes("password")) {
+        if (isPasswordRequiredError(err)) {
           setPasswordRequired(true);
           setPreview(null);
         }
@@ -197,7 +243,7 @@ export const InboxReviewTab: React.FC<{
     } catch (err) {
       if (detailReqSeqRef.current !== reqId) return;
       const msg = err instanceof Error ? err.message : "Failed to refresh preview.";
-      if (msg.toLowerCase().includes("password")) {
+      if (isPasswordRequiredError(err)) {
         setPasswordRequired(true);
       }
       setError(msg);
@@ -214,7 +260,7 @@ export const InboxReviewTab: React.FC<{
     setBusyAction("approve");
     setError(null);
     setStaleMessage(null);
-    setStatusMessage(null);
+    setDone(null);
     try {
       const updated = await apiJson<ReviewItemDetailDto>(`/api/review-items/${detail.id}/approve`, {
         method: "POST",
@@ -229,7 +275,7 @@ export const InboxReviewTab: React.FC<{
       setPreview(null);
       setPdfPassword("");
       setPasswordRequired(false);
-      setStatusMessage(`Approved "${updated.title}".`);
+      setDone({ verb: "Approved", item: updated });
       await loadList();
       await onMutated?.();
     } catch (err) {
@@ -251,7 +297,7 @@ export const InboxReviewTab: React.FC<{
     if (!detail) return;
     setBusyAction("reject");
     setError(null);
-    setStatusMessage(null);
+    setDone(null);
     try {
       const updated = await apiJson<ReviewItemDetailDto>(`/api/review-items/${detail.id}/reject`, {
         method: "POST",
@@ -260,7 +306,7 @@ export const InboxReviewTab: React.FC<{
       });
       setDetail(updated);
       setPreview(null);
-      setStatusMessage(`Rejected "${updated.title}".`);
+      setDone({ verb: "Rejected", item: updated });
       await loadList();
       await onMutated?.();
     } catch (err) {
@@ -274,13 +320,13 @@ export const InboxReviewTab: React.FC<{
     if (!detail) return;
     setBusyAction("reopen");
     setError(null);
-    setStatusMessage(null);
+    setDone(null);
     try {
       const updated = await apiJson<ReviewItemDetailDto>(`/api/review-items/${detail.id}/reopen`, {
         method: "POST",
       });
       setDetail(updated);
-      setStatusMessage(`Reopened "${updated.title}".`);
+      setDone({ verb: "Reopened", item: updated });
       await loadList();
       await loadDetailAndPreview(updated.id);
       await onMutated?.();
@@ -295,13 +341,13 @@ export const InboxReviewTab: React.FC<{
     if (!detail) return;
     setBusyAction("undo");
     setError(null);
-    setStatusMessage(null);
+    setDone(null);
     try {
       const updated = await apiJson<ReviewItemDetailDto>(`/api/review-items/${detail.id}/undo`, {
         method: "POST",
       });
       setDetail(updated);
-      setStatusMessage(`Undid "${updated.title}".`);
+      setDone({ verb: "Undid", item: updated });
       await loadList();
       await onMutated?.();
     } catch (err) {
@@ -419,12 +465,12 @@ export const InboxReviewTab: React.FC<{
           {error}
         </div>
       )}
-      {statusMessage && (
+      {done && (
         <div
           role="status"
           className="p-3 rounded-[2px] border border-[var(--cv-gain)]/40 bg-[var(--cv-gain-soft)] text-[var(--cv-gain)] text-[13px]"
         >
-          {statusMessage}
+          {done.verb} &quot;{appText(done.item.title, done.item.change_set_kind, privacy)}&quot;.
         </div>
       )}
 
@@ -468,7 +514,7 @@ export const InboxReviewTab: React.FC<{
                       >
                         <div className="flex items-start justify-between gap-2">
                           <span className="text-[13px] font-semibold break-words">
-                            {maskPanText(it.title)}
+                            {appText(it.title, it.change_set_kind, privacy)}
                           </span>
                           <span
                             className={`shrink-0 px-1.5 py-0.5 text-[10px] rounded-[2px] border font-semibold ${
@@ -519,7 +565,7 @@ export const InboxReviewTab: React.FC<{
                       >
                         <div className="flex items-start justify-between gap-2">
                           <span className="text-[13px] font-medium break-words">
-                            {maskPanText(it.title)}
+                            {appText(it.title, it.change_set_kind, privacy)}
                           </span>
                           <span
                             className={`shrink-0 px-1.5 py-0.5 text-[10px] rounded-[2px] border font-semibold capitalize ${stateBadgeClass(it.state)}`}
@@ -550,7 +596,7 @@ export const InboxReviewTab: React.FC<{
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-[16px] font-semibold break-words">
-                        {maskPanText(detail.title)}
+                        {appText(detail.title, detail.change_set_kind, privacy)}
                       </h2>
                       <span
                         className={`px-2 py-0.5 text-[11px] rounded-[2px] border font-semibold capitalize ${stateBadgeClass(detail.state)}`}
@@ -791,7 +837,7 @@ export const InboxReviewTab: React.FC<{
                           />
                           <div className="text-[12.5px]">
                             <div className="flex flex-wrap items-center gap-1.5 font-semibold">
-                              <span>{opt.label}</span>
+                              <span>{appText(opt.label, detail.change_set_kind, privacy)}</span>
                               {opt.inferred_from_prices && (
                                 <span className="px-1.5 py-0.5 text-[10px] rounded-[2px] border border-[var(--cv-warning)]/60 bg-[var(--cv-warning-soft)] text-[var(--cv-warning)] font-semibold">
                                   Inferred from prices
@@ -821,7 +867,7 @@ export const InboxReviewTab: React.FC<{
                         className="p-3 rounded-[2px] border-l-2 border-[var(--cv-accent)] bg-[var(--cv-surface)] text-[12.5px] space-y-1"
                       >
                         <div className="flex flex-wrap items-center gap-2 font-semibold">
-                          <span>{ev.source}</span>
+                          <span>{appText(ev.source, detail.change_set_kind, privacy)}</span>
                           {ev.url && (
                             <a
                               href={ev.url}
@@ -835,7 +881,9 @@ export const InboxReviewTab: React.FC<{
                           )}
                         </div>
                         {ev.quote && (
-                          <p className="text-[var(--cv-ink-muted)] italic">&ldquo;{ev.quote}&rdquo;</p>
+                          <p className="text-[var(--cv-ink-muted)] italic">
+                            &ldquo;{appText(ev.quote, detail.change_set_kind, privacy)}&rdquo;
+                          </p>
                         )}
                       </blockquote>
                     ))}
@@ -954,7 +1002,7 @@ export const InboxReviewTab: React.FC<{
                           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                           <span>
                             {csPrev.shortfall_message ||
-                              "Applying these changes creates a unit shortfall on one or more disposals."}
+                              "Approving this creates a unit shortfall on one or more disposals."}
                           </span>
                         </div>
                         {(csPrev.shortfalls ?? []).length > 0 && (
@@ -987,7 +1035,7 @@ export const InboxReviewTab: React.FC<{
                               void refreshPreview(nextChoices);
                             }}
                           />
-                          <span>Confirm unit shortfall and apply anyway</span>
+                          <span>Confirm unit shortfall and approve anyway</span>
                         </label>
                       </div>
                     )}
@@ -1076,11 +1124,11 @@ export const InboxReviewTab: React.FC<{
                                               {d.field}:
                                             </span>{" "}
                                             <span className="line-through text-[var(--cv-ink-muted)]">
-                                              {d.before || "—"}
+                                              {rowValue(op, d.field, d.before, privacy)}
                                             </span>{" "}
                                             →{" "}
                                             <span className="font-semibold text-[var(--cv-ink)]">
-                                              {d.after || "—"}
+                                              {rowValue(op, d.field, d.after, privacy)}
                                             </span>
                                             {d.derived && (
                                               <span className="ml-1 text-[10px] text-[var(--cv-ink-muted)]">
@@ -1093,7 +1141,7 @@ export const InboxReviewTab: React.FC<{
                                     )}
                                     {op.reason && (
                                       <p className="pl-6 text-[11.5px] text-[var(--cv-ink-muted)]">
-                                        Reason: {op.reason}
+                                        Reason: {reasonText(op.reason, privacy)}
                                       </p>
                                     )}
                                     {op.status !== "ready" && op.status !== "skipped" && (
@@ -1167,10 +1215,10 @@ export const InboxReviewTab: React.FC<{
                                     </div>
                                     {cur && (
                                       <div className="pl-6 flex flex-wrap gap-3 text-[11.5px] font-mono-code text-[var(--cv-ink-muted)]">
-                                        <span>Qty: {String(cur.quantity ?? "0")}</span>
-                                        <span>Price: {String(cur.price ?? "0")}</span>
-                                        <span>Amount: {String(cur.amount ?? "0")}</span>
-                                        <span>Fees: {String(cur.fees ?? "0")}</span>
+                                        <span>Qty: {rowValue(op, "quantity", cur.quantity, privacy)}</span>
+                                        <span>Price: {rowValue(op, "price", cur.price, privacy)}</span>
+                                        <span>Amount: {rowValue(op, "amount", cur.amount, privacy)}</span>
+                                        <span>Fees: {rowValue(op, "fees", cur.fees, privacy)}</span>
                                       </div>
                                     )}
                                     {(op.linked_event_ids ?? []).length > 0 && (
@@ -1184,7 +1232,7 @@ export const InboxReviewTab: React.FC<{
                                     )}
                                     {op.reason && (
                                       <p className="pl-6 text-[11.5px] text-[var(--cv-ink-muted)]">
-                                        Reason: {op.reason}
+                                        Reason: {reasonText(op.reason, privacy)}
                                       </p>
                                     )}
                                     {op.status !== "ready" && op.status !== "skipped" && (

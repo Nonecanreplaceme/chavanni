@@ -513,8 +513,9 @@ def _escape_slack_mrkdwn(text: str) -> str:
 
 def _encode_rfc2047_header(value: str) -> str:
     """Encode an HTTP header value safely for ntfy `Title` (ASCII or single-line RFC 2047 UTF-8)."""
-    cleaned = " ".join(ch if (ord(ch) >= 0x20 and ord(ch) != 0x7F) else " " for ch in value)
-    cleaned = " ".join(cleaned.split())[:250]
+    cleaned = "".join(ch if (ord(ch) >= 0x20 and ord(ch) != 0x7F) else " " for ch in value)
+    # A header can't end in a space, so strip again after the cut.
+    cleaned = " ".join(cleaned.split())[:250].strip()
     try:
         cleaned.encode("ascii")
         return cleaned
