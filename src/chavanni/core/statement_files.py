@@ -64,17 +64,16 @@ def store_statement(
         raise
 
 
-def drop_inbox_file(conn: sqlite3.Connection, item_id: int) -> None:
-    """Forget the file of an item that was just approved or rejected, if files are not kept."""
+def drop_inbox_file(conn: sqlite3.Connection, item_id: int) -> bool:
+    """Inside the caller's transaction: forget a resolved item's file if files are not kept.
+
+    Call `empty_write_ahead_log` after the transaction when this returns True.
+    """
     if keep_statements(conn):
-        return
+        return False
     _overwrite_deleted_content(conn)
-    with write_tx(conn):
-        conn.execute(
-            f"DELETE {_RESOLVED_FILES} AND review_item_id = ?",
-            (item_id,),
-        )
-    _empty_write_ahead_log(conn)
+    cur = conn.execute("DELETE FROM review_item_files WHERE review_item_id = ?", (item_id,))
+    return cur.rowcount > 0
 
 
 def _overwrite_deleted_content(conn: sqlite3.Connection) -> None:
@@ -82,10 +81,16 @@ def _overwrite_deleted_content(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA secure_delete = ON").fetchall()
 
 
-def _empty_write_ahead_log(conn: sqlite3.Connection) -> None:
-    # The log can still hold the old pages. If another process is reading, SQLite skips this and
-    # reuses the log later.
-    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+def empty_write_ahead_log(conn: sqlite3.Connection) -> None:
+    """Drop old pages from the log if nobody is using it; otherwise SQLite reuses it later."""
+    timeout = int(conn.execute("PRAGMA busy_timeout").fetchone()[0])
+    conn.execute("PRAGMA busy_timeout = 0")
+    try:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+    except sqlite3.OperationalError:
+        pass
+    finally:
+        conn.execute(f"PRAGMA busy_timeout = {timeout}")
 
 
 def count_resolved_inbox_files(conn: sqlite3.Connection) -> int:
@@ -112,5 +117,5 @@ def delete_saved_statements(conn: sqlite3.Connection, config: Config) -> int:
         _overwrite_deleted_content(conn)
         with write_tx(conn):
             conn.execute(f"DELETE {_RESOLVED_FILES}")
-        _empty_write_ahead_log(conn)
+        empty_write_ahead_log(conn)
         return deleted

@@ -311,25 +311,6 @@ def _iter_payload(fh: IO[bytes], passphrase: str) -> Iterator[bytes]:
         )
 
 
-def decrypt_payload_stream(fh: IO[bytes], passphrase: str) -> bytes:
-    """Stream-verify and decrypt a complete encrypted backup from a binary file object."""
-    return b"".join(_iter_payload(fh, passphrase))
-
-
-def decrypt_payload_file(path: Path, passphrase: str) -> bytes:
-    """Stream-verify and decrypt an encrypted full backup file without buffering the ciphertext."""
-    try:
-        with path.open("rb") as fh:
-            return decrypt_payload_stream(fh, passphrase)
-    except OSError as exc:
-        raise RestoreError(f"Could not read {path} ({exc}). Nothing was changed.") from exc
-
-
-def decrypt_payload(data: bytes, passphrase: str) -> bytes:
-    """Verify and decrypt a complete encrypted backup, or raise RestoreError explaining why."""
-    return decrypt_payload_stream(io.BytesIO(data), passphrase)
-
-
 def _read_master_key_for_backup(config: Config, conn: sqlite3.Connection) -> bytes | None:
     key_path = master_key_path(config)
     if key_path.exists() or key_path.is_symlink():
@@ -411,12 +392,7 @@ def _add_import(tf: tarfile.TarFile, rel: str, path: Path) -> None:
     except OSError as exc:
         raise BackupError(f"Cannot read {rel} ({exc}). Nothing was written.") from exc
     with os.fdopen(fd, "rb") as fh:
-        try:
-            _add_entry(tf, f"imports/{rel}", fh, os.fstat(fh.fileno()).st_size)
-        except tarfile.TarError as exc:
-            raise BackupError(
-                f"Cannot read {rel}: it changed during the backup. Nothing was written."
-            ) from exc
+        _add_entry(tf, f"imports/{rel}", fh, os.fstat(fh.fileno()).st_size)
 
 
 def _add_entry(tf: tarfile.TarFile, name: str, content: IO[bytes], size: int) -> None:
@@ -764,9 +740,6 @@ __all__ = [
     "check_passphrase",
     "create_full_backup_bytes",
     "create_full_backup_file",
-    "decrypt_payload",
-    "decrypt_payload_file",
-    "decrypt_payload_stream",
     "installation_id",
     "is_encrypted_full_backup_bytes",
     "is_encrypted_full_backup_file",

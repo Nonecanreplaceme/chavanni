@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from chavanni.core import backup_folders, jobs
+from chavanni.core import backup_encryption, backup_folders, jobs
 from chavanni.core.analytics.data_health import build_data_health
 from chavanni.core.config import Config
 from chavanni.core.db import full_backup as fb
@@ -493,10 +493,113 @@ def test_opening_settings_does_not_read_whole_copies_every_time(
     home.backup()
     home.status()
     reads: list[Path] = []
-    real = backup_folders._file_sha256
-    monkeypatch.setattr(backup_folders, "_file_sha256", lambda p: reads.append(p) or real(p))
+    real = backup_folders.file_sha256
+    monkeypatch.setattr(backup_folders, "file_sha256", lambda p: reads.append(p) or real(p))
     assert home.status()["status"] == "ok"
     assert reads == []
+
+
+def test_nightly_backup_does_not_download_the_copies_it_keeps(
+    home: Install, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home.encrypt()
+    today = date(2025, 1, 1)
+    monkeypatch.setattr(jobs, "today_ist", lambda: today)
+    for day in range(1, 8):
+        today = date(2025, 1, day)
+        home.backup()
+    reads: list[str] = []
+    real = backup_folders.file_sha256
+    monkeypatch.setattr(backup_folders, "file_sha256", lambda p: reads.append(p.name) or real(p))
+    today = date(2025, 1, 8)
+    assert home.backup()["status"] == "ok"
+    # Only the new copy, and the one that is checked before it is removed.
+    assert set(reads) == {f"chavanni-2025-01-0{d}.chavanni-backup" for d in (1, 8)}
+    assert not (folder / "daily" / "chavanni-2025-01-01.chavanni-backup").exists()
+
+
+def test_a_damaged_encrypted_copy_is_not_shown_as_the_last_good_one(
+    home: Install, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home.encrypt()
+    today = date.today() - timedelta(days=1)
+    monkeypatch.setattr(jobs, "today_ist", lambda: today)
+    first = home.backup()
+    today += timedelta(days=1)
+    second = home.backup()
+    assert home.status()["file"] == second["file"] != first["file"]
+
+    newest = folder / "daily" / second["file"]
+    content = newest.read_bytes()
+    newest.write_bytes(content[:-1] + bytes([content[-1] ^ 1]))
+    for monthly in (folder / "monthly").iterdir():
+        monthly.unlink()
+    assert home.status()["file"] == first["file"]
+
+
+@pytest.mark.parametrize("encrypted", [False, True])
+def test_a_drive_that_vanishes_during_a_backup_is_not_written_to_or_marked(
+    home: Install, folder: Path, monkeypatch: pytest.MonkeyPatch, encrypted: bool
+) -> None:
+    if encrypted:
+        home.encrypt()
+    real = jobs.encryption_state
+
+    def unplug(*args):
+        # An unmounted drive can leave its empty mount point behind, on the computer's own disk.
+        state = real(*args)
+        shutil.rmtree(folder)
+        folder.mkdir()
+        return state
+
+    monkeypatch.setattr(jobs, "encryption_state", unplug)
+    assert home.backup()["status"] == "failed"
+    assert not (folder / ".chavanni-backup-folder").exists()
+    if encrypted:
+        assert _copies(folder) == set()
+
+
+def test_two_drives_used_in_turn_ask_for_a_new_passphrase_once_each(
+    tmp_path: Path, home: Install, folder: Path
+) -> None:
+    # Both drives appear at the same path, as they do when they have the same name.
+    home.encrypt()
+    home.backup()
+    shelf = tmp_path / "on-the-shelf"
+    folder.rename(shelf)
+    folder.mkdir()
+    home.use_folder(folder)
+    home.encrypt(NEW_PASS)
+    assert home.backup()["status"] == "ok"
+
+    def swap() -> None:
+        folder.rename(tmp_path / "swap")
+        shelf.rename(folder)
+        (tmp_path / "swap").rename(shelf)
+
+    swap()
+    assert home.backup()["status"] == "failed"
+    home.encrypt(NEW_PASS)
+    for _ in range(3):
+        assert home.backup()["status"] == "ok"
+        swap()
+
+
+def test_a_badly_copied_monthly_file_is_reported_and_not_kept(
+    home: Install, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home.encrypt()
+
+    def cut_short(src, out, _size) -> None:
+        out.write(src.read()[:-1])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backup_encryption.shutil, "copyfileobj", cut_short)
+        summary = home.backup()
+    assert summary["status"] == "failed" and "not copied correctly" in summary["error"]
+    assert list((folder / "monthly").iterdir()) == []
+    assert home.backup()["status"] == "ok"
+    assert len(_copies(folder / "monthly")) == 1
 
 
 _RUN_AS_SCHEDULER = """

@@ -6,7 +6,6 @@ import { ConfirmDialog } from "./ConfirmDialog";
 
 type SettingsSummaryResponse = components["schemas"]["SettingsSummaryResponse"];
 type PreferencesUpdateResponse = components["schemas"]["PreferencesUpdateResponse"];
-type DeletedFilesResponse = components["schemas"]["DeletedFilesResponse"];
 
 export interface StatementFilesCardProps {
   summary: SettingsSummaryResponse | null;
@@ -54,11 +53,9 @@ export const StatementFilesCard: React.FC<StatementFilesCardProps> = ({
 
   const deleteAll = () =>
     run(async () => {
-      const res = await apiJson<DeletedFilesResponse>("/api/settings/statements", {
-        method: "DELETE",
-      });
+      await apiJson("/api/settings/statements", { method: "DELETE" });
       await onChanged();
-      return `Deleted ${res.deleted} saved statement ${res.deleted === 1 ? "file" : "files"}.`;
+      return "Saved statements deleted.";
     });
 
   return (
@@ -95,7 +92,8 @@ export const StatementFilesCard: React.FC<StatementFilesCardProps> = ({
           >
             Saved files let you re-read an import later, for example after Chavanni learns to read
             more from it. If you turn this off, keep your own copy: you would have to upload the
-            file again. Files waiting in the Inbox are kept until you approve or reject them.
+            file again. Files waiting in the Inbox are kept until you approve or reject them; a rejected
+            item can then not be reopened.
           </span>
         </span>
       </label>

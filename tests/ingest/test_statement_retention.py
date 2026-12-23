@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import time
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -185,6 +187,29 @@ def test_inbox_item_without_its_file_is_not_reopened(env) -> None:
     with pytest.raises(ReviewConflictError, match="Upload it again"):
         reopen_review_item(conn, item_id)
     assert list_review_items(conn, state="pending")["pending_count"] == 0
+
+
+@pytest.mark.parametrize("action", ["approve", "reject"])
+def test_inbox_file_is_dropped_without_waiting_for_someone_reading_the_database(
+    env, action: str
+) -> None:
+    conn, cfg = env["conn"], env["cfg"]
+    set_app_settings(conn, {KEEP: "false"})
+    _send_to_inbox(env, _february())
+    item_id = _pending_id(env)
+    with closing(connect_rw(cfg.db_path)) as reader:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM review_item_files").fetchone()
+        before = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+        started = time.monotonic()
+        if action == "approve":
+            _approve(env, item_id)
+        else:
+            reject_review_item(conn, item_id)
+        assert before >= 5000 and time.monotonic() - started < before / 1000
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == before
+    assert conn.execute("SELECT count(*) FROM review_item_files").fetchone()[0] == 0
+    assert _units(env) == (150 if action == "approve" else 100)
 
 
 def test_deleting_saved_statements_removes_only_those(env) -> None:

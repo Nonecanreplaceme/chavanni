@@ -54,7 +54,11 @@ from chavanni.core.ingest.pipeline.undo import reverse_import_in_transaction
 from chavanni.core.ledger.cache import instruments_fingerprint, ledger_fingerprint
 from chavanni.core.ledger.mutations import ShortfallRequiredError, _expanded_change_deletion
 from chavanni.core.log_redaction import redact_text_keep_example
-from chavanni.core.statement_files import drop_inbox_file, store_statement
+from chavanni.core.statement_files import (
+    drop_inbox_file,
+    empty_write_ahead_log,
+    store_statement,
+)
 
 MAX_REVIEW_PAYLOAD_BYTES = 5 * 1024 * 1024  # 5 MiB
 MAX_REVIEW_FILE_BYTES = 20 * 1024 * 1024  # 20 MiB per uploaded file
@@ -2373,8 +2377,10 @@ def approve_review_item(
                 item_id,
             ),
         )
+        dropped = drop_inbox_file(conn, item_id)
 
-    drop_inbox_file(conn, item_id)
+    if dropped:
+        empty_write_ahead_log(conn)
     return get_review_item(conn, item_id)
 
 
@@ -2402,7 +2408,10 @@ def reject_review_item(
             """,
             (safe_reason, now, now, item_id),
         )
-    drop_inbox_file(conn, item_id)
+        dropped = drop_inbox_file(conn, item_id)
+
+    if dropped:
+        empty_write_ahead_log(conn)
     return get_review_item(conn, item_id)
 
 

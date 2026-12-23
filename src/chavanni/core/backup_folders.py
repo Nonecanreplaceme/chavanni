@@ -302,7 +302,7 @@ def copy_meta_path(db_path: Path) -> Path:
     return db_path.with_name(db_path.name + COPY_META_SUFFIX)
 
 
-def _file_sha256(path: Path) -> str:
+def file_sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fh:
         while chunk := fh.read(1 << 20):
@@ -329,7 +329,7 @@ def write_second_copy_metadata(
         "date": date_label,
         "name": db_path.name,
         "size": db_path.stat().st_size,
-        "sha256": _file_sha256(db_path),
+        "sha256": file_sha256(db_path),
         "written_at": datetime.now(UTC).isoformat(),
     }
     if encryption_id is not None:
@@ -365,14 +365,25 @@ def read_second_copy_metadata(db_path: Path) -> dict[str, Any] | None:
     return data
 
 
-def is_own_second_copy(db_path: Path, install_id: str) -> bool:
+def looks_own(db_path: Path, install_id: str) -> bool:
+    """Whether metadata and size say this installation wrote the file, without reading it."""
     info = read_second_copy_metadata(db_path)
-    if info is None or info["installation_id"] != install_id:
-        return False
     try:
-        if info.get("size") != db_path.stat().st_size:
-            return False
-        return _file_sha256(db_path) == info["sha256"]
+        return (
+            info is not None
+            and info["installation_id"] == install_id
+            and info.get("size") == db_path.stat().st_size
+        )
+    except OSError:
+        return False
+
+
+def is_own_second_copy(db_path: Path, install_id: str) -> bool:
+    if not looks_own(db_path, install_id):
+        return False
+    info = read_second_copy_metadata(db_path)
+    try:
+        return info is not None and file_sha256(db_path) == info["sha256"]
     except OSError:
         return False
 
@@ -420,7 +431,11 @@ def prune_own_copies(
     keep: int,
     install_id: str,
 ) -> list[Path]:
-    """Remove old copies only when this app wrote them (matching metadata and content hash)."""
+    """Remove old copies only when this app wrote them (matching metadata and content hash).
+
+    Only the copies about to be removed are read in full: the folder may be a cloud drive that has
+    to download each one.
+    """
     removed: list[Path] = []
     try:
         candidates = sorted(
@@ -430,7 +445,7 @@ def prune_own_copies(
                 if p.is_file()
                 and not p.is_symlink()
                 and pattern.match(p.name)
-                and is_own_second_copy(p, install_id)
+                and looks_own(p, install_id)
             ),
             key=lambda p: p.name,
             reverse=True,
@@ -438,6 +453,8 @@ def prune_own_copies(
     except OSError:
         return removed
     for old in candidates[keep:]:
+        if not is_own_second_copy(old, install_id):
+            continue
         try:
             old.unlink()
             copy_meta_path(old).unlink(missing_ok=True)

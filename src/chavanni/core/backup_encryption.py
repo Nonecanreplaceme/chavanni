@@ -9,9 +9,10 @@ Whether to encrypt is recorded in two places, and either one is enough:
 * the passphrase, in the encrypted `secrets` table;
 * the folder's marker file, with the id of the passphrase in use.
 
-Restoring an older database, or importing a ledger archive, takes the first one away. The marker
-still says "encrypted", so the backup fails and asks for the passphrase instead of quietly writing
-readable copies. Only turning encryption off in Settings clears both.
+Restoring an older database takes the first one away, and a ledger archive imported on another
+computer brings the folder's path without it. The marker still says "encrypted", so the backup
+fails and asks for the passphrase instead of quietly writing readable copies. Only turning
+encryption off in Settings clears both.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from chavanni.core.backup_folders import (
     ENCRYPTED_COPY_EXTENSION,
     ENCRYPTED_DAILY_RE,
     ENCRYPTED_MONTHLY_RE,
+    MARKER_FORMAT,
     SECOND_DAILY_RE,
     SECOND_MONTHLY_RE,
     SecondBackupError,
@@ -42,11 +44,14 @@ from chavanni.core.backup_folders import (
     copy_meta_path,
     ensure_second_folder_ready,
     ensure_second_subdir,
+    file_sha256,
     fsync_dir,
     is_own_second_copy,
+    looks_own,
     marker_encryption_id,
     no_backup_running,
     prune_own_copies,
+    read_marker,
     read_second_copy_metadata,
     write_marker,
     write_second_copy_metadata,
@@ -162,7 +167,10 @@ def enable_encryption(conn: sqlite3.Connection, config: Config, passphrase: str)
     folder = _require_folder(conn, config)
     with no_backup_running(config):
         ensure_master_key(config)
-        encryption_id = uuid.uuid4().hex
+        # The same passphrase keeps its id, so drives used in turn ask for it only once each.
+        saved = encryption_state(conn, config, None)
+        encryption_id = saved.encryption_id if saved.passphrase == passphrase else None
+        encryption_id = encryption_id or uuid.uuid4().hex
         # The marker first: if saving the passphrase then fails, backups stop and ask for it.
         write_marker(folder, installation_id(config), encryption_id=encryption_id)
         set_secret(
@@ -202,7 +210,7 @@ def _remove_old_temp_files(directory: Path) -> None:
             continue
 
 
-def _copy_file(source: Path, destination: Path) -> None:
+def _copy_file(source: Path, destination: Path, sha256: str) -> None:
     fd, name = tempfile.mkstemp(
         dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp"
     )
@@ -213,6 +221,8 @@ def _copy_file(source: Path, destination: Path) -> None:
             out.flush()
             os.fsync(out.fileno())
         os.chmod(tmp, PRIVATE_FILE_MODE)
+        if file_sha256(tmp) != sha256:
+            raise SecondBackupError(f"{destination.name} was not copied correctly.")
         os.replace(tmp, destination)
         fsync_dir(destination.parent)
     except BaseException:
@@ -229,7 +239,11 @@ def write_encrypted_copies(
     if state.problem is not None or state.passphrase is None or state.encryption_id is None:
         raise SecondBackupError(state.problem or _ENTER_AGAIN)
     install_id = installation_id(config)
-    if marker_encryption_id(folder) is None:
+    marker = read_marker(folder)
+    if marker is None or marker["installation_id"] != install_id:
+        # A backup never marks a folder: the drive may be gone, leaving an empty mount point.
+        raise SecondBackupError(f"The second backup folder {folder} is no longer available.")
+    if marker["format"] == MARKER_FORMAT:
         # Saved for another folder, or marked again by an older version of Chavanni.
         write_marker(folder, install_id, encryption_id=state.encryption_id)
     daily_dir = ensure_second_subdir(folder, "daily", config)
@@ -244,11 +258,21 @@ def write_encrypted_copies(
 
     # The folder can vanish between the two copies: check its marker again.
     ensure_second_folder_ready(folder, config)
-    monthly = choose_copy_path(monthly_dir, month, install_id, ENCRYPTED_COPY_EXTENSION)
-    info = read_second_copy_metadata(monthly) if monthly.exists() else None
+    # Judged by metadata and size: reading it would make a cloud drive download it every night.
     # A changed passphrase replaces the month's copy, so the newest passphrase opens both.
-    if info is None or info.get("encryption_id") != state.encryption_id:
-        _copy_file(daily, monthly)
+    monthly = next(
+        (
+            path
+            for path in monthly_dir.glob(f"chavanni-{month}*{ENCRYPTED_COPY_EXTENSION}")
+            if looks_own(path, install_id)
+            and (read_second_copy_metadata(path) or {}).get("encryption_id") == state.encryption_id
+        ),
+        None,
+    )
+    if monthly is None:
+        monthly = choose_copy_path(monthly_dir, month, install_id, ENCRYPTED_COPY_EXTENSION)
+        checked = read_second_copy_metadata(daily) or {}
+        _copy_file(daily, monthly, str(checked.get("sha256")))
         write_second_copy_metadata(
             monthly, install_id, "monthly", month, encryption_id=state.encryption_id
         )

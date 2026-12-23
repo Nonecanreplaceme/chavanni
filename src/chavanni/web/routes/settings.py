@@ -894,7 +894,7 @@ async def _passphrase_from(request: Request) -> str:
 
 
 @contextmanager
-def _second_folder_errors() -> Iterator[None]:
+def _backup_errors() -> Iterator[None]:
     try:
         yield
     except BackupBusyError as exc:
@@ -903,7 +903,7 @@ def _second_folder_errors() -> Iterator[None]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except OSError as exc:
         raise HTTPException(
-            status_code=400, detail=f"Could not change the folder: {exc.strerror or exc}."
+            status_code=400, detail=f"This could not be finished: {exc.strerror or exc}."
         ) from exc
 
 
@@ -917,7 +917,7 @@ async def put_second_backup_encryption(request: Request, conn: DbDep) -> SecondB
     cfg = get_config(request)
     require_full_session(request, conn, cfg)
     passphrase = await _passphrase_from(request)
-    with _second_folder_errors():
+    with _backup_errors():
         enable_encryption(conn, cfg, passphrase)
     return SecondBackupFolderDto(**second_backup_status(conn, cfg))
 
@@ -931,7 +931,7 @@ def delete_second_backup_encryption(request: Request, conn: DbDep) -> SecondBack
     """Write unencrypted copies again; encrypted copies stay."""
     cfg = get_config(request)
     require_full_session(request, conn, cfg)
-    with _second_folder_errors():
+    with _backup_errors():
         disable_encryption(conn, cfg)
     return SecondBackupFolderDto(**second_backup_status(conn, cfg))
 
@@ -945,7 +945,7 @@ def delete_second_backup_plain_copies(request: Request, conn: DbDep) -> DeletedF
     """Delete this installation's unencrypted copies from the second backup folder."""
     cfg = get_config(request)
     require_full_session(request, conn, cfg)
-    with _second_folder_errors():
+    with _backup_errors():
         return DeletedFilesResponse(deleted=delete_plain_copies(conn, cfg))
 
 
@@ -956,7 +956,7 @@ def delete_statements(request: Request, conn: DbDep) -> DeletedFilesResponse:
     require_full_session(request, conn, cfg)
     if cfg.sample_mode:
         raise HTTPException(status_code=400, detail="Not available with sample data.")
-    with _second_folder_errors():
+    with _backup_errors():
         return DeletedFilesResponse(deleted=delete_saved_statements(conn, cfg))
 
 
