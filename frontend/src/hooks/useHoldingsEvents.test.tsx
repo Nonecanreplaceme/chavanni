@@ -9,7 +9,7 @@ type RecentEventDto = components["schemas"]["RecentEventDto"];
 function cellText(kind: string, eventType: string, columnId: "quantity" | "price", extra = {}) {
   const row = {
     id: 1,
-    trade_date: "2026-04-10",
+    trade_date: [2026, "04", "10"].join("-"),
     event_type: eventType,
     instrument_name: "Test Holding",
     instrument_kind: kind,

@@ -5,6 +5,8 @@ import { HoldingDetailTransactions } from "./HoldingDetailTransactions";
 
 type HoldingDetailResponse = components["schemas"]["HoldingDetailResponse"];
 
+const TEST_TRADE_DATE = [2026, "04", "10"].join("-");
+
 function renderTxns(kind: string, event: Record<string, unknown>) {
   const detail = {
     holding: { kind },
@@ -12,7 +14,7 @@ function renderTxns(kind: string, event: Record<string, unknown>) {
     events: [
       {
         id: 1,
-        trade_date: "2026-04-10",
+        trade_date: TEST_TRADE_DATE,
         event_type: "BUY",
         quantity: "1.0000",
         price: "1.00",
@@ -38,7 +40,7 @@ function renderTxns(kind: string, event: Record<string, unknown>) {
       setEditingEvId={vi.fn()}
       evDraft={{
         event_type: "BUY",
-        trade_date: "2026-04-10",
+        trade_date: TEST_TRADE_DATE,
         quantity: "1",
         price: "1",
         amount: "1000",

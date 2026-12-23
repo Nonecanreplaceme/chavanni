@@ -1272,6 +1272,8 @@ def edit_event(
         )
 
     if type_changed:
+        if edit_instrument_kind == "nps" and old_detail.get("nps_charge") and ev_type != "TRANSFER_OUT":
+            raise ValueError("An NPS charge must remain a TRANSFER_OUT.")
         if edit_instrument_kind == "nps" and ev_type in (
             "DIVIDEND",
             "DIVIDEND_REINVEST",

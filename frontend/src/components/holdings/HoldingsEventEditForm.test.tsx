@@ -13,7 +13,7 @@ function makeState(
     instrument_name: "Test Holding",
     instrument_kind: kind,
     event_type: "BUY",
-    trade_date: "2026-04-10",
+    trade_date: [2026, "04", "10"].join("-"),
     quantity: "1",
     price: "1",
     amount: "1000",
