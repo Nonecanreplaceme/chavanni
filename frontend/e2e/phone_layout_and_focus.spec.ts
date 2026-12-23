@@ -8,6 +8,7 @@ import {
   type AppServer,
 } from "./fixtures";
 import { HOLDING } from "./testData";
+import { choose } from "./uiChecks";
 
 let server: AppServer;
 
@@ -95,7 +96,7 @@ test("at 390px the holding Transactions delete button stays in view without side
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp(page, "/holdings");
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   await page
     .getByTestId("holdings-cards")
     .getByRole("button", { name: `View details for ${HOLDING.name}` })
@@ -171,7 +172,7 @@ for (const width of [360, 390]) {
       });
     });
     await openApp(page, "/holdings");
-    await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
     await page
       .getByTestId("holdings-cards")
       .getByRole("button", { name: `View details for ${HOLDING.name}` })
@@ -218,7 +219,7 @@ for (const width of [390, 1280]) test(`Transactions fit at ${width}px for every 
   test.setTimeout(180_000);
   await page.setViewportSize({ width, height: 844 });
   await openApp(page, "/holdings");
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const holdings = (await page.evaluate(async () => {
     const res = await fetch("/api/holdings");
     return (await res.json()) as Array<{ instrument_id: number; name: string }>;
@@ -263,7 +264,7 @@ test("resizing across 1500px keeps focus, even in a form field, and Esc returns 
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1500, height: 900 });
   await openApp(page, "/holdings");
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const table = page
     .locator("table.cv-ledger-table")
     .filter({ has: page.getByRole("columnheader", { name: "Unrealized P&L" }) })
@@ -295,7 +296,7 @@ test("opening a second row with the keyboard and pressing Esc returns focus to t
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1600, height: 900 });
   await openApp(page, "/holdings");
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const table = page
     .locator("table.cv-ledger-table")
     .filter({ has: page.getByRole("columnheader", { name: "Unrealized P&L" }) })
@@ -357,7 +358,7 @@ test("phone holdings card keeps long names whole beside Locked and shows one sea
     await route.fulfill({ response });
   });
   await openApp(page, "/holdings");
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const cards = page.getByTestId("holdings-cards");
   const card = cards.locator("article").filter({ hasText: longName }).first();
   await expect(card).toBeVisible();
@@ -458,7 +459,7 @@ test("adds a fixed deposit, updates its details, records interest, and imports a
 test("imports an FD snapshot from the shared template and opens it in Fixed/Gold", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openApp(page, "/#inbox?tab=upload");
-  await page.getByLabel("Format override").selectOption("chavanni_csv");
+  await choose(page.getByLabel("Format override"), "Chavanni Universal CSV");
 
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download CSV template" }).click();

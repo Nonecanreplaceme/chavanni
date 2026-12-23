@@ -34,8 +34,8 @@ async function waitForPageReady(page: Page, path: string): Promise<void> {
     await expect(page.getByText("Unrealized P&L").first()).toBeVisible();
     await expect(page.getByText("Portfolio TWR", { exact: true }).first()).toBeVisible();
   } else if (path === "/holdings") {
-    await expect(page.getByRole("button", { name: /Positions \([1-9]\d*\)/ })).toBeVisible();
-    await expect(page.getByRole("button", { name: /Open lots \(\d+\)/ })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /Positions \([1-9]\d*\)/ })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /Open lots \(\d+\)/ })).toBeVisible();
   } else if (path === "/overlap") {
     await expect(
       page.getByRole("heading", { name: "Look-through", exact: true })
@@ -211,7 +211,7 @@ test("a tab opened while the server cannot be reached says so and Try again work
   await expect(retry).toBeVisible();
   await page.unroute("**/api/**");
   await retry.click();
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
 });
 
 test("Uncovered holdings fit at 390 px as cards, with the reason readable", async ({ page }) => {

@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
 import type { BatchItem, DiffFilter } from "../../lib/inbox";
@@ -186,7 +187,7 @@ describe("InboxPreviewItem column mapping refusal", () => {
 });
 
 describe("own-demat question and batch re-preview notice", () => {
-  it("marks the suggested answer without preselecting it", () => {
+  it("marks the suggested answer without preselecting it", async () => {
     const item = batchItem("no conflicts");
     const preview = item.preview as unknown as {
       new_count: number;
@@ -228,11 +229,12 @@ describe("own-demat question and batch re-preview notice", () => {
         diffFilter={{}}
       />
     );
-    const select = container.querySelector("select") as HTMLSelectElement;
-    expect(select.value).toBe("");
-    const options = Array.from(select.options).map((o) => [o.value, o.textContent]);
-    const skip = options.find(([value]) => value === "skip")?.[1] ?? "";
-    const add = options.find(([value]) => value === "add")?.[1] ?? "";
+    const select = screen.getByRole("combobox", { name: /^Depository answer for/ });
+    expect(select.textContent).toContain("Choose");
+    await userEvent.click(select);
+    const options = (await screen.findAllByRole("option")).map((o) => o.textContent ?? "");
+    const skip = options.find((text) => text.startsWith("Skip")) ?? "";
+    const add = options.find((text) => text.startsWith("Add")) ?? "";
     expect(skip).toContain("suggested");
     expect(add).not.toContain("suggested");
     expect(container.textContent).toContain("CDSL · IN30123411112222");

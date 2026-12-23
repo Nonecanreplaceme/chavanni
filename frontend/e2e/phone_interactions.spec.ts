@@ -8,7 +8,7 @@ import {
   type AppServer,
 } from "./fixtures";
 import { HOLDING, PAN_AND_CONFLICT_CSV } from "./testData";
-import { addAxeFailures, addOverflowFailures } from "./uiChecks";
+import { addAxeFailures, addOverflowFailures, choose, optionNames } from "./uiChecks";
 
 let server: AppServer;
 
@@ -41,7 +41,9 @@ async function ensureTheme(page: Page, theme: "light" | "dark"): Promise<void> {
 
 async function prepareTaxPerson(page: Page): Promise<void> {
   const fy = page.getByLabel("Financial Year");
-  if (await fy.count()) await fy.selectOption("2025-26").catch(() => undefined);
+  if ((await fy.count()) && (await optionNames(fy)).some((name) => name.includes("2025-26"))) {
+    await choose(fy, "2025-26");
+  }
   const picker = page.locator("main button").filter({ hasText: /View FY .* tax worksheet/ });
   if ((await picker.count()) > 0) {
     const preferred = picker.filter({ hasText: /Member 789K/ }).first();
@@ -56,7 +58,7 @@ test("Holdings cards on phones show name, value, gain, warning and open details"
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp(page, "/holdings");
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const cards = page.getByTestId("holdings-cards");
   await expect(cards).toBeVisible();
   const holdingCard = cards
@@ -98,7 +100,7 @@ test("Holdings cards on phones show name, value, gain, warning and open details"
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${server.url}/holdings`);
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const row = page.getByRole("row", { name: new RegExp(HOLDING.name) });
   await expect(row).toContainText("₹1,200");
   await expect(row).toContainText("+₹200");
@@ -110,7 +112,7 @@ test("Open lots table scrolls inside its box with an opaque sticky first column 
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp(page, "/holdings");
-  await page.getByRole("button", { name: /^Open lots \(/ }).click();
+  await page.getByRole("tab", { name: /^Open lots \(/ }).click();
   await expect(page.getByRole("columnheader", { name: "Acq date" }).first()).toBeVisible();
   const scrollBox = page
     .locator("div.overflow-x-auto")
@@ -207,7 +209,7 @@ test("Show as table works on the income chart, Overview and holding panel", asyn
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp(page, "/tax");
   await prepareTaxPerson(page);
-  await page.getByRole("button", { name: /^Dividends & Interest/ }).first().click();
+  await page.getByRole("tab", { name: /^Dividends & Interest/ }).first().click();
   await expect(page.getByText("Monthly Dividend & Interest Cashflow")).toBeVisible();
   const incomeChart = page
     .locator("section.cv-card")
@@ -248,7 +250,7 @@ test("keyboard focus stays in panels and dialogs, Escape closes and returns focu
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp(page, "/holdings");
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const detailsButton = page
     .getByTestId("holdings-cards")
     .getByRole("button", { name: `View details for ${HOLDING.name}` })
@@ -315,7 +317,7 @@ test("keyboard focus stays in panels and dialogs, Escape closes and returns focu
   await page.keyboard.type("Holdings & Ledger");
   await expect(palette.getByText("Holdings & Ledger")).toBeVisible();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
 
   // Shortcuts dialog
   await page.keyboard.press("?");
@@ -584,7 +586,7 @@ test("open panels, dialogs, menus, popups and forms fit and pass axe", async ({ 
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp(page, "/holdings");
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const failures: string[] = [];
 
   const runTheme = async (p: Page, theme: "light" | "dark") => {
@@ -593,7 +595,7 @@ test("open panels, dialogs, menus, popups and forms fit and pass axe", async ({ 
       if (withAxe) await addAxeFailures(p, label, failures);
     };
     await p.goto(`${server.url}/holdings`);
-    await expect(p.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+    await expect(p.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
     await ensureTheme(p, theme);
     // Holding panel and its corporate-action form.
     await p
@@ -793,7 +795,7 @@ test("Esc on a phone closes a panel even when pressed right after opening it", a
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp(page, "/holdings");
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const details = page
     .getByTestId("holdings-cards")
     .getByRole("button", { name: `View details for ${HOLDING.name}` })
@@ -811,7 +813,7 @@ test("at 1500px the holding panel is non-modal; below 1500 it still traps focus"
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1500, height: 900 });
   await openApp(page, "/holdings");
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const positionsTable = page
     .locator("table.cv-ledger-table")
     .filter({ has: page.getByRole("columnheader", { name: "Unrealized P&L" }) })
@@ -837,7 +839,7 @@ test("at 1500px the holding panel is non-modal; below 1500 it still traps focus"
   // Just below the non-modal width, Tab still stays inside the panel.
   await page.setViewportSize({ width: 1499, height: 900 });
   await page.goto(`${server.url}/holdings`);
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   row = page.getByRole("row", { name: new RegExp(HOLDING.name) });
   await row.focus();
   await page.keyboard.press("Enter");

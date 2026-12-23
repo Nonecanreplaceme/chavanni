@@ -7,6 +7,7 @@ import {
   test,
   type AppServer,
 } from "./fixtures";
+import { choose, optionNames } from "./uiChecks";
 
 let server: AppServer;
 
@@ -34,7 +35,7 @@ test("opening every page normally shows no alert", async ({ page }) => {
   await open(page, "/overview");
   const pages: Array<[string, () => Promise<void>]> = [
     ["/overview", async () => { await expect(page.getByText("Invested Capital")).toBeVisible(); }],
-    ["/holdings", async () => { await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible(); }],
+    ["/holdings", async () => { await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible(); }],
     ["/health", async () => { await expect(page.getByRole("heading", { name: "Quality" }).first()).toBeVisible(); }],
     ["/tax", async () => { await expect(page.getByRole("heading", { name: "Tax & Schedule 112A" })).toBeVisible(); }],
     ["/inbox", async () => { await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible(); }],
@@ -106,10 +107,10 @@ test("a failed refresh hides old figures after a scope change and shows a Try ag
   await open(page, "/overview");
   await expect(page.getByText("Invested Capital")).toBeVisible();
   const scope = page.getByLabel("PAN scope");
-  const aarav = await scope.locator("option").nth(1).getAttribute("value");
+  const aarav = (await optionNames(scope))[1];
   expect(aarav).toBeTruthy();
   await page.route("**/api/**", (route) => route.abort());
-  await scope.selectOption(aarav as string);
+  await choose(scope, aarav);
   await expect(page.getByRole("heading", { name: "Chavanni can't be reached" })).toBeVisible();
   await expect(page.getByText("Invested Capital")).toBeHidden();
   const retry = page.getByRole("button", { name: "Try again" });
@@ -118,11 +119,11 @@ test("a failed refresh hides old figures after a scope change and shows a Try ag
   await retry.click();
   await expect(page.getByText("Invested Capital")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Chavanni can't be reached" })).toHaveCount(0);
-  await expect(scope).toHaveValue(aarav as string);
+  await expect(scope).toHaveText(aarav);
 
   // Same scope, after a save whose refresh fails: bar stays visible with the old figures.
   await page.goto(`${server.url}/holdings`);
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   await page.route("**/api/holdings**", (route) => route.abort());
   await page.getByRole("button", { name: "Add transaction / asset" }).click();
   const panel = page.getByRole("complementary", { name: "Add manual transaction or asset" });
@@ -138,7 +139,7 @@ test("a failed refresh hides old figures after a scope change and shows a Try ag
   const banner = page.getByRole("alert").filter({ hasText: /Showing figures from the last successful load/ });
   await expect(banner).toBeVisible();
   await expect(banner.getByRole("button", { name: "Try again" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   await page.unroute("**/api/holdings**");
   await banner.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("alert").filter({ hasText: /Showing figures from the last successful load/ })).toHaveCount(0);
@@ -149,7 +150,7 @@ test("Tab reaches every control in the holding panel with an unknown cost", asyn
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, "/holdings");
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const holding = await page.evaluate(async () => {
     const res = await fetch("/api/holdings");
     const rows = (await res.json()) as Array<{
@@ -258,7 +259,7 @@ test("NPS scheme change form records a scheme change once", async ({ page }) => 
   await nps.getByLabel("Units leaving").fill("1");
   await nps.getByLabel("To scheme code").fill("DEMOC001");
   await nps.getByLabel("To pension fund manager").fill("Suryodaya Pension Fund");
-  await nps.getByLabel("To asset class").selectOption("C");
+  await choose(nps.getByLabel("To asset class"), "Corporate debt");
   await nps.getByLabel("Units arriving").fill("1");
   await nps.getByRole("button", { name: "Move units to the new scheme" }).click();
   await expect(nps.getByText(/Scheme change recorded/)).toBeVisible();
@@ -268,7 +269,7 @@ test("the ISIN link button confirms a link and reloads Quality", async ({ page }
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, "/holdings");
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const oldIsin = "INE123A01012";
   const newIsin = "INE124A01010";
   const created = { oldId: 1, newId: 2 };
@@ -337,11 +338,11 @@ test("one manual form open in two tabs saves one entry per tab with different ke
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, "/holdings");
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const page2 = await page.context().newPage();
   await page2.setViewportSize({ width: 1280, height: 900 });
   await page2.goto(`${server.url}/holdings`);
-  await expect(page2.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page2.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const keys: string[] = [];
   for (const p of [page, page2]) {
     p.on("request", (req) => {
@@ -414,7 +415,7 @@ test("new person, lost answer, data refresh, save again adds one purchase", asyn
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1500, height: 900 });
   await open(page, "/holdings");
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   let manualPosts = 0;
   await page.route("**/api/manual-events", async (route) => {
     if (route.request().method() !== "POST") {
@@ -445,7 +446,7 @@ test("new person, lost answer, data refresh, save again adds one purchase", asyn
   // Refresh all app data while the form stays open beside the page (non-modal at 1500px).
   await page.keyboard.press("Control+k");
   await page.getByRole("dialog").getByRole("button", { name: /Sync feeds/ }).click();
-  await expect(page.getByRole("button", { name: /Positions \(/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   await expect(panel).toBeVisible();
   await panel.getByRole("button", { name: "Save transaction" }).click();
   await expect(panel).toHaveCount(0, { timeout: 15_000 });
