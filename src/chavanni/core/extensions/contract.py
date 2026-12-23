@@ -25,9 +25,10 @@ ALLOWED_LINK_PATHS: frozenset[str] = frozenset(
         "/settings",
     }
 )
-ALLOWED_TONES: frozenset[str] = frozenset({"neutral", "info", "positive", "warning", "danger"})
-ALLOWED_CALLOUT_TONES: frozenset[str] = frozenset({"neutral", "info", "warning"})
-ALLOWED_ALERT_SEVERITIES: frozenset[str] = frozenset({"info", "warning", "action"})
+# Tuples, because looking up a list or object in a set raises TypeError.
+ALLOWED_TONES = ("neutral", "info", "positive", "warning", "danger")
+ALLOWED_CALLOUT_TONES = ("neutral", "info", "warning")
+ALLOWED_ALERT_SEVERITIES = ("info", "warning", "action")
 
 _DECIMAL_RE = re.compile(r"^-?[0-9]+(\.[0-9]+)?$")
 _CARD_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")

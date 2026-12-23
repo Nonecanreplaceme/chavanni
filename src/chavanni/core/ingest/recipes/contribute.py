@@ -65,7 +65,7 @@ _BROKER_WORDS = frozenset(
     nrml equity future futures option options derivative derivatives corporate action adjustment
     conversion consolidation maturity matured reversal reversed rejected cancelled canceled open
     pending complete completed executed filled expired failed processed success successful traded
-    placed received confirmed settled to from by of for on and via not no yes units shares stock
+    placed received confirmed settled done ok closed accepted approved active to from by of for on and via not no yes units shares stock
     fund funds mutual bond bonds gold physical demat remat
     """.split()
 )
@@ -239,7 +239,7 @@ def _may_be_personal(word: str, meaning: str) -> bool:
     if _status_word_suggestion(word) is not None:
         return False
     parts = unicode_words(word)
-    if len(parts) == 1 and meaning != "leave_out":
+    if len(parts) == 1 and meaning not in ("use", "leave_out"):
         return False  # The broker's own word for a purchase or sale, in any language.
     return any(len(p) > 1 and p not in _BROKER_WORDS for p in parts)
 

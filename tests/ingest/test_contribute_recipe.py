@@ -296,6 +296,10 @@ def test_contribute_never_copies_a_name_from_the_rows() -> None:
     assert "Gift Transfer Out" in gift.words
     with pytest.raises(ContributionUnsafeError):
         extract_safe_contribution_spec({**base, "words": {"Bought for Kiran Madeup": "buy"}})
+    with pytest.raises(ContributionUnsafeError):
+        extract_safe_contribution_spec(
+            {**base, "words": words, "status_words": {"Order Status": {"Kiran": "use"}}}
+        )
 
 
 def test_contribute_refusals_sample_mode_reversed_symlink_hash_and_missing_raw_fallback(

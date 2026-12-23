@@ -206,9 +206,10 @@ def _split_proposal(quote: str, **op: object) -> dict:
     [
         (_split_proposal("price 100"), _split_proposal("price 101")),
         (None, {"cards": [{"key": "c", "title": "\ud800"}]}),
+        (None, {"cards": [{"key": "c", "title": "T", "badge": {"label": "L", "tone": []}}]}),
         (None, _split_proposal("x", isin=None, instrument_id=2**70)),
     ],
-    ids=["retry_key used again", "invalid Unicode", "id over 64 bits"],
+    ids=["retry_key used again", "invalid Unicode", "list as a tone", "id over 64 bits"],
 )
 def test_refused_output_is_a_counted_failure_and_others_still_run(
     tmp_path: Path, before: dict | None, output: dict
