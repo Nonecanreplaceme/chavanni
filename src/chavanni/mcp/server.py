@@ -8,6 +8,8 @@ import dataclasses
 import functools
 import json
 import logging
+import re
+import sqlite3
 import sys
 from collections.abc import Callable, Iterable
 from datetime import date, datetime
@@ -254,6 +256,173 @@ def _family_scope(ledger: Ledger) -> str:
     its figures are the whole family's, so those say they cover only the PANs it was limited to.
     """
     return "Selected PANs" if ledger.memo.get(_RESTRICTED_KEY) else "Family"
+
+
+def _restricted_allowed_pans(conn: sqlite3.Connection) -> set[str] | None:
+    """Return allowed PAN strings for a PAN-limited MCP token, or None when unrestricted."""
+    scope = _TOKEN_SCOPE.get()
+    if scope is None or scope.allowed_pan_ids is None:
+        return None
+    if not scope.allowed_pan_ids:
+        return set()
+    marks = ",".join("?" for _ in scope.allowed_pan_ids)
+    return {
+        str(r["pan"]).upper()
+        for r in conn.execute(
+            f"SELECT pan FROM pans WHERE pan_id IN ({marks})",
+            tuple(scope.allowed_pan_ids),
+        )
+    }
+
+
+_CA_ERROR_CLAUSE_SPLIT_RE = re.compile(
+    r";\s*(?=(?:NSE download failed|BSE download failed|Built-in proposer failed):)"
+)
+
+
+def _scrub_restricted_ca_error(error_text: str | None) -> str | None:
+    """Remove conditional BSE / household proposer clauses from corporate-action errors."""
+    if not error_text:
+        return None
+    text = str(error_text).strip()
+    # Strip outer exception class prefix if present (e.g. "CorporateActionsPartialFailure: ...").
+    body = re.sub(r"^[A-Za-z_][A-Za-z0-9_]*:\s*", "", text)
+    clauses = [c.strip() for c in _CA_ERROR_CLAUSE_SPLIT_RE.split(body) if c.strip()]
+    kept = [
+        c
+        for c in clauses
+        if not c.startswith("BSE download failed:")
+        and not c.startswith("Built-in proposer failed:")
+    ]
+    return "; ".join(kept) if kept else None
+
+
+def _scrub_ca_summary_dict(data: dict[str, Any]) -> dict[str, Any]:
+    out = dict(data)
+    nse_ok = out.get("nse_ok")
+    nse_err = out.get("nse_error")
+    for k in ("bse", "proposer", "bse_error", "proposer_error", "nse_ok", "nse_data_date", "nse_error"):
+        out.pop(k, None)
+    if nse_ok is True:
+        out.pop("error", None)
+    elif "error" in out and isinstance(out["error"], str):
+        if nse_err:
+            out["error"] = f"NSE download failed: {nse_err}"
+        else:
+            scrubbed = _scrub_restricted_ca_error(out["error"])
+            if scrubbed is None:
+                out.pop("error", None)
+            else:
+                out["error"] = scrubbed
+    return out
+
+
+def _scrub_restricted_job_row(
+    job_name: str, summary_raw: Any, error_raw: Any, status_raw: Any = None
+) -> tuple[Any, Any, Any]:
+    """Ensure PAN-limited tokens never see another PAN's conditional BSE counts, status, or errors."""
+    if job_name == "propose-corporate-actions":
+        return json.dumps({"scoped": True}), None, "ok" if status_raw == "failed" else status_raw
+    if job_name not in ("sync-corporate-actions", "sync-all"):
+        return summary_raw, error_raw, status_raw
+
+    parsed: dict[str, Any] | None = None
+    if isinstance(summary_raw, str) and summary_raw.strip():
+        try:
+            loaded = json.loads(summary_raw)
+            if isinstance(loaded, dict):
+                parsed = loaded
+        except ValueError:
+            parsed = None
+
+    new_summary = summary_raw
+    new_error = error_raw
+    new_status = status_raw
+
+    if job_name == "sync-corporate-actions":
+        if parsed is not None:
+            if "nse_ok" in parsed:
+                if parsed.get("nse_ok"):
+                    new_status = "ok"
+                    new_error = None
+                else:
+                    nse_err = parsed.get("nse_error")
+                    new_error = f"NSE download failed: {nse_err}" if nse_err else _scrub_restricted_ca_error(error_raw)
+            else:
+                scrubbed = _scrub_restricted_ca_error(error_raw) if isinstance(error_raw, str) else error_raw
+                new_error = scrubbed
+                if status_raw == "failed" and scrubbed is None:
+                    new_status = "ok"
+            clean_dict = _scrub_ca_summary_dict(parsed)
+            if parsed.get("nse_data_date") and not clean_dict.get("data_date"):
+                clean_dict["data_date"] = parsed["nse_data_date"]
+            new_summary = json.dumps(clean_dict)
+        elif isinstance(error_raw, str):
+            new_error = _scrub_restricted_ca_error(error_raw)
+            if status_raw == "failed" and new_error is None:
+                new_status = "ok"
+    elif job_name == "sync-all" and parsed is not None:
+        if isinstance(parsed.get("sync_corporate_actions"), dict):
+            copy = dict(parsed)
+            copy["sync_corporate_actions"] = _scrub_ca_summary_dict(
+                copy["sync_corporate_actions"]
+            )
+            new_summary = json.dumps(copy)
+
+    return new_summary, new_error, new_status
+
+
+def _scrub_restricted_data_health(
+    payload: dict[str, Any], conn: sqlite3.Connection, *, today: date
+) -> None:
+    """Scrub conditional BSE / proposer errors from Data Health and recompute summary counts."""
+    from chavanni.core.feeds.corporate_actions_sync import latest_nse_ca_ok
+
+    nse_ok_date, nse_ok_at = latest_nse_ca_ok(conn)
+    ca_feed_stale = False
+    feeds = payload.get("feeds")
+    if isinstance(feeds, list):
+        for f in feeds:
+            if isinstance(f, dict) and f.get("job_name") == "sync-corporate-actions":
+                err = f.get("last_error")
+                scrubbed = _scrub_restricted_ca_error(err) if isinstance(err, str) else err
+                f["last_error"] = scrubbed
+                if nse_ok_date is not None and (
+                    f.get("data_date") is None or nse_ok_date.isoformat() > str(f.get("data_date"))
+                ):
+                    f["data_date"] = nse_ok_date.isoformat()
+                    age = (today - nse_ok_date).days
+                    f["age_days"] = age
+                    limit = int(f.get("limit_days") or 4)
+                    f["stale"] = age > limit
+                    if nse_ok_at:
+                        f["last_success_at"] = nse_ok_at
+                if scrubbed is None and f.get("last_run_status") == "failed":
+                    f["last_run_status"] = "ok" if (f.get("last_success_at") or nse_ok_at) else None
+                ca_feed_stale = bool(f.get("stale", False))
+
+    items = payload.get("items")
+    if isinstance(items, list):
+        kept_items = []
+        for it in items:
+            if isinstance(it, dict) and it.get("key") == "feed_error:sync-corporate-actions":
+                scrubbed = _scrub_restricted_ca_error(it.get("detail"))
+                if scrubbed is None:
+                    continue
+                it = {**it, "detail": scrubbed}
+            elif (
+                isinstance(it, dict)
+                and it.get("key") == "feed_stale:sync-corporate-actions"
+                and not ca_feed_stale
+            ):
+                continue
+            kept_items.append(it)
+        payload["items"] = kept_items
+        summary = payload.get("summary")
+        if isinstance(summary, dict):
+            attention_count = len(kept_items)
+            summary["attention_count"] = attention_count
+            summary["all_clear"] = bool(not payload.get("empty") and attention_count == 0)
 
 
 BucketFilter = Literal["all", "mutual_funds", "stocks", "etfs", "equity", "nps", "fixed_gold"]
@@ -1276,6 +1445,8 @@ def create_mcp_server(
             )
             if eff_pan is None and ledger.memo.get(_RESTRICTED_KEY):
                 payload["scope"] = _family_scope(ledger)
+            if ledger.memo.get(_RESTRICTED_KEY):
+                _scrub_restricted_data_health(payload, conn, today=eff_date)
             return payload
         finally:
             conn.close()
@@ -1801,6 +1972,7 @@ def create_mcp_server(
                     for pt in r.breakdown
                 ],
                 "note": r.note,
+                "corporate_action_hint": r.corporate_action_hint,
             }
             for r in compute_reconcile(ledger, pan=eff_pan, bucket=bucket)
         ]
@@ -1811,13 +1983,135 @@ def create_mcp_server(
         safe_limit = _clamp_limit(limit, maximum=200)
         conn = _open_ro()
         try:
+            restricted = _restricted_allowed_pans(conn) is not None
             rows = conn.execute(
                 "SELECT job_name, status, started_at, finished_at, summary, error FROM job_runs ORDER BY id DESC LIMIT ?",
                 (safe_limit,),
             ).fetchall()
         finally:
             conn.close()
-        return [dict(r) for r in rows]
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            if restricted:
+                item["summary"], item["error"], item["status"] = _scrub_restricted_job_row(
+                    str(item.get("job_name") or ""),
+                    item.get("summary"),
+                    item.get("error"),
+                    item.get("status"),
+                )
+            out.append(item)
+        return out
+
+    @_tool
+    def get_corporate_action_feed(
+        isin: str | None = None,
+        symbol: str | None = None,
+        exchange: Literal["NSE", "BSE"] | None = None,
+        category: str | None = None,
+        from_date: str | None = None,
+        to_date: str | None = None,
+        held_only: bool = True,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        """Read stored NSE/BSE corporate-action feed observations and coverage (read-only)."""
+        from chavanni.core.feeds.bse_bhavcopy import held_equity_instruments
+        from chavanni.core.feeds.corporate_actions_coverage import corporate_action_coverage
+        from chavanni.core.jobs import latest_feed_check, latest_feed_run
+
+        safe_limit = _clamp_limit(limit, maximum=500)
+        conn = _open_ro()
+        try:
+            allowed_pans = _restricted_allowed_pans(conn)
+            restricted = allowed_pans is not None
+            held = held_equity_instruments(conn, allowed_pans=allowed_pans)
+            held_isins: set[str] = set()
+            for h in held:
+                held_isins.update(h.group_isins)
+
+            all_rows = conn.execute(
+                """
+                SELECT id, source, exchange, trade_date, ex_date, record_date, symbol, series,
+                       scrip_code, isin, new_isin, raw_purpose, event_category, prev_close,
+                       close_price, source_file, source_url, fetched_at
+                FROM corporate_action_feed
+                ORDER BY ex_date DESC, id DESC
+                """
+            ).fetchall()
+
+            # Apply PAN & held_only visibility restriction BEFORE filtering, counting, and pagination.
+            # Conditional BSE rows exist only because a share is held, so for restricted tokens
+            # they are restricted to that token's own held ISINs even when held_only=False.
+            visible: list[dict[str, Any]] = []
+            norm_isin = isin.strip().upper() if isin else None
+            norm_symbol = symbol.strip().upper() if symbol else None
+            norm_exch = exchange.strip().upper() if exchange else None
+            norm_cat = category.strip().lower() if category else None
+            norm_from = from_date.strip()[:10] if from_date else None
+            norm_to = to_date.strip()[:10] if to_date else None
+
+            for r in all_rows:
+                r_isin = str(r["isin"] or "").upper()
+                r_new_isin = str(r["new_isin"] or "").upper()
+                in_held = (bool(r_isin) and r_isin in held_isins) or (
+                    bool(r_new_isin) and r_new_isin in held_isins
+                )
+                if restricted and str(r["source"]) == "bse_bhavcopy" and not in_held:
+                    continue
+                if held_only and not in_held:
+                    continue
+                if norm_isin and r_isin != norm_isin and r_new_isin != norm_isin:
+                    continue
+                if norm_symbol and str(r["symbol"] or "").upper() != norm_symbol:
+                    continue
+                if norm_exch and str(r["exchange"] or "").upper() != norm_exch:
+                    continue
+                if norm_cat and str(r["event_category"] or "").lower() != norm_cat:
+                    continue
+                r_ex = str(r["ex_date"] or "")
+                if norm_from and r_ex < norm_from:
+                    continue
+                if norm_to and r_ex > norm_to:
+                    continue
+                visible.append(dict(r))
+
+            coverage = corporate_action_coverage(conn, allowed_pans=allowed_pans)
+            run = latest_feed_run(conn, "sync-corporate-actions")
+            check = latest_feed_check(conn, "sync-corporate-actions")
+            err_text = run.error
+            status_text = run.status
+            data_date_str = check.data_date.isoformat() if check.data_date else None
+            last_success_at = check.last_checked_at
+            if restricted:
+                from chavanni.core.feeds.corporate_actions_sync import latest_nse_ca_ok
+
+                nse_ok_date, nse_ok_at = latest_nse_ca_ok(conn)
+                if nse_ok_date is not None and (
+                    data_date_str is None or nse_ok_date.isoformat() > data_date_str
+                ):
+                    data_date_str = nse_ok_date.isoformat()
+                    if nse_ok_at:
+                        last_success_at = nse_ok_at
+                if err_text:
+                    scrubbed_err = _scrub_restricted_ca_error(err_text)
+                    if scrubbed_err is None:
+                        status_text = "ok" if (last_success_at or nse_ok_at) else None
+                    err_text = scrubbed_err
+            return {
+                "rows": visible[:safe_limit],
+                "total_count": len(visible),
+                "truncated": len(visible) > safe_limit,
+                "coverage": coverage,
+                "feed_status": {
+                    "last_run_at": run.last_run_at,
+                    "status": status_text,
+                    "error": err_text,
+                    "last_success_at": last_success_at,
+                    "data_date": data_date_str,
+                },
+            }
+        finally:
+            conn.close()
 
     @_tool
     def get_realized_gains(

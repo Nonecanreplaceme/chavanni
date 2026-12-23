@@ -12,6 +12,7 @@ from typing import Any
 
 from chavanni.core.change_sets import (
     CORPORATE_ACTION_OP_KINDS,
+    INTERNAL_CORPORATE_ACTION_OP_KINDS,
     MAX_BULK_CHANGE_ROWS,
     MAX_OPS_PER_OPTION,
     TRANSACTION_OP_KINDS,
@@ -21,6 +22,7 @@ from chavanni.core.change_sets import (
     canonical_ops_fingerprint,
     change_set_dedup_key,
     describe_operation,
+    is_notice_change_set,
     is_transaction_change_set,
     preview_change_set,
     undo_change_set,
@@ -294,6 +296,210 @@ def enqueue_statement(
         )
 
 
+def _sanitize_proposal_meta(raw: Mapping[str, Any] | None) -> dict[str, Any]:
+    if not raw or not isinstance(raw, Mapping):
+        return {"inferred_from_prices": False, "warnings": [], "target_instrument_id": None}
+    inferred = bool(raw.get("inferred_from_prices", False))
+    warnings: list[str] = []
+    raw_warnings = raw.get("warnings")
+    if isinstance(raw_warnings, Sequence) and not isinstance(raw_warnings, (str, bytes)):
+        for w in raw_warnings:
+            if isinstance(w, str) and w.strip():
+                warnings.append(redact_text_keep_example(w.strip())[:500])
+    target_id = raw.get("target_instrument_id")
+    if isinstance(target_id, bool) or not isinstance(target_id, int) or target_id <= 0:
+        target_id = None
+    return {
+        "inferred_from_prices": inferred,
+        "warnings": list(dict.fromkeys(warnings)),
+        "target_instrument_id": target_id,
+    }
+
+
+_TARGET_STOPWORDS = frozenset(
+    {"LTD", "LIMITED", "THE", "OF", "AND", "FOR", "CO", "INC", "PVT", "PRIVATE", "CORP", "PLC"}
+)
+
+
+def _significant_name_tokens(text: str | None) -> set[str]:
+    if not text:
+        return set()
+    cleaned = "".join(ch.upper() if ch.isalnum() else " " for ch in text)
+    return {
+        tok
+        for tok in cleaned.split()
+        if len(tok) >= 3 and tok not in _TARGET_STOPWORDS
+    }
+
+
+def _notice_matches_target_company(
+    purpose_text: str,
+    target_isin: str | None,
+    target_name: str | None,
+) -> bool:
+    upper_purpose = purpose_text.upper()
+    if target_isin and target_isin.upper() in upper_purpose:
+        return True
+    name_tokens = _significant_name_tokens(target_name)
+    if not name_tokens:
+        return False
+    purpose_tokens = _significant_name_tokens(purpose_text)
+    return bool(name_tokens & purpose_tokens)
+
+
+def _notice_already_recorded(conn: sqlite3.Connection, notice_op: Mapping[str, Any]) -> bool:
+    """Suppress a redundant DEMERGER/MERGER notice when a matching live action is already recorded."""
+    from chavanni.core.ledger.isin_history import canonical_instrument_id, instrument_group_ids
+
+    nkind = str(notice_op.get("notice_kind") or "").upper()
+    if nkind not in ("DEMERGER", "MERGER"):
+        return False
+    ex_date = str(notice_op.get("ex_date") or "")
+    purpose_text = str(notice_op.get("purpose_text") or "")
+
+    op_iid = notice_op.get("instrument_id")
+    if op_iid is None and notice_op.get("isin"):
+        irow = conn.execute(
+            "SELECT id FROM instruments WHERE upper(isin) = ?",
+            (str(notice_op["isin"]).upper(),),
+        ).fetchone()
+        if irow is not None:
+            op_iid = int(irow["id"])
+    if op_iid is None:
+        return False
+    canon_id = canonical_instrument_id(conn, int(op_iid))
+    group_ids = instrument_group_ids(conn, canon_id) or (canon_id,)
+    ph = ",".join("?" for _ in group_ids)
+    live_rows = conn.execute(
+        f"""
+        SELECT ca.new_instrument_id, ca.detail, i.isin AS target_isin, i.name AS target_name
+        FROM corporate_actions ca
+        LEFT JOIN instruments i ON i.id = ca.new_instrument_id
+        WHERE ca.retired_at IS NULL
+          AND ca.action_kind = ?
+          AND ca.ex_date = ?
+          AND ca.instrument_id IN ({ph})
+        """,
+        (nkind, ex_date, *group_ids),
+    ).fetchall()
+    if not live_rows:
+        return False
+
+    for lr in live_rows:
+        detail = json.loads(lr["detail"] or "{}")
+        t_isin = str(lr["target_isin"] or detail.get("new_isin") or "") or None
+        t_name = str(lr["target_name"] or detail.get("new_name") or "") or None
+        if _notice_matches_target_company(purpose_text, t_isin, t_name):
+            return True
+
+    # If there are multiple distinct feed notices on the same (instrument, ex_date, category),
+    # do NOT suppress an unmatched notice solely by date and source instrument.
+    isin_vals = [
+        str(r["isin"]).upper()
+        for r in conn.execute(
+            f"SELECT isin FROM instruments WHERE id IN ({ph}) AND isin IS NOT NULL",
+            tuple(group_ids),
+        )
+    ]
+    if isin_vals:
+        iph = ",".join("?" for _ in isin_vals)
+        distinct_feed_cnt = int(
+            conn.execute(
+                f"""
+                SELECT COUNT(DISTINCT upper(trim(raw_purpose)))
+                FROM corporate_action_feed
+                WHERE upper(isin) IN ({iph}) AND ex_date = ? AND event_category = ?
+                """,
+                (*isin_vals, ex_date, nkind.lower()),
+            ).fetchone()[0]
+        )
+        if distinct_feed_cnt > 1:
+            return False
+    return True
+
+
+def resolve_pending_notices_for_action(
+    conn: sqlite3.Connection,
+    *,
+    instrument_id: int,
+    action_kind: str,
+    ex_date: str,
+    new_instrument_id: int | None = None,
+    new_isin: str | None = None,
+    new_name: str | None = None,
+) -> int:
+    """Resolve matching pending `corporate_action_notice` items once the action is recorded."""
+    from chavanni.core.ledger.isin_history import canonical_instrument_id
+
+    canon_id = canonical_instrument_id(conn, instrument_id)
+    kind_upper = action_kind.strip().upper()
+    rows = conn.execute(
+        "SELECT id, payload_json FROM review_items WHERE kind = 'change_set' AND state = 'pending'"
+    ).fetchall()
+    candidates: list[tuple[int, str]] = []
+    for row in rows:
+        payload = json.loads(row["payload_json"])
+        ops = payload.get("operations") or []
+        if not is_notice_change_set(ops):
+            continue
+        op = ops[0]
+        if str(op.get("ex_date") or "") != ex_date:
+            continue
+        nkind = str(op.get("notice_kind") or "").upper()
+        if nkind != kind_upper and nkind != "UNPARSEABLE":
+            continue
+        op_iid = payload.get("target_instrument_id") or op.get("instrument_id")
+        if op_iid is None and op.get("isin"):
+            irow = conn.execute(
+                "SELECT id FROM instruments WHERE upper(isin) = ?",
+                (str(op["isin"]).upper(),),
+            ).fetchone()
+            if irow is not None:
+                op_iid = int(irow["id"])
+        if op_iid is None:
+            continue
+        if canonical_instrument_id(conn, int(op_iid)) != canon_id:
+            continue
+        candidates.append((int(row["id"]), str(op.get("purpose_text") or "")))
+
+    if not candidates:
+        return 0
+
+    target_isin = new_isin
+    target_name = new_name
+    if new_instrument_id is not None and (not target_isin or not target_name):
+        trow = conn.execute(
+            "SELECT isin, name FROM instruments WHERE id = ?", (int(new_instrument_id),)
+        ).fetchone()
+        if trow is not None:
+            target_isin = target_isin or (str(trow["isin"]) if trow["isin"] else None)
+            target_name = target_name or (str(trow["name"]) if trow["name"] else None)
+
+    if len(candidates) == 1:
+        to_resolve = [candidates[0][0]]
+    else:
+        # Multiple distinct same-day notices: resolve ONLY those matching this target company!
+        to_resolve = [
+            rid
+            for rid, purpose_text in candidates
+            if _notice_matches_target_company(purpose_text, target_isin, target_name)
+        ]
+
+    now = datetime.now(UTC).isoformat()
+    resolved = 0
+    for rid in to_resolve:
+        conn.execute(
+            """
+            UPDATE review_items
+            SET state = 'rejected', error = ?, updated_at = ?, resolved_at = ?
+            WHERE id = ? AND state = 'pending'
+            """,
+            (f"Resolved: {kind_upper.lower()} recorded in ledger", now, now, rid),
+        )
+        resolved += 1
+    return resolved
+
+
 def enqueue_change_set(
     conn: sqlite3.Connection,
     *,
@@ -305,31 +511,42 @@ def enqueue_change_set(
     retry_key: str | None = None,
     title: str | None = None,
     token_id: int | None = None,
+    proposal_meta: Mapping[str, Any] | None = None,
+    allow_internal_ops: bool = False,
 ) -> SubmissionReceipt:
     """Validate and queue a change set (corporate actions) with privacy-preserving dedup/merge."""
     clean_retry = _clean_retry_key(retry_key)
     raw_envelope = {"operations": operations, "evidence": evidence, "choices": choices}
     _enforce_size_limit(raw_envelope)
 
+    allowed_ops = (
+        INTERNAL_CORPORATE_ACTION_OP_KINDS if allow_internal_ops else CORPORATE_ACTION_OP_KINDS
+    )
     validated = validate_change_set_payload(
         operations=operations,
         evidence=evidence,
         choices=choices,
         default_op="corporate_action",
-        allowed_ops=CORPORATE_ACTION_OP_KINDS,
+        allowed_ops=allowed_ops,
         max_ops=MAX_OPS_PER_OPTION,
     )
     norm_ops: list[dict[str, Any]] = validated["operations"]
     norm_evidence: list[dict[str, str]] = validated["evidence"]
     options: list[dict[str, Any]] = validated["options"]
+    meta = _sanitize_proposal_meta(proposal_meta)
+    needs_details = is_notice_change_set(norm_ops)
 
     content_sha256 = _sha256_text(_canonical_json(validated))
 
     default_title = " + ".join(describe_operation(op) for op in norm_ops)
     clean_title = _clean_title(title, default_title)
     summary = (
-        f"{len(norm_ops)} operation{'s' if len(norm_ops) != 1 else ''}"
-        + (f" ({len(options)} options)" if len(options) > 1 else "")
+        "Needs details"
+        if needs_details
+        else (
+            f"{len(norm_ops)} operation{'s' if len(norm_ops) != 1 else ''}"
+            + (f" ({len(options)} options)" if len(options) > 1 else "")
+        )
     )
     now = datetime.now(UTC).isoformat()
 
@@ -355,11 +572,18 @@ def enqueue_change_set(
         ops_fp = canonical_ops_fingerprint(norm_ops, conn=conn)
         for opt in options:
             opt["ops_fingerprint"] = canonical_ops_fingerprint(opt["operations"], conn=conn)
+            opt["inferred_from_prices"] = meta["inferred_from_prices"]
+            opt["warnings"] = list(meta["warnings"])
+        sub_fps = {str(opt["ops_fingerprint"]) for opt in options}
 
-        # If every operation is already live in the DB (and there aren't multiple options),
-        # record a submission receipt with review_item_id=NULL without creating a pending item,
-        # and return the exact same neutral receipt so this is never an existence oracle!
-        if len(options) == 1 and all_ops_already_recorded(conn, norm_ops):
+        # If any option is already completely recorded in the live DB, suppress re-queueing
+        # (works for single-option, inferred multi-option choices, AND matching recorded demergers/mergers!).
+        already_recorded = (
+            _notice_already_recorded(conn, norm_ops[0])
+            if needs_details
+            else any(all_ops_already_recorded(conn, opt["operations"]) for opt in options)
+        )
+        if already_recorded:
             sub_cur = conn.execute(
                 """
                 INSERT INTO review_submissions (
@@ -381,10 +605,14 @@ def enqueue_change_set(
             "submitted_at": now,
             "content_sha256": content_sha256,
             "ops_fingerprint": ops_fp,
+            "ops_fingerprints": sorted(sub_fps),
             "evidence": norm_evidence,
+            "inferred_from_prices": meta["inferred_from_prices"],
+            "warnings": list(meta["warnings"]),
         }
 
-        # Check for matching pending item first.
+        # Check for matching pending item first (exact dedup_key, or single-op matching an option
+        # inside an existing pending multi-option owner-choice item).
         pending_row = conn.execute(
             """
             SELECT * FROM review_items
@@ -393,33 +621,98 @@ def enqueue_change_set(
             """,
             (dedup_key,),
         ).fetchone()
+        if pending_row is None and not needs_details and len(options) == 1:
+            candidate_rows = conn.execute(
+                """
+                SELECT * FROM review_items
+                WHERE kind = 'change_set' AND state = 'pending' AND dedup_key IS NOT NULL
+                ORDER BY id DESC
+                """
+            ).fetchall()
+            for cand in candidate_rows:
+                cand_payload = json.loads(cand["payload_json"])
+                cand_opts = cand_payload.get("options") or []
+                if len(cand_opts) <= 1:
+                    continue
+                cand_fps = {
+                    canonical_ops_fingerprint(opt["operations"], conn=conn)
+                    for opt in cand_opts
+                    if opt.get("operations")
+                }
+                if ops_fp in cand_fps:
+                    pending_row = cand
+                    break
+
         if pending_row is not None:
             item_id = int(pending_row["id"])
             payload = json.loads(pending_row["payload_json"])
             sources = json.loads(pending_row["sources_json"] or "[]")
-            sources.append(source_entry)
-
             existing_options: list[dict[str, Any]] = list(payload.get("options") or [])
-            existing_fps = {
-                canonical_ops_fingerprint(opt["operations"], conn=conn)
-                for opt in existing_options
-                if opt.get("operations")
-            }
+            existing_by_fp: dict[str, dict[str, Any]] = {}
+            for opt in existing_options:
+                if opt.get("operations"):
+                    fp = canonical_ops_fingerprint(opt["operations"], conn=conn)
+                    existing_by_fp[fp] = opt
+
+            # Check if this producer already submitted identical content/options/evidence:
+            # if nothing changed, do NOT append a duplicate source or clear preview_revision!
+            unchanged_same_producer = any(
+                s.get("producer") == producer
+                and (
+                    s.get("content_sha256") == content_sha256
+                    or (
+                        set(s.get("ops_fingerprints") or [s.get("ops_fingerprint")]) == sub_fps
+                        and _canonical_json(s.get("evidence") or []) == _canonical_json(norm_evidence)
+                        and list(s.get("warnings") or []) == list(meta["warnings"])
+                    )
+                )
+                for s in sources
+            )
+            if unchanged_same_producer and sub_fps.issubset(existing_by_fp.keys()):
+                sub_cur = conn.execute(
+                    """
+                    INSERT INTO review_submissions (
+                        review_item_id, producer, producer_label, retry_key, content_sha256, status, submitted_at
+                    ) VALUES (?, ?, ?, ?, ?, 'merged', ?)
+                    """,
+                    (item_id, producer, producer_label, clean_retry, content_sha256, now),
+                )
+                return SubmissionReceipt(
+                    submission_id=int(sub_cur.lastrowid),
+                    state="queued",
+                    deduplicated=True,
+                )
+
+            sources.append(source_entry)
             for opt in options:
                 fp = str(opt.get("ops_fingerprint") or "")
-                if fp not in existing_fps:
+                if fp not in existing_by_fp:
                     new_id = f"option-{len(existing_options) + 1}"
-                    existing_options.append(
-                        {
-                            "id": new_id,
-                            "label": str(opt["label"])[:200],
-                            "operations": opt["operations"],
-                            "evidence": opt.get("evidence") or norm_evidence,
-                            "ops_fingerprint": fp,
-                            "producer_label": producer_label,
-                        }
-                    )
-                    existing_fps.add(fp)
+                    new_opt = {
+                        "id": new_id,
+                        "label": str(opt["label"])[:200],
+                        "operations": opt["operations"],
+                        "evidence": opt.get("evidence") or norm_evidence,
+                        "ops_fingerprint": fp,
+                        "producer_label": producer_label,
+                        "inferred_from_prices": bool(opt.get("inferred_from_prices", False)),
+                        "warnings": list(opt.get("warnings") or []),
+                    }
+                    existing_options.append(new_opt)
+                    existing_by_fp[fp] = new_opt
+                else:
+                    # Existing matching option: if an official (non-inferred) source corroborates
+                    # an inferred option, clear inferred_from_prices on that option only.
+                    matched_opt = existing_by_fp[fp]
+                    if not opt.get("inferred_from_prices", False):
+                        matched_opt["inferred_from_prices"] = False
+                    if opt.get("warnings"):
+                        merged_w = list(matched_opt.get("warnings") or [])
+                        for w in opt["warnings"]:
+                            if w not in merged_w:
+                                merged_w.append(w)
+                        matched_opt["warnings"] = merged_w
+
             if norm_evidence:
                 merged_ev = list(payload.get("evidence") or [])
                 seen_ev = {_canonical_json(e) for e in merged_ev}
@@ -431,15 +724,19 @@ def enqueue_change_set(
                 payload["evidence"] = merged_ev
             payload["options"] = existing_options
             new_summary = (
-                f"{len(existing_options[0]['operations'])} operation"
-                f"{'s' if len(existing_options[0]['operations']) != 1 else ''}"
-                + (
-                    f" ({len(existing_options)} options from {len({s['producer'] for s in sources})} sources)"
-                    if len(existing_options) > 1
-                    else (
-                        f" ({len({s['producer'] for s in sources})} sources)"
-                        if len({s["producer"] for s in sources}) > 1
-                        else ""
+                "Needs details"
+                if needs_details
+                else (
+                    f"{len(existing_options[0]['operations'])} operation"
+                    f"{'s' if len(existing_options[0]['operations']) != 1 else ''}"
+                    + (
+                        f" ({len(existing_options)} options from {len({s['producer'] for s in sources})} sources)"
+                        if len(existing_options) > 1
+                        else (
+                            f" ({len({s['producer'] for s in sources})} sources)"
+                            if len({s["producer"] for s in sources}) > 1
+                            else ""
+                        )
                     )
                 )
             )
@@ -466,15 +763,35 @@ def enqueue_change_set(
                 deduplicated=False,
             )
 
-        # Check ALL matching rejected items with identical canonical ops: suppress re-queueing!
-        rejected_rows = conn.execute(
-            """
-            SELECT * FROM review_items
-            WHERE kind = 'change_set' AND dedup_key = ? AND state = 'rejected'
-            ORDER BY id DESC
-            """,
-            (dedup_key,),
-        ).fetchall()
+        # Check ALL matching rejected items: suppress re-queueing for both single-option AND
+        # multi-option submissions when the submitted option fingerprint set is a subset of the
+        # rejected item's option fingerprints (including rejected multi-option items whose primary
+        # dedup_key differed from a subsequent single-option or reordered multi-option submission!).
+        rejected_rows = list(
+            conn.execute(
+                """
+                SELECT * FROM review_items
+                WHERE kind = 'change_set' AND dedup_key = ? AND state = 'rejected'
+                ORDER BY id DESC
+                """,
+                (dedup_key,),
+            ).fetchall()
+        )
+        if not needs_details:
+            seen_rej_ids = {int(r["id"]) for r in rejected_rows}
+            extra_rej = conn.execute(
+                """
+                SELECT * FROM review_items
+                WHERE kind = 'change_set' AND state = 'rejected' AND dedup_key IS NOT NULL
+                ORDER BY id DESC
+                """
+            ).fetchall()
+            for cand in extra_rej:
+                if int(cand["id"]) in seen_rej_ids:
+                    continue
+                cand_payload = json.loads(cand["payload_json"])
+                if len(cand_payload.get("options") or []) > 1:
+                    rejected_rows.append(cand)
         for rejected_row in rejected_rows:
             rej_payload = json.loads(rejected_row["payload_json"])
             rej_fps = {
@@ -482,13 +799,18 @@ def enqueue_change_set(
                 for opt in (rej_payload.get("options") or [])
                 if opt.get("operations")
             }
-            if len(options) == 1 and ops_fp in rej_fps:
+            if sub_fps and sub_fps.issubset(rej_fps):
                 sources = json.loads(rejected_row["sources_json"] or "[]")
-                sources.append(source_entry)
-                conn.execute(
-                    "UPDATE review_items SET sources_json = ?, updated_at = ? WHERE id = ?",
-                    (_canonical_json(sources), now, int(rejected_row["id"])),
+                already_in_rej = any(
+                    s.get("producer") == producer and s.get("content_sha256") == content_sha256
+                    for s in sources
                 )
+                if not already_in_rej:
+                    sources.append(source_entry)
+                    conn.execute(
+                        "UPDATE review_items SET sources_json = ?, updated_at = ? WHERE id = ?",
+                        (_canonical_json(sources), now, int(rejected_row["id"])),
+                    )
                 sub_cur = conn.execute(
                     """
                     INSERT INTO review_submissions (
@@ -517,6 +839,8 @@ def enqueue_change_set(
             "operations": norm_ops,
             "evidence": norm_evidence,
             "options": options,
+            "needs_details": needs_details,
+            "target_instrument_id": meta["target_instrument_id"],
         }
         cur = conn.execute(
             """
@@ -785,6 +1109,23 @@ def _row_to_summary(row: sqlite3.Row) -> dict[str, Any]:
                 else "corporate_action"
             )
         )
+    options = payload.get("options") or []
+    ops = payload.get("operations") or []
+    needs_details = row["kind"] == "change_set" and is_notice_change_set(ops)
+    inferred_from_prices = (
+        row["kind"] == "change_set"
+        and bool(options)
+        and all(bool(opt.get("inferred_from_prices", False)) for opt in options)
+    )
+    proposal_warnings: list[str] = []
+    if row["kind"] == "change_set":
+        for opt in options:
+            for w in opt.get("warnings") or []:
+                if isinstance(w, str) and w not in proposal_warnings:
+                    proposal_warnings.append(w)
+    target_inst_id = payload.get("target_instrument_id")
+    if isinstance(target_inst_id, bool) or not isinstance(target_inst_id, int):
+        target_inst_id = None
     return {
         "id": int(row["id"]),
         "kind": str(row["kind"]),
@@ -801,9 +1142,11 @@ def _row_to_summary(row: sqlite3.Row) -> dict[str, Any]:
         "out_of_scope_pan": bool(payload.get("out_of_scope_pan", False))
         if row["kind"] == "statement"
         else False,
-        "option_count": len(payload.get("options") or [])
-        if row["kind"] == "change_set"
-        else 0,
+        "option_count": len(options) if row["kind"] == "change_set" else 0,
+        "inferred_from_prices": inferred_from_prices,
+        "needs_details": needs_details,
+        "proposal_warnings": proposal_warnings,
+        "target_instrument_id": target_inst_id,
         "applied_result": applied,
         "error": row["error"],
         "created_at": str(row["created_at"]),
@@ -853,6 +1196,8 @@ def get_review_item(conn: sqlite3.Connection, item_id: int) -> dict[str, Any]:
             "producer_label": s.get("producer_label"),
             "submitted_at": s.get("submitted_at"),
             "evidence": s.get("evidence") or [],
+            "inferred_from_prices": bool(s.get("inferred_from_prices", False)),
+            "warnings": list(s.get("warnings") or []),
         }
         for s in sources
     ]
@@ -867,6 +1212,8 @@ def get_review_item(conn: sqlite3.Connection, item_id: int) -> dict[str, Any]:
                 "operations": opt["operations"],
                 "evidence": opt.get("evidence") or [],
                 "producer_label": opt.get("producer_label"),
+                "inferred_from_prices": bool(opt.get("inferred_from_prices", False)),
+                "warnings": list(opt.get("warnings") or []),
             }
             for opt in (payload.get("options") or [])
         ]
@@ -1196,6 +1543,12 @@ def approve_review_item(
             options = payload.get("options") or []
             selected_id = stable_choices.get("selected_option_id")
             chosen = next((o for o in options if o["id"] == selected_id), options[0])
+            if is_notice_change_set(chosen["operations"]):
+                raise ReviewConflictError(
+                    "This item needs details before it can be recorded. Open the holding or ask "
+                    "an AI agent to propose the full details.",
+                    code="needs_details",
+                )
             try:
                 applied_result = apply_change_set(
                     conn,
@@ -1213,6 +1566,28 @@ def approve_review_item(
                 )
             except ShortfallRequiredError as exc:
                 raise ReviewConflictError(str(exc), code="shortfall_required") from exc
+            # Resolve any matching pending corporate_action_notice items for recorded actions.
+            for op in chosen["operations"]:
+                if str(op.get("op") or "corporate_action") != "corporate_action":
+                    continue
+                op_iid = op.get("instrument_id")
+                if op_iid is None and op.get("isin"):
+                    irow = conn.execute(
+                        "SELECT id FROM instruments WHERE upper(isin) = ?",
+                        (str(op["isin"]).upper(),),
+                    ).fetchone()
+                    if irow is not None:
+                        op_iid = int(irow["id"])
+                if op_iid is not None and op.get("action_kind") and op.get("ex_date"):
+                    resolve_pending_notices_for_action(
+                        conn,
+                        instrument_id=int(op_iid),
+                        action_kind=str(op["action_kind"]),
+                        ex_date=str(op["ex_date"]),
+                        new_instrument_id=op.get("new_instrument_id"),
+                        new_isin=op.get("new_isin"),
+                        new_name=op.get("new_name"),
+                    )
             applied_result["selected_option_id"] = chosen["id"]
 
         conn.execute(
