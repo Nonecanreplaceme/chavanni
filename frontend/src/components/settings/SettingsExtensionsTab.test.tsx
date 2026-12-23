@@ -118,4 +118,122 @@ describe("SettingsExtensionsTab", () => {
       expect(screen.getByTestId("plugins-global-off-banner")).toBeTruthy();
     });
   });
+
+  it("shows accurate plugin Save settings status when global switch is off vs on", async () => {
+    const enabledPlugin = {
+      ...SAMPLE_PLUGINS_RESPONSE.plugins[0],
+      enabled: true,
+      status: "active",
+    };
+
+    const makeSettingsResponse = (run: Record<string, unknown> | null) =>
+      new Response(JSON.stringify({ plugin: enabledPlugin, run }), { status: 200 });
+
+    let pluginsListEnabled = false;
+    let settingsRun: Record<string, unknown> | null = null;
+
+    mockFetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/extensions/plugins")) {
+        return new Response(
+          JSON.stringify({ plugins_enabled: pluginsListEnabled, plugins: [enabledPlugin] }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/settings/recipes")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.endsWith("/api/extensions/plugins/asset_drift/settings") && init?.method === "POST") {
+        return makeSettingsResponse(settingsRun);
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const setStatusMsg = vi.fn();
+    const setErrMsg = vi.fn();
+    const { unmount } = render(
+      <SettingsExtensionsTab
+        summary={null}
+        sampleMode={false}
+        onUpdatePreferences={vi.fn()}
+        onRunJob={vi.fn()}
+        onOpenMcpTab={vi.fn()}
+        setErrMsg={setErrMsg}
+        setStatusMsg={setStatusMsg}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Asset drift")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Save settings/i }));
+    await waitFor(() => {
+      expect(setStatusMsg).toHaveBeenCalledWith(
+        "Saved Asset drift settings. Turn on Plugins to refresh the Overview card."
+      );
+    });
+    unmount();
+
+    // Now test with global switch on and a successful run
+    pluginsListEnabled = true;
+    settingsRun = { ok: true, skipped: false, duration_ms: 15, cards_count: 1, error: null };
+    setStatusMsg.mockClear();
+    setErrMsg.mockClear();
+
+    const { unmount: unmount2 } = render(
+      <SettingsExtensionsTab
+        summary={null}
+        sampleMode={false}
+        onUpdatePreferences={vi.fn()}
+        onRunJob={vi.fn()}
+        onOpenMcpTab={vi.fn()}
+        setErrMsg={setErrMsg}
+        setStatusMsg={setStatusMsg}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Asset drift")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Save settings/i }));
+    await waitFor(() => {
+      expect(setStatusMsg).toHaveBeenCalledWith(
+        "Saved Asset drift settings and refreshed Overview card."
+      );
+    });
+    unmount2();
+
+    // Now test when the plugin refresh fails
+    settingsRun = { ok: false, skipped: false, duration_ms: 15, cards_count: 0, error: "boom" };
+    setStatusMsg.mockClear();
+    setErrMsg.mockClear();
+
+    render(
+      <SettingsExtensionsTab
+        summary={null}
+        sampleMode={false}
+        onUpdatePreferences={vi.fn()}
+        onRunJob={vi.fn()}
+        onOpenMcpTab={vi.fn()}
+        setErrMsg={setErrMsg}
+        setStatusMsg={setStatusMsg}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Asset drift")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Save settings/i }));
+    await waitFor(() => {
+      expect(setErrMsg).toHaveBeenCalledWith(
+        "Saved Asset drift settings, but refreshing the Overview card failed: boom"
+      );
+    });
+  });
 });

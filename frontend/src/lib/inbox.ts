@@ -233,6 +233,7 @@ export function fileId(f: File): string {
 export const JOB_LIST: Array<{ name: string; label: string; onDemand?: boolean }> = [
   { name: "sync-nav", label: "AMFI Daily NAVs (NAVAll.txt)" },
   { name: "sync-bhavcopy", label: "NSE UDiFF CM Bhavcopy" },
+  { name: "sync-corporate-actions", label: "Corporate actions (NSE & BSE)" },
   {
     name: "sync-equity-metadata",
     label: "NSE Stock Sector & Market Cap",
