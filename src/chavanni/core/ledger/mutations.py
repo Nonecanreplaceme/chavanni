@@ -28,7 +28,7 @@ from chavanni.core.ledger.engine import (
     replay_lots,
 )
 from chavanni.core.ledger.isin_history import instrument_group_ids
-from chavanni.core.ledger.models import ZERO, effective_instrument_kind
+from chavanni.core.ledger.models import ZERO, Ledger, effective_instrument_kind
 from chavanni.core.ledger.quality import (
     ACQUIRED_KNOWN_KEY,
     ACQUIRED_ON_KEY,
@@ -943,6 +943,18 @@ def check_new_shortfalls(
     for ud in rep.unmatched_disposals:
         key = (ud.account_id, ud.instrument_id, ud.date)
         after[key] = after.get(key, ZERO) + ud.units
+    raise_new_shortfalls(ledger, before, after, verb=verb, confirm_word=confirm_word)
+
+
+def raise_new_shortfalls(
+    ledger: Ledger,
+    before: Mapping[tuple[int, int, date], Decimal],
+    after: Mapping[tuple[int, int, date], Decimal],
+    *,
+    verb: str,
+    confirm_word: str,
+) -> None:
+    """Raise ShortfallRequiredError for the sales with more unmatched units in `after`."""
     shortfalls: list[Shortfall] = []
     for (account_id, inst_id, trade_date), units in after.items():
         if units <= before.get((account_id, inst_id, trade_date), ZERO):

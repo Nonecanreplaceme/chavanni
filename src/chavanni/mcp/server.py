@@ -1368,6 +1368,7 @@ def create_ext_read_service(
             empty=is_empty,
             pan_id=ov_pid,
             has_events=has_events,
+            old_price_ids=twr_res.old_price_ids,
         )
         prov = provenance_dates(ledger, hs, pan=eff_pan)
         return {
@@ -2806,7 +2807,31 @@ def create_mcp_server(
         retry_key: str | None = None,
         title: str | None = None,
     ) -> dict[str, Any]:
-        """Propose one or more corporate actions (e.g. split, bonus, demerger, merger, ISIN change) for owner review in Inbox."""
+        """Propose one or more corporate actions for owner review in Inbox.
+
+        Each entry in `operations` is one action on one share:
+        - `action_kind`: `SPLIT`, `BONUS`, `MERGER`, `DEMERGER` or `ISIN_CHANGE`
+        - `isin` (or `instrument_id` from `get_holdings`): the share held before the action
+        - `ex_date`: `YYYY-MM-DD`, not in the future; `record_date` is optional
+        - `ratio_num` and `ratio_den`: decimal strings, default `"1"`. Their meaning depends on the kind:
+          - `SPLIT`: new units for old units. Rs 10 to Rs 2 is `"5"` and `"1"`.
+          - `BONUS`: free shares for shares held. A 1:2 bonus is `"1"` and `"2"`.
+          - `MERGER` and `DEMERGER`: new-company shares for shares held
+          - `ISIN_CHANGE`: leave out
+        - `new_isin` (or `new_instrument_id`): the new company or ISIN. Required for `MERGER` and
+          `ISIN_CHANGE`. Without it a `DEMERGER` doesn't add the new holding.
+        - `new_name`: name of the new company, for `MERGER` and `DEMERGER`
+        - `retained_cost_pct`: `DEMERGER` only. The percentage of the cost that stays with the old
+          company, from its circular, such as `"95.32"`. Or give `new_cost_pct`, the rest.
+        - `allotment_date`: `BONUS` only, when the bonus shares were credited later
+
+        A split that also changes the ISIN is two entries: `SPLIT`, then `ISIN_CHANGE`.
+
+        `evidence`: one object or a list, each with `source` and optional `url` and `quote`.
+        `choices`: when the terms are uncertain, 1 to 10 alternatives for the owner to pick from,
+        each with `label`, `operations` and optional `id` and `evidence`.
+        `retry_key`: send the same key when you repeat a call, so that it isn't queued twice.
+        """
         conn, scope = _open_rw_for_write("propose")
         try:
             producer = f"mcp_token:{scope.token_id}" if scope.token_id is not None else "mcp_stdio"

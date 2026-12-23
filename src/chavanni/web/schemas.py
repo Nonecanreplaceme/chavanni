@@ -3281,9 +3281,9 @@ class ReviewGainsImpactDto(BaseModel):
 
 class ReviewOverallImpactDto(BaseModel):
     holdings_affected: int = 0
-    before_cost: str = "0.00"
-    after_cost: str = "0.00"
-    delta_cost: str = "0.00"
+    before_cost: str | None = "0.00"
+    after_cost: str | None = "0.00"
+    delta_cost: str | None = "0.00"
     before_realized_gain: str = "0.00"
     after_realized_gain: str = "0.00"
     delta_realized_gain: str = "0.00"
@@ -3328,8 +3328,8 @@ class ReviewAccountImpactDto(BaseModel):
     before_units: str
     after_units: str
     delta_units: str
-    before_cost: str
-    after_cost: str
+    before_cost: str | None
+    after_cost: str | None
     before_value: str | None = None
     after_value: str | None = None
     delta_value: str | None = None

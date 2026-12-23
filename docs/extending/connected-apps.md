@@ -44,7 +44,7 @@ Write and operational endpoints:
 - `GET /api/ext/statement-schema` — `statement-v1` JSON Schema and examples.
 - `POST /api/ext/submit/statement` — queue a `statement-v1` payload.
 - `POST /api/ext/submit/file` — queue a PDF/CSV/XLSX file (multipart, ≤20 MiB).
-- `POST /api/ext/propose/corporate-action` — queue corporate-action proposals.
+- `POST /api/ext/propose/corporate-action` — queue corporate-action proposals ([fields](../cli-and-mcp.md#corporate-action-fields)).
 - `POST /api/ext/propose/transaction-changes` — queue bulk transaction edits/deletions.
 - `POST /api/ext/app-runs` — record a bounded run summary shown under Settings.
 
