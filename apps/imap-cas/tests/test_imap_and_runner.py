@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 import httpx
+import pytest
 from chavanni_imap_cas.config import ImapCasConfig
+from chavanni_imap_cas.dkim_verify import DkimDnsLookupError
 from chavanni_imap_cas.runner import run_once
 from chavanni_imap_cas.submitter import deterministic_retry_key
-from test_dkim import _build_mime_email, _generate_rsa_pair, _sign_email
+from pytest import LogCaptureFixture
+from test_dkim import _GMAIL_TWO_DKIM_PASSES, _build_mime_email, _generate_rsa_pair, _sign_email
 
 
 class FakeImapClient:
@@ -68,12 +72,19 @@ def _cfg() -> ImapCasConfig:
 def test_runner_end_to_end_readonly_imap_idempotent_and_app_runs() -> None:
     priv, txt = _generate_rsa_pair()
     pdf = b"%PDF-1.4\n%monthly-cas\n"
-    signed = _sign_email(
+    second = _sign_email(
         _build_mime_email("donotreply@camsonline.com", pdf_bytes=pdf),
         priv_pem=priv,
         domain=b"camsonline.com",
+        selector=b"s2",
     )
-    dns_map = {b"s1._domainkey.camsonline.com.": txt}
+    signed = _sign_email(
+        second,
+        priv_pem=priv,
+        domain=b"camsonline.com",
+    )
+    signed = _GMAIL_TWO_DKIM_PASSES + signed
+    dns_map = {b"s2._domainkey.camsonline.com.": txt}
 
     seen_retry_keys: set[str] = set()
     app_run_payloads: list[dict[str, Any]] = []
@@ -87,6 +98,7 @@ def test_runner_end_to_end_readonly_imap_idempotent_and_app_runs() -> None:
             expected_key = deterministic_retry_key(pdf)
             assert expected_key.encode("ascii") in body
             assert b"camsonline.com" in body
+            assert b'name="email_dkim_passed"\r\n\r\ntrue\r\n' in body
             dedup = expected_key in seen_retry_keys
             seen_retry_keys.add(expected_key)
             return httpx.Response(
@@ -113,6 +125,7 @@ def test_runner_end_to_end_readonly_imap_idempotent_and_app_runs() -> None:
     assert res1.attachments_found == 1
     assert res1.submitted == 1
     assert res1.deduplicated == 0
+    assert res1.skipped_dkim_failed == 0
     assert res1.skipped_too_large == 1
     assert "message_too_large" in res1.errors
 
@@ -162,3 +175,93 @@ def test_runner_refuses_redirects_and_does_not_retry_401() -> None:
     )
     assert submit_attempts == 1  # Never retries 401!
     assert "submit_auth_failed" in res.errors
+
+
+@pytest.mark.parametrize("pdf", [b"%PDF-1.4\n%monthly-cas\n", b"This is not a PDF"])
+def test_runner_submits_verified_mail_with_unsigned_mime_headers_for_review_only(pdf: bytes) -> None:
+    priv, txt = _generate_rsa_pair()
+    raw = _build_mime_email("donotreply@camsonline.com", pdf_bytes=pdf)
+    second = _sign_email(
+        raw,
+        priv_pem=priv,
+        domain=b"camsonline.com",
+        selector=b"s2",
+        include_headers=[b"from", b"subject"],
+    )
+    signed = _sign_email(
+        second,
+        priv_pem=priv,
+        domain=b"camsonline.com",
+        include_headers=[b"from", b"to"],
+    )
+    dns_records = {b"s1._domainkey.camsonline.com.": txt, b"s2._domainkey.camsonline.com.": txt}
+    valid_pdf = pdf.startswith(b"%PDF-")
+    submitted_bodies: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/ext/submit/file":
+            submitted_bodies.append(request.read())
+            return httpx.Response(200, json={"submission_id": 1, "state": "queued"})
+        assert request.url.path == "/api/ext/app-runs"
+        return httpx.Response(200, json={"recorded": True})
+
+    result = run_once(
+        _cfg(),
+        imap_factory=lambda *a, **kw: FakeImapClient({"1": _GMAIL_TWO_DKIM_PASSES + signed}),
+        dnsfunc=lambda name, timeout=5.0: dns_records.get(name),
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert result.attachments_found == 1
+    assert result.submitted == int(valid_pdf)
+    assert result.skipped_dkim_failed == int(not valid_pdf)
+    assert result.errors == ()
+    if valid_pdf:
+        [body] = submitted_bodies
+        assert b'name="channel"\r\n\r\nemail\r\n' in body
+        assert b'name="email_dkim_passed"\r\n\r\nfalse\r\n' in body
+        assert b'name="email_sender_domain"\r\n\r\ncamsonline.com\r\n' in body
+        assert pdf in body
+    else:
+        assert not submitted_bodies
+
+
+def test_runner_preserves_dns_error_and_reports_dkim_rejections(
+    caplog: LogCaptureFixture,
+) -> None:
+    priv, _txt = _generate_rsa_pair()
+    raw = _build_mime_email("donotreply@camsonline.com")
+    second = _sign_email(
+        raw,
+        priv_pem=priv,
+        domain=b"example.invalid",
+        selector=b"s2",
+    )
+    signed = _sign_email(second, priv_pem=priv, domain=b"camsonline.com")
+
+    def lookup(name: bytes, timeout: float = 5.0) -> bytes | None:
+        assert name == b"s1._domainkey.camsonline.com."
+        raise DkimDnsLookupError("Synthetic DNS timeout")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/ext/app-runs"
+        report = json.loads(request.read())
+        assert report["stats"]["skipped_dkim_failed"] == 1
+        assert report["errors"] == ["dkim_dns_error"]
+        return httpx.Response(200, json={"recorded": True})
+
+    with caplog.at_level(logging.WARNING, logger="chavanni_imap_cas"):
+        result = run_once(
+            _cfg(),
+            imap_factory=lambda *a, **kw: FakeImapClient({"1": _GMAIL_TWO_DKIM_PASSES + signed}),
+            dnsfunc=lookup,
+            transport=httpx.MockTransport(handler),
+        )
+
+    assert result.attachments_found == 1
+    assert result.submitted == 0
+    assert result.skipped_dkim_failed == 1
+    assert result.errors == ("dkim_dns_error",)
+    assert caplog.messages == [
+        "DKIM skipped messages by reason: dkim_dns_error=1, dkim_domain_unaligned=1"
+    ]
