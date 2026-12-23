@@ -327,6 +327,85 @@ def test_second_purchase_settling_in_between(tmp_path: Path):
     w.conn.close()
 
 
+def test_exact_looking_total_with_a_repeated_unit(tmp_path: Path):
+    """1 old + 3 bought earn 1 (1:4) = 5. The 11 Jan statement had 1 of the 3.
+
+    Rounded one by one, 2 in the demat and 3 at the broker earn nothing and also give 5. But a
+    company would give 2 + 3 a share, so 6: only 1 old share explains the 5.
+    """
+    for number, first in enumerate(([], [((1, 1), 1)])):
+        folder = tmp_path / str(number)
+        folder.mkdir()
+        w, ledger, rep = _family(
+            folder,
+            buy=3,
+            statements=[*first, ((1, 11), 2), ((1, 31), 5)],
+            actions=[("BONUS", 17, 1, 4)],
+        )
+        _check(ledger, rep, total=5, at_broker=3)
+        assert _held(rep) == sorted([
+            ("2025-01-01" if first else "2025-01-11", "OPENING_LOT", D(1), None),
+            ("2025-01-10", "BUY", D(3), D(300)),
+            ("2025-01-17", "BONUS", D(1), D(0)),
+        ], key=lambda row: row[0])
+        assert sum(e.credited_units for e in rep.corporate_action_effects) == D(1)
+        w.conn.close()
+
+
+@pytest.mark.parametrize(
+    ("statements", "sale", "held", "status"),
+    [
+        # 1, then 11: 2 of the 10 new units can be the purchase, so 9 are older. 3 needs a sale.
+        ([((1, 1), 1), ((1, 11), 11), ((1, 31), 3)], None, 13, "mismatch"),
+        # Exactly the 2 bought: 9 older ones stay.
+        ([((1, 1), 1), ((1, 11), 11), ((1, 31), 11)], None, 11, "match"),
+        # Both bought shares were sold the same day, so they never came to the demat.
+        ([((1, 1), 1), ((1, 11), 3), ((1, 31), 1)], (10, 2), 3, "mismatch"),
+    ],
+)
+def test_no_more_than_the_purchase_is_left_out(tmp_path: Path, statements, sale, held, status):
+    w, ledger, rep = _family(tmp_path, buy=2, statements=statements, actions=[], sale=sale)
+    assert _total_units(ledger, rep) == D(held)
+    assert [row.status for row in compute_reconcile(ledger)] == [status]
+    w.conn.close()
+
+
+def test_purchase_part_below_one_share_is_merged_not_sold(tmp_path: Path):
+    """1 old + 2 bought: 3 become 1 (1:3). A third of it is the old share, the rest cost Rs 200."""
+    w, ledger, rep = _family(
+        tmp_path,
+        buy=2,
+        statements=[((1, 11), 2), ((1, 15), 3), ((1, 31), 1)],
+        actions=[("MERGER", 20, 1, 3)],
+    )
+    _check(ledger, rep, total=1, buy=2)
+    assert _sold(rep) == []
+    assert [(day, kind, round(units, 6), cost) for day, kind, units, cost in _held(rep)] == [
+        ("2025-01-10", "BUY", D("0.666667"), D(200)),
+        ("2025-01-11", "OPENING_LOT", D("0.333333"), None),
+    ]
+    effects = [(e.units_before, e.units_after, e.dropped_units) for e in rep.share_action_effects]
+    assert effects == [(D(3), D(1), D(0))]
+    w.conn.close()
+
+
+def test_old_share_below_one_share_joins_the_brokers_part(tmp_path: Path):
+    """1 old + 4 bought: 5 become 1 (1:3, 1.67 down). The old share's part is in it, not sold."""
+    w, ledger, rep = _family(
+        tmp_path,
+        buy=4,
+        statements=[((1, 1), 1), ((1, 11), 3), ((1, 15), 5), ((1, 31), 1)],
+        actions=[("MERGER", 20, 1, 3)],
+    )
+    _check(ledger, rep, total=1, buy=4)
+    assert _sold(rep) == []
+    assert [(day, kind, units) for day, kind, units, _cost in _held(rep)] == [
+        ("2025-01-01", "OPENING_LOT", D("0.2")),
+        ("2025-01-10", "BUY", D("0.8")),
+    ]
+    w.conn.close()
+
+
 def test_earlier_day_uses_what_the_later_statement_proved(tmp_path: Path):
     """On 25 Jan the holding was already 20, not 32 until the 31 Jan statement."""
     w, ledger, rep = _family(
