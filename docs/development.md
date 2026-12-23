@@ -79,7 +79,11 @@ Findings are printed masked. Sample PANs, public hosts, and skipped files go in 
 
 ## CI
 
-GitHub Actions (`.github/workflows/ci.yml`) runs `scripts/check.sh` on every pull request and push to `main`, installing Python 3.12 with `uv sync --locked` and frontend dependencies with `pnpm install --frozen-lockfile`, caching Playwright, and running pytest separately with `TZ=Asia/Kolkata` (the main run uses `TZ=UTC`). `scripts/pytest.sh` runs the suite in parallel and then tests marked `speed` alone, because alongside other tests they measure machine load rather than the code.
+GitHub Actions (`.github/workflows/ci.yml`) runs the parts of `scripts/check.sh` side by side, plus a fresh install, on every pull request and push to `main`. Python tests run in both `TZ=UTC` and `TZ=Asia/Kolkata`. You can run one part locally with `./scripts/check.sh static`, `python`, `browser` or `docs`.
+
+A pull request that changes only `docs/`, top-level `.md` files or the issue and PR templates runs just the `docs` part. `main` requires a single check, **CI passed**, which fails unless every job that should have run passed.
+
+`scripts/pytest.sh` runs the suite in parallel and then tests marked `speed` alone, because alongside other tests they measure machine load rather than the code.
 
 ## Releases
 
