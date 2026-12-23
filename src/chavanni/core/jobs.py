@@ -318,6 +318,18 @@ def _sync_all(conn: sqlite3.Connection, config: Config) -> dict[str, object]:
             """
         ).fetchone()
         is not None
+        or conn.execute(
+            """
+            SELECT 1 FROM mf_portfolio_holdings h
+            JOIN ledger_events le ON le.instrument_id = h.scheme_id
+            WHERE h.is_hedged = 0
+              AND (upper(trim(h.holding_isin)) LIKE 'INE%' OR upper(trim(h.holding_isin)) LIKE 'IN9%')
+              AND substr(upper(trim(h.holding_isin)), 8, 2) = '01'
+              AND (h.market_cap IS NULL OR trim(h.market_cap) = '')
+            LIMIT 1
+            """
+        ).fetchone()
+        is not None
     )
     if needs_eq_meta:
         try:

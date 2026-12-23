@@ -892,6 +892,8 @@ def overview_response(data, ledger: Ledger) -> OverviewResponse:
             BreakdownSliceDto(label=s.label, value=s.value, pct=s.pct)
             for s in data.market_cap_mix
         ],
+        market_cap_eligible_count=data.market_cap_eligible_count,
+        market_cap_unpriced_count=data.market_cap_unpriced_count,
         sector_mix=[
             BreakdownSliceDto(label=s.label, value=s.value, pct=s.pct)
             for s in data.sector_mix

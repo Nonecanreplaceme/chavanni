@@ -737,3 +737,76 @@ def test_historical_mf_equity_backfill_split_unadjust_and_smooth_twr(tmp_path: P
     conn2.close()
     conn.close()
 
+
+def test_sync_all_triggers_equity_metadata_for_mf_only_portfolio(tmp_path: Path) -> None:
+    from unittest.mock import MagicMock, patch
+
+    from chavanni.core.jobs import _sync_all
+
+    cfg = Config.load(data_dir=tmp_path / "data", config_dir=tmp_path / "cfg")
+    cfg.ensure_dirs()
+    migrate(cfg.db_path)
+    conn = connect_rw(cfg.db_path)
+    now = "2026-12-23T00:00:00Z"
+
+    with write_tx(conn):
+        conn.execute(
+            "INSERT INTO pans (pan, label, is_primary, created_at) VALUES ('ABCDE1234F', 'Self', 1, ?)",
+            (now,),
+        )
+        acc_id = int(
+            conn.execute(
+                "INSERT INTO accounts (kind, institution, external_id, owner_pan, holding_pattern, created_at) "
+                "VALUES ('mf_folio', 'PPFAS', '111', 'ABCDE1234F', 'single', ?)",
+                (now,),
+            ).lastrowid
+        )
+        mf_id = int(
+            conn.execute(
+                "INSERT INTO instruments (kind, isin, exchange, name, category, sub_category, currency) "
+                "VALUES ('mutual_fund', 'INF879O01027', 'AMFI', 'Sample Equity MF', 'Equity Scheme', 'Flexi Cap Fund', 'INR')"
+            ).lastrowid
+        )
+        conn.execute(
+            "INSERT INTO ledger_events (event_type, account_id, instrument_id, trade_date, quantity, price, amount, fees, source_kind, dedup_key, occurrence_index, created_at) "
+            "VALUES ('BUY', ?, ?, '2026-12-01', '100', '50', '5000', '0', 'manual', 'mf_only_1', 0, ?)",
+            (acc_id, mf_id, now),
+        )
+        # Only a non-share bond ISIN and a hedged share row: should NOT trigger sync_equity_metadata.
+        conn.execute(
+            "INSERT INTO mf_portfolio_holdings (scheme_id, month, holding_isin, holding_name, weight, asset_type, market_cap, is_hedged, source) "
+            "VALUES (?, '2026-11', 'INE002A07015', 'Sample Bond', '10.0', 'debt', NULL, 0, 'india_mf_info')",
+            (mf_id,),
+        )
+        conn.execute(
+            "INSERT INTO mf_portfolio_holdings (scheme_id, month, holding_isin, holding_name, weight, asset_type, market_cap, is_hedged, source) "
+            "VALUES (?, '2026-11', 'INE002A01018', 'Reliance Hedged', '5.0', 'equity', NULL, 1, 'india_mf_info')",
+            (mf_id,),
+        )
+
+    mock_eq_meta = MagicMock(return_value={"mf_holdings_updated": 1})
+    with (
+        patch("chavanni.core.jobs._sync_nav_with_nps", return_value={}),
+        patch("chavanni.core.jobs.sync_nse_bhavcopy", return_value={}),
+        patch("chavanni.core.jobs.sync_nifty_benchmark", return_value={}),
+        patch("chavanni.core.jobs.mf_portfolios_need_sync", return_value=False),
+        patch("chavanni.core.jobs.sync_historical_mf_navs", return_value={}),
+        patch("chavanni.core.jobs.sync_equity_metadata", mock_eq_meta),
+    ):
+        res_skip = _sync_all(conn, cfg)
+        assert "sync_equity_metadata" not in res_skip
+        assert mock_eq_meta.call_count == 0
+
+        # Now add an unhedged equity share ISIN missing market_cap.
+        with write_tx(conn):
+            conn.execute(
+                "INSERT INTO mf_portfolio_holdings (scheme_id, month, holding_isin, holding_name, weight, asset_type, market_cap, is_hedged, source) "
+                "VALUES (?, '2026-11', 'INE002A01018', 'Reliance Industries', '8.0', 'equity', NULL, 0, 'india_mf_info')",
+                (mf_id,),
+            )
+
+        res_run = _sync_all(conn, cfg)
+        assert "sync_equity_metadata" in res_run
+        assert mock_eq_meta.call_count == 1
+    conn.close()
+

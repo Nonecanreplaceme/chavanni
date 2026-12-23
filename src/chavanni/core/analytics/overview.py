@@ -8,7 +8,10 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
-from chavanni.core.analytics.lookthrough import compute_look_through
+from chavanni.core.analytics.lookthrough import (
+    compute_look_through,
+    equity_market_cap_eligibility,
+)
 from chavanni.core.analytics.returns import (
     INFLOW_TYPES,
     OUTFLOW_TYPES,
@@ -161,6 +164,8 @@ class OverviewData:
     holdings_count: int
     asset_mix: list[BreakdownSliceData]
     market_cap_mix: list[BreakdownSliceData]
+    market_cap_eligible_count: int
+    market_cap_unpriced_count: int
     sector_mix: list[BreakdownSliceData]
     top_holdings: list[OverviewHoldingData]
     top_gainers: list[OverviewHoldingData]
@@ -879,6 +884,10 @@ def compute_overview(
             if r.market_value is not None and r.pct is not None
         ]
 
+    market_cap_eligible_count, market_cap_unpriced_count = equity_market_cap_eligibility(
+        ledger, holdings_list
+    )
+
     return OverviewData(
         as_of=today.isoformat(),
         scope_label=scope_label,
@@ -918,6 +927,8 @@ def compute_overview(
             BreakdownSliceData(label=s.label, value=_s(s.value) or "0.00", pct=f"{s.pct:.1f}")
             for s in lt.market_cap_allocation
         ],
+        market_cap_eligible_count=market_cap_eligible_count,
+        market_cap_unpriced_count=market_cap_unpriced_count,
         sector_mix=[
             BreakdownSliceData(label=s.label, value=_s(s.value) or "0.00", pct=f"{s.pct:.1f}")
             for s in lt.sector_allocation[:8]

@@ -11,13 +11,6 @@ import { buildSectorBarOption } from "../../lib/overviewCharts";
 
 type OverviewResponse = components["schemas"]["OverviewResponse"];
 
-const EQUITY_ALLOCATION_LABELS = new Set([
-  "Direct Stocks",
-  "Equity Mutual Funds",
-  "ETFs",
-  "Hybrid & Other MFs",
-]);
-
 interface MarketCapEmptyState {
   kind: "no-holdings" | "unpriced" | "missing-metadata";
   message: string;
@@ -28,7 +21,6 @@ interface MarketCapEmptyState {
 function getMarketCapEmptyState(
   data: OverviewResponse,
   capMix: NonNullable<OverviewResponse["market_cap_mix"]>,
-  assetMix: NonNullable<OverviewResponse["asset_mix"]>,
   privacy: boolean
 ): MarketCapEmptyState | null {
   const allUnclassified =
@@ -38,27 +30,26 @@ function getMarketCapEmptyState(
     return null;
   }
 
+  const eligibleCount = data.market_cap_eligible_count ?? 0;
+  const unpricedCount = data.market_cap_unpriced_count ?? 0;
+  const hasPricedEligible = eligibleCount > unpricedCount;
+  const hasUnpricedEligible = unpricedCount > 0;
+
   if (allUnclassified) {
     const unclassifiedTotal = capMix.reduce((sum, s) => sum + Number(s.value || 0), 0);
     const totalSuffix =
       unclassifiedTotal > 0 ? ` (${fmtCompactInr(unclassifiedTotal, privacy)})` : "";
     return {
       kind: "missing-metadata",
-      message: `All equity holdings are currently unclassified${totalSuffix}. Run Sync feeds for equity metadata or MF Monthly Holdings to compute market-cap mix.`,
+      message: hasUnpricedEligible
+        ? `Market cap is unavailable for all identified company holdings${totalSuffix}. Run Sync feeds for prices, equity metadata, or MF Monthly Holdings to compute market-cap mix.`
+        : `Market cap is unavailable for all identified company holdings${totalSuffix}. Run Sync feeds for equity metadata or MF Monthly Holdings to compute market-cap mix.`,
       showSyncAction: true,
       allUnclassified: true,
     };
   }
 
-  const equityRows = (data.allocation_rows ?? []).filter((r) =>
-    EQUITY_ALLOCATION_LABELS.has(r.label)
-  );
-  const hasPricedEquity =
-    equityRows.some((r) => r.market_value !== null && Number(r.market_value) > 0) ||
-    assetMix.some((s) => EQUITY_ALLOCATION_LABELS.has(s.label) && Number(s.value) > 0);
-  const hasUnpricedEquity = equityRows.some((r) => (r.unpriced_count ?? 0) > 0);
-
-  if (!hasPricedEquity && !hasUnpricedEquity) {
+  if (eligibleCount === 0) {
     return {
       kind: "no-holdings",
       message: "No equity holdings in this scope.",
@@ -67,7 +58,7 @@ function getMarketCapEmptyState(
     };
   }
 
-  if (!hasPricedEquity && hasUnpricedEquity) {
+  if (!hasPricedEligible && hasUnpricedEligible) {
     return {
       kind: "unpriced",
       message:
@@ -79,7 +70,7 @@ function getMarketCapEmptyState(
 
   return {
     kind: "missing-metadata",
-    message: hasUnpricedEquity
+    message: hasUnpricedEligible
       ? "No market-cap data in this scope yet. Run Sync feeds for prices, equity metadata, or MF Monthly Holdings."
       : "No market-cap data in this scope yet. Run Sync feeds for equity metadata or MF Monthly Holdings.",
     showSyncAction: true,
@@ -104,8 +95,8 @@ export const OverviewAllocation: React.FC<{
   const capMix = useMemo(() => data.market_cap_mix || [], [data.market_cap_mix]);
   const sectorMix = useMemo(() => data.sector_mix || [], [data.sector_mix]);
   const capEmptyState = useMemo(
-    () => getMarketCapEmptyState(data, capMix, assetMix, privacy),
-    [data, capMix, assetMix, privacy]
+    () => getMarketCapEmptyState(data, capMix, privacy),
+    [data, capMix, privacy]
   );
   const assetPalette = overviewPalette();
   const sectorBarOption = useMemo(
