@@ -401,7 +401,7 @@ def _event_quality(ledger: Ledger, ev: LedgerEvent) -> dict[str, object]:
     detail = ev.detail if isinstance(ev.detail, dict) else {}
     is_nps_change = bool(detail.get("nps_scheme_change"))
     return {
-        "instrument_kind": inst.kind if inst is not None else None,
+        "instrument_kind": inst.effective_kind if inst is not None else None,
         "employee_amount": _event_amount_detail(ev, "employee_amount"),
         "employer_amount": _event_amount_detail(ev, "employer_amount"),
         "voluntary_amount": _event_amount_detail(ev, "voluntary_amount"),
