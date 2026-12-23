@@ -62,6 +62,15 @@ def _parse_csv(text: str, delimiter: str, label: str) -> list[CsvRecord]:
         )
 
     while index < size:
+        line_end = normalized.find("\n", index)
+        if line_end < 0:
+            line_end = size
+        if normalized.find('"', index, line_end) < 0:
+            # A line without a quotation mark is one row: nothing in it can hide a separator.
+            records.append(CsvRecord(line, normalized[index:line_end].split(delimiter)))
+            index = line_end + 1
+            line += 1
+            continue
         record_line = line
         cells: list[str] = []
         quote_cells: list[int] = []
@@ -91,13 +100,13 @@ def _parse_csv(text: str, delimiter: str, label: str) -> list[CsvRecord]:
                             f"{label} line {line}: text after a closing quotation mark. "
                             f"{CSV_FIX_HELP}"
                         )
-                    if ch == "\n":
-                        buf.append("\n")
-                        line += 1
-                        index += 1
-                        continue
-                    buf.append(ch)
-                    index += 1
+                    next_quote = normalized.find('"', index)
+                    if next_quote < 0:
+                        next_quote = size
+                    plain = normalized[index:next_quote]
+                    buf.append(plain)
+                    line += plain.count("\n")
+                    index = next_quote
                 if not closed:
                     raise IngestionError(
                         f"{label} line {quote_line}: the quotation mark is not closed. "
@@ -485,12 +494,8 @@ def validate_csv_rows(
                 f"{label} {row_word} {line}: this row has more filled cells than the heading row. "
                 f"{CSV_FIX_HELP}"
             )
-        if strict_columns is None:
-            strict_set = set(range(max(width, len(texts))))
-        else:
-            strict_set = set(strict_columns)
         for idx in quote_cells:
-            if idx not in strict_set:
+            if strict_columns is not None and idx not in strict_columns:
                 continue
             if 0 <= idx < len(heading_cells):
                 heading = normalize_heading_cell(heading_cells[idx]).strip()
@@ -511,6 +516,8 @@ def validate_csv_rows(
                 f"{CSV_FIX_HELP}"
             )
         for cell in texts:
+            if "\n" not in cell and "\r" not in cell:
+                continue
             offsets = _row_like_line_offsets(cell, heading_cells, delimiter)
             if offsets:
                 found_line = line + offsets[0]

@@ -278,6 +278,20 @@ def _has_active_history(
     return row is not None
 
 
+def _stored_dedup_keys(conn: sqlite3.Connection, account_id: int) -> set[str]:
+    """Every dedup key the account has a row for, active or not, read in one query.
+
+    A key that is not here has no held, suppressed or conflicting row, so a large file does not
+    need a query for each of its new rows.
+    """
+    return {
+        str(row[0])
+        for row in conn.execute(
+            "SELECT DISTINCT dedup_key FROM ledger_events WHERE account_id = ?", (account_id,)
+        )
+    }
+
+
 def _active_events_for_dedup(
     conn: sqlite3.Connection,
     source_kind: str,

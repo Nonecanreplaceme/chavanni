@@ -21,6 +21,8 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - **Reconcile** points out a broker marked as settling outside Chavanni whose units the person's only demat statement may already include.
 - A CSV whose damaged quotation marks join the last heading to the next row is refused instead of losing that row.
 - Credits between a person's own demats: "Skip" is no longer suggested after an earlier debit with contradictory words, and the question says when **Add** keeps the recorded cost.
+- Large broker tradebooks preview much faster: a 100,000-row file takes less than half the time.
+- A purchase that was only partly settled on one demat statement is no longer counted twice after several bonuses and splits with rounded-down shares, or after a merger between two statements.
 
 ## [0.4.0] - 2026-12-22
 
