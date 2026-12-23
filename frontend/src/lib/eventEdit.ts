@@ -471,8 +471,11 @@ export function eventEditSavedMessage(
   original: EventFormValues,
   draft: EventFormValues,
   eventId: number,
-  instrumentName: string
+  instrumentName: string,
+  instrumentKind?: string | null
 ): string {
-  if (Object.keys(changedEventFields(original, draft)).length === 0) return "No changes";
+  if (Object.keys(editEventChanges(original, draft, instrumentKind)).length === 0) {
+    return "No changes";
+  }
   return `Updated transaction #${eventId} (${instrumentName}).`;
 }

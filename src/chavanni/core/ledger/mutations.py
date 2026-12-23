@@ -1250,10 +1250,10 @@ def edit_event(
 
     stored_event_type = str(row["event_type"])
     ev_type = (event_type if event_type is not None else stored_event_type).strip().upper()
-    if ev_type not in ALLOWED_EDIT_EVENT_TYPES:
-        raise ValueError(f"Unsupported event_type '{event_type}'.")
     edit_instrument_kind = _effective_row_kind(row)
     type_changed = ev_type != stored_event_type
+    if type_changed and ev_type not in ALLOWED_EDIT_EVENT_TYPES:
+        raise ValueError(f"Unsupported event_type '{event_type}'.")
 
     try:
         old_detail = json.loads(row["detail"] or "{}")
@@ -1363,19 +1363,20 @@ def edit_event(
         )
 
     # Changing into an amount-only or custom-valuation type normalizes hidden fields from the old
-    # type to match create conventions instead of carrying stale units, prices or fees over.
+    # type to match create conventions instead of carrying stale units, prices or fees over (even
+    # if a client resends the stored values from the previous type).
     if type_changed and is_amount_only_event:
-        if quantity is None:
+        if quantity is None or not qty_changed:
             qty_d = Decimal("1")
-        if fees is None:
+        if fees is None or not fees_changed:
             fees_d = ZERO
-        if price is None:
+        if price is None or not px_changed:
             px_d = (
                 amt_d
                 if instrument_kind in ("epf", "ppf") and ev_type == "OPENING_LOT"
                 else Decimal("1")
             )
-    elif type_changed and is_custom_valuation and fees is None:
+    elif type_changed and is_custom_valuation and (fees is None or not fees_changed):
         fees_d = ZERO
 
     _require_positive_quantity(ev_type, qty_d)

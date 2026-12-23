@@ -59,7 +59,8 @@ export const HoldingsEventEditForm: React.FC<{
                       original,
                       editDraft,
                       editingEv.id,
-                      editingEv.instrument_name
+                      editingEv.instrument_name,
+                      editingEv.instrument_kind
                     )
                   );
                   setEditingEv(null);
@@ -264,7 +265,8 @@ export const HoldingsEventEditForm: React.FC<{
                           original,
                           editDraft,
                           editShortfall.eventId,
-                          editingEv.instrument_name
+                          editingEv.instrument_name,
+                          editingEv.instrument_kind
                         )
                       );
                       setEditShortfall(null);
