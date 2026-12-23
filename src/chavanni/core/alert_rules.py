@@ -814,6 +814,14 @@ def _extract_review_ops(payload_json: str) -> list[dict[str, Any]]:
     return ops
 
 
+def _is_unverified_plugin(producer: str) -> bool:
+    """Whether `producer` is a plugin the user uploaded, whose text must never reach a webhook."""
+    from chavanni.core.extensions.plugins import discover_bundled_plugins
+
+    kind, _, rest = producer.partition(":")
+    return kind == "plugin" and rest.partition("@")[0] not in discover_bundled_plugins()
+
+
 def _eval_corporate_action_review(
     pending_review_rows: list[dict[str, Any]],
     *,
@@ -859,6 +867,7 @@ def _eval_corporate_action_review(
                 body=body,
                 link="/inbox?tab=review",
                 figure_unknown=False,
+                inbox_only=_is_unverified_plugin(str(row["producer"])),
             )
         )
     return out
@@ -905,7 +914,7 @@ def evaluate_alert_rules(
                     dict(r)
                     for r in ro.execute(
                         """
-                        SELECT id, kind, producer_label, title, summary, payload_json, created_at
+                        SELECT id, kind, producer, producer_label, title, summary, payload_json, created_at
                         FROM review_items
                         WHERE state = 'pending'
                         ORDER BY id ASC

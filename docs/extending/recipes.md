@@ -11,7 +11,7 @@ Three recipes ship bundled (disabled or enabled from **Settings → Extensions �
 ## Make a recipe from a file
 
 1. Upload the broker export in **Inbox → Import** until the preview shows unmapped columns.
-2. Open **Contribute this format**. Chavanni generates a local `.toml` recipe and a 100% made-up sample file from the column headings. Nothing is uploaded.
+2. Open **Contribute this format**. Chavanni generates a local `.toml` recipe and a 100% made-up sample file from the column headings and the broker's words for purchases, sales and order states. Other words in rows you left out, such as "Transfer to" a person, aren't copied. Nothing is uploaded.
 3. Inspect and edit the TOML if needed, then save it in your own repo.
 4. Load it via **Settings → Extensions → Broker Recipes → Load .toml recipe**.
 

@@ -393,6 +393,10 @@ def validate_plugin_output(
     manifest: PluginManifest,
 ) -> dict[str, Any]:
     """Validate and redact raw plugin stdout JSON against plugin-contract-v1 and manifest."""
+    try:
+        json.dumps(raw_output, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise PluginContractError("Plugin output has text that is not valid Unicode.") from exc
     data = _check_keys(
         raw_output,
         allowed=frozenset({"schema_version", "cards", "alerts", "proposals", "logs"}),
