@@ -7078,6 +7078,18 @@ export interface components {
             asset_mix?: components["schemas"]["BreakdownSliceDto"][];
             /** Market Cap Mix */
             market_cap_mix?: components["schemas"]["BreakdownSliceDto"][];
+            /**
+             * Market Cap Eligible Count
+             * @description Holdings eligible for equity market-cap look-through (direct company shares and look-through-eligible ETFs/mutual funds, excluding gold, debt, unknown funds, REITs/InvITs and bonds).
+             * @default 0
+             */
+            market_cap_eligible_count: number;
+            /**
+             * Market Cap Unpriced Count
+             * @description Subset of market_cap_eligible_count with no current price, so they cannot be valued for equity market-cap mix yet.
+             * @default 0
+             */
+            market_cap_unpriced_count: number;
             /** Sector Mix */
             sector_mix?: components["schemas"]["BreakdownSliceDto"][];
             /** Top Holdings */

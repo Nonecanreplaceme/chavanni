@@ -740,6 +740,21 @@ class OverviewResponse(BaseModel):
     holdings_count: int = 0
     asset_mix: list[BreakdownSliceDto] = Field(default_factory=list)
     market_cap_mix: list[BreakdownSliceDto] = Field(default_factory=list)
+    market_cap_eligible_count: int = Field(
+        default=0,
+        description=(
+            "Holdings eligible for equity market-cap look-through (direct company shares and "
+            "look-through-eligible ETFs/mutual funds, excluding gold, debt, unknown funds, "
+            "REITs/InvITs and bonds)."
+        ),
+    )
+    market_cap_unpriced_count: int = Field(
+        default=0,
+        description=(
+            "Subset of market_cap_eligible_count with no current price, so they cannot be "
+            "valued for equity market-cap mix yet."
+        ),
+    )
     sector_mix: list[BreakdownSliceDto] = Field(default_factory=list)
     top_holdings: list[OverviewHoldingDto] = Field(default_factory=list)
     top_gainers: list[OverviewHoldingDto] = Field(default_factory=list)
