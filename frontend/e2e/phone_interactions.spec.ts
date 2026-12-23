@@ -582,7 +582,7 @@ test("NPS holdings table and forms fit and pass axe in light and dark", async ({
   expect(failures, failures.join("\n")).toEqual([]);
 });
 
-test("open panels, dialogs, menus, popups and forms fit and pass axe", async ({ page }) => {
+test("open panels, dialogs, menus, popups and forms fit and pass axe", async ({ page, browser }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp(page, "/holdings");
@@ -670,10 +670,17 @@ test("open panels, dialogs, menus, popups and forms fit and pass axe", async ({ 
     await check(`import preview ${theme}`);
   };
 
-  const second = await page.context().newPage();
-  await second.setViewportSize({ width: 390, height: 844 });
-  await Promise.all([runTheme(page, "light"), runTheme(second, "dark")]);
-  await second.close();
+  // Tabs in one browser share the theme, so dark gets a session of its own.
+  const other = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    reducedMotion: "reduce",
+  });
+  try {
+    await signInWithCreateSession(server, other);
+    await Promise.all([runTheme(page, "light"), runTheme(await other.newPage(), "dark")]);
+  } finally {
+    await other.close();
+  }
   expect(failures, failures.join("\n")).toEqual([]);
 });
 
