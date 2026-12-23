@@ -1,10 +1,10 @@
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
-import { Check, Palette } from "../ui/icons";
+import { Check, Palette, TriangleAlert } from "../ui/icons";
 import { useEffect, useId, useRef } from "react";
 import { setTheme, setThemeMode, useTheme } from "../../theme/store";
 import { MODES, THEMES, themeName, type ResolvedMode, type ThemeId } from "../../theme/themes";
-import { Button, Popover, SegmentedControl, cx, type ButtonVariant } from "../ui";
+import { Button, Callout, Popover, SegmentedControl, cx, type ButtonVariant } from "../ui";
 
 /**
  * A few pieces of the app in miniature, drawn with the theme's own values: its page, a card with a
@@ -58,10 +58,11 @@ let refocus = false;
 
 /** Light or dark, then the theme. Every choice takes effect at once and is saved on this device. */
 export function ThemePicker({ columns = "two" }: { columns?: "two" | "wide" }) {
-  const { theme, mode, resolved } = useTheme();
+  const { theme, mode, resolved, failed } = useTheme();
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (failed) refocus = false;
     if (!refocus) return;
     // After the popover's own focus move, which happens a frame after it mounts.
     const timer = window.setTimeout(() => {
@@ -69,9 +70,9 @@ export function ThemePicker({ columns = "two" }: { columns?: "two" | "wide" }) {
       list.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus();
     }, 60);
     return () => window.clearTimeout(timer);
-  }, [theme]);
+  }, [theme, failed]);
   return (
-    <div className="space-y-3">
+    <div className="flex flex-col gap-3">
       <SegmentedControl
         label="Light or dark"
         size="sm"
@@ -80,6 +81,21 @@ export function ThemePicker({ columns = "two" }: { columns?: "two" | "wide" }) {
         items={MODES}
         fill
       />
+      {/* Always here, so a screen reader hears the message when it arrives. */}
+      <div role="status" className="contents">
+        {failed && (
+          <Callout
+            tone="warning"
+            action={
+              <Button size="sm" onClick={() => setTheme(failed)}>
+                Try again
+              </Button>
+            }
+          >
+            {themeName(failed)} couldn't be loaded. Still using {themeName(theme)}.
+          </Callout>
+        )}
+      </div>
       <RadioGroup
         ref={list}
         aria-label="Theme"
@@ -125,19 +141,21 @@ export function ThemePicker({ columns = "two" }: { columns?: "two" | "wide" }) {
 
 /** The button that opens the picker, for the top bar and the sign-in screen. */
 export function ThemeMenu({ variant = "ghost", className }: { variant?: ButtonVariant; className?: string }) {
-  const { theme, mode } = useTheme();
+  const { theme, mode, failed } = useTheme();
+  const problem = failed && `${themeName(failed)} couldn't be loaded`;
   return (
     <Popover
       title="Theme"
       align="end"
-      className="w-88!"
+      // Scrolls on a short screen; otherwise a message inside makes it too tall and it jumps aside.
+      className="w-88! max-h-[calc(100dvh-var(--spacing-header)-1rem)] overflow-y-auto"
       trigger={
         <Button
           variant={variant}
           size="sm"
-          icon={<Palette />}
-          title="Change the theme"
-          aria-label={`Theme: ${themeName(theme)}, ${mode}`}
+          icon={problem ? <TriangleAlert className="text-warning" /> : <Palette />}
+          title={problem || "Change the theme"}
+          aria-label={`Theme: ${themeName(theme)}, ${mode}${problem ? `. ${problem}` : ""}`}
           className={className}
         >
           <span className="hidden sm:inline">Theme</span>

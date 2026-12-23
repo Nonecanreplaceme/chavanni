@@ -100,7 +100,7 @@ The last four aren't recolours. Their buttons, fields, menus and dialogs are the
 - `systems/<name>/icons.tsx` gives the system's own icon for each icon we use. Import icons from `components/ui/icons`, never from a package.
 - `systems/<name>/app.css` covers what isn't a component: page titles, ledger tables, the side rail. It uses only that system's tokens.
 - The other files in those folders are copied by `scripts/vendor-systems.py`. Don't edit them by hand.
-- A kit loads only when its theme is chosen. If the download fails, the app falls back to our components in that theme's colours.
+- A kit loads only when its theme is chosen, from the same server as the rest of the app. If the download fails, the theme in use stays, and the Theme button and the picker say which one couldn't be loaded. If the saved theme fails when the app opens, the app uses Passbook and tries the saved one again on the next visit.
 
 ### Adding a theme
 

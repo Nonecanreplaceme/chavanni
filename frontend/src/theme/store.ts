@@ -19,6 +19,8 @@ export interface ThemeState {
   key: string;
   /** The theme's own components, for a theme that brings them; null when it uses ours. */
   kit: Kit | null;
+  /** A theme that was asked for and couldn't be downloaded. The theme before it stays in use. */
+  failed: ThemeId | null;
 }
 
 function read(key: string): string | null {
@@ -42,15 +44,16 @@ const asMode = (v: string | null): ThemeMode => (v === "light" || v === "dark" ?
 const darkQuery = () => window.matchMedia?.("(prefers-color-scheme: dark)");
 
 let state: ThemeState | null = null;
+let failed: ThemeId | null = null;
 const listeners = new Set<() => void>();
 
 function apply(theme: ThemeId, mode: ThemeMode) {
   const resolved: ResolvedMode = mode === "system" ? (darkQuery()?.matches ? "dark" : "light") : mode;
   const key = `${theme}-${resolved}`;
   const kit = kitFor(theme);
-  if (state && state.mode === mode && state.key === key && state.kit === kit) return;
+  if (state && state.mode === mode && state.key === key && state.kit === kit && state.failed === failed) return;
   const before = state?.kit;
-  state = { theme, mode, resolved, key, kit };
+  state = { theme, mode, resolved, key, kit, failed };
 
   // The page changes before React hears about it, so a chart that redraws reads the new colours.
   const root = document.documentElement;
@@ -66,37 +69,55 @@ function apply(theme: ThemeId, mode: ThemeMode) {
 }
 
 function current(): ThemeState {
-  if (!state) apply(asTheme(read(LOOK_KEY)), asMode(read(MODE_KEY)));
+  if (!state) {
+    const saved = asTheme(read(LOOK_KEY));
+    apply(saved === failed ? DEFAULT_THEME : saved, asMode(read(MODE_KEY)));
+  }
   return state!;
 }
 
 /*
  * A theme with its own components waits for them, so the page never shows half of one. The last
- * choice wins if someone tries several quickly. If the download fails, the theme still applies, in
- * its colours and type, on our components.
+ * choice wins if someone tries several quickly. If the download fails, the theme in use stays, and
+ * `failed` lets the picker say so.
  */
 let wanted: ThemeId | null = null;
 let wantedMode: ThemeMode = "system";
-function show(theme: ThemeId, mode: ThemeMode) {
+function show(theme: ThemeId, mode: ThemeMode, onShown?: () => void) {
   wanted = theme;
   wantedMode = mode;
-  if (!needsKit(theme)) return apply(theme, mode);
-  void loadKit(theme)
-    .catch(() => {})
-    .then(() => wanted === theme && apply(theme, wantedMode));
+  const settle = (ok: boolean) => {
+    if (wanted !== theme) return;
+    failed = ok ? null : theme;
+    apply(ok ? theme : current().theme, wantedMode);
+    if (ok) onShown?.();
+  };
+  if (!needsKit(theme)) return settle(true);
+  void loadKit(theme).then(
+    () => settle(true),
+    () => settle(false),
+  );
 }
 
 /**
  * Fetches the saved theme's components. main.tsx waits for this before the first render, but not for
  * long: on a slow connection the page opens on our components and changes over when they arrive.
+ * If they can't be fetched, the page uses the default theme. The saved choice is kept, so the next
+ * visit tries again.
  */
 export async function prepareTheme(): Promise<void> {
   const theme = asTheme(read(LOOK_KEY));
-  const arrived = loadKit(theme)
-    .catch(() => {})
-    .then(() => {
+  const arrived = loadKit(theme).then(
+    () => {
       if (state?.theme === theme) apply(theme, state.mode);
-    });
+    },
+    () => {
+      // Someone may have picked another theme while this one was still on its way.
+      if (state && state.theme !== theme) return;
+      failed = theme;
+      if (state) apply(DEFAULT_THEME, state.mode);
+    },
+  );
   await Promise.race([arrived, new Promise((done) => setTimeout(done, 1500))]);
 }
 
@@ -122,9 +143,9 @@ function subscribe(tell: () => void) {
   };
 }
 
+/** Saved once it's showing, so a theme that can't be downloaded doesn't replace the one that works. */
 export function setTheme(theme: ThemeId) {
-  save(LOOK_KEY, theme);
-  show(theme, current().mode);
+  show(theme, current().mode, () => save(LOOK_KEY, theme));
 }
 
 export function setThemeMode(mode: ThemeMode) {
