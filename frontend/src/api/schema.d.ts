@@ -4514,6 +4514,12 @@ export interface components {
         DeletedFilesResponse: {
             /** Deleted */
             deleted: number;
+            /**
+             * Kept
+             * @description Files of the same kind still there: not Chavanni's, in use, or not deletable.
+             * @default 0
+             */
+            kept: number;
         };
         /**
          * DepositoryGroupDto

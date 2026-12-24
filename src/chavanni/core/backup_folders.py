@@ -41,6 +41,8 @@ COPY_META_SUFFIX = ".chavanni-copy.json"
 COPY_META_FORMAT = 1
 SECOND_DAILY_RE = re.compile(r"^chavanni-(\d{4}-\d{2}-\d{2})(?:-\d+)?\.db$")
 SECOND_MONTHLY_RE = re.compile(r"^chavanni-(\d{4}-\d{2})(?:-\d+)?\.db$")
+# A statement still being saved in imports/ (`statement_files.store_statement`).
+STATEMENT_TEMP_RE = re.compile(r"^\.[0-9a-f]{12}-[a-z0-9_]{8}$")
 ENCRYPTED_COPY_EXTENSION = ".chavanni-backup"
 ENCRYPTED_DAILY_RE = re.compile(r"^chavanni-(\d{4}-\d{2}-\d{2})(?:-\d+)?\.chavanni-backup$")
 ENCRYPTED_MONTHLY_RE = re.compile(r"^chavanni-(\d{4}-\d{2})(?:-\d+)?\.chavanni-backup$")
@@ -430,12 +432,17 @@ def prune_own_copies(
     pattern: re.Pattern[str],
     keep: int,
     install_id: str,
+    *,
+    check_kept: bool = True,
 ) -> list[Path]:
     """Remove old copies only when this app wrote them (matching metadata and content hash).
 
-    Only the copies about to be removed are read in full: the folder may be a cloud drive that has
-    to download each one.
+    A damaged copy does not count towards `keep`. With `check_kept=False` only the copies about to
+    be removed are read in full, so a cloud drive does not have to download the others every night.
+    Then a copy damaged without a change in size still counts, which can cost older copies but
+    never the one just written.
     """
+    counts = is_own_second_copy if check_kept else looks_own
     removed: list[Path] = []
     try:
         candidates = sorted(
@@ -445,7 +452,7 @@ def prune_own_copies(
                 if p.is_file()
                 and not p.is_symlink()
                 and pattern.match(p.name)
-                and looks_own(p, install_id)
+                and counts(p, install_id)
             ),
             key=lambda p: p.name,
             reverse=True,
@@ -453,7 +460,7 @@ def prune_own_copies(
     except OSError:
         return removed
     for old in candidates[keep:]:
-        if not is_own_second_copy(old, install_id):
+        if not check_kept and not is_own_second_copy(old, install_id):
             continue
         try:
             old.unlink()

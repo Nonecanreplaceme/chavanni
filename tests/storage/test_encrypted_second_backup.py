@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -345,6 +346,9 @@ def test_deleting_readable_copies_needs_a_good_encrypted_one_and_spares_other_fi
     changed = folder / next(n for n in plain if n.startswith("monthly/"))
     with changed.open("ab") as fh:
         fh.write(b"edited")
+    # A plain backup that was killed leaves a readable file, which is always Chavanni's.
+    unfinished = folder / "daily" / ".chavanni-2025-01-01.db.abc.tmp"
+    unfinished.write_bytes(b"SQLite format 3")
     encrypted = {n for n in _copies(folder) if n.endswith(".chavanni-backup")}
     assert home.status()["plain_copies"] is True
 
@@ -357,7 +361,7 @@ def test_deleting_readable_copies_needs_a_good_encrypted_one_and_spares_other_fi
         (folder / name).write_bytes(content)
 
     res = home.client.delete(PLAIN_COPIES)
-    assert (res.status_code, res.json()) == (200, {"deleted": 1})
+    assert (res.status_code, res.json()) == (200, {"deleted": 1, "kept": 2})
     assert _copies(folder) == encrypted | {
         "daily/chavanni-2020-01-01.db",
         changed.relative_to(folder).as_posix(),
@@ -410,14 +414,15 @@ def test_failed_and_killed_runs_leave_nothing_behind_and_the_last_good_copy(
     # A killed run cannot clean up after itself; the next day's run does. A fresh temporary file
     # may belong to a run that is still going, and other files are never touched.
     old = folder / "daily" / ".chavanni-2025-01-01.chavanni-backup.abc.tmp"
+    plain = folder / "daily" / ".chavanni-2024-12-31.db.abc.tmp"
     fresh = folder / "monthly" / ".chavanni-2025-01.chavanni-backup.def.tmp"
     other = folder / "daily" / ".someone-elses.tmp"
-    for path in (old, fresh, other):
+    for path in (old, plain, fresh, other):
         path.write_bytes(b"partial")
-    for path in (old, other):
+    for path in (old, plain, other):
         os.utime(path, (time.time() - 3 * 86400,) * 2)
     assert home.backup()["status"] == "ok"
-    assert not old.exists()
+    assert not old.exists() and not plain.exists()
     assert fresh.exists() and other.exists()
 
 
@@ -517,6 +522,84 @@ def test_nightly_backup_does_not_download_the_copies_it_keeps(
     # Only the new copy, and the one that is checked before it is removed.
     assert set(reads) == {f"chavanni-2025-01-0{d}.chavanni-backup" for d in (1, 8)}
     assert not (folder / "daily" / "chavanni-2025-01-01.chavanni-backup").exists()
+
+
+def test_damaged_unencrypted_copies_do_not_push_out_good_ones(
+    home: Install, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    today = date(2025, 1, 1)
+    monkeypatch.setattr(jobs, "today_ist", lambda: today)
+    for day in range(1, 15):
+        today = date(2025, 1, day)
+        home.backup()
+    good, *newer = sorted((folder / "daily").glob("*.db"))
+    for path in newer:
+        content = path.read_bytes()
+        path.write_bytes(content[:-1] + bytes([content[-1] ^ 1]))
+    today = date(2025, 1, 15)
+    assert home.backup()["status"] == "ok"
+    assert good.exists()
+
+
+def test_a_good_encrypted_copy_is_not_remembered_as_damaged(
+    home: Install, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home.encrypt()
+    home.backup()
+    write_metadata = backup_encryption.write_second_copy_metadata
+
+    def settings_opened_first(*args, **kwargs) -> None:
+        home.status()
+        write_metadata(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backup_encryption, "write_second_copy_metadata", settings_opened_first)
+        second = home.backup()  # on the same day, so it replaces the first copy
+    assert home.status()["file"] == second["file"]
+
+    def unplugged(_path: Path) -> str:
+        raise OSError("read error")
+
+    os.utime(folder / "daily" / second["file"])  # so that it is checked again
+    with monkeypatch.context() as patch:
+        patch.setattr(backup_folders, "file_sha256", unplugged)
+        assert home.status()["file"] != second["file"]
+    assert home.status()["file"] == second["file"]
+
+
+def test_importing_during_a_backup_does_not_stop_it(
+    home: Install, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home.encrypt()
+    name = hashlib.sha256(b"a statement").hexdigest()
+    unfinished = home.cfg.imports_dir / f".{name[:12]}-abcd_123"
+    unfinished.write_bytes(b"a statement")
+    copy_database = fb._database_bytes
+
+    def import_finishes(conn) -> bytes:
+        unfinished.rename(home.cfg.imports_dir / name)
+        return copy_database(conn)
+
+    monkeypatch.setattr(fb, "_database_bytes", import_finishes)
+    assert home.backup()["status"] == "ok"
+
+
+@pytest.mark.parametrize("answer", ["enter", "turn off"])
+def test_settings_stop_asking_once_the_passphrase_question_is_answered(
+    home: Install, folder: Path, answer: str
+) -> None:
+    home.encrypt()
+    home.backup()
+    (home.cfg.config_dir / "master.key").unlink()
+    assert home.backup()["status"] == "failed"
+    assert "passphrase again" in home.status()["error"]
+    if answer == "enter":
+        home.encrypt()
+    else:
+        assert home.client.delete(ENCRYPTION).status_code == 200
+    status = home.status()
+    assert (status["status"], status["error"]) == ("ok", None)
+    assert "backup_second_failed" not in home.health_codes()
 
 
 def test_a_damaged_encrypted_copy_is_not_shown_as_the_last_good_one(

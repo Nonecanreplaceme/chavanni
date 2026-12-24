@@ -91,7 +91,10 @@ export const SecondBackupEncryption: React.FC<SecondBackupEncryptionProps> = ({
       const res = await apiJson<DeletedFilesResponse>("/api/settings/second-backup/plain-copies", {
         method: "DELETE",
       });
-      return `Deleted ${res.deleted} unencrypted ${res.deleted === 1 ? "copy" : "copies"}.`;
+      const done = `Deleted ${res.deleted} unencrypted ${res.deleted === 1 ? "copy" : "copies"}.`;
+      const kept = res.kept ?? 0;
+      if (kept === 0) return done;
+      return `${done} Readable files still there: ${kept}. Chavanni did not write them, they were changed, or they could not be deleted. Check the .db files in the daily and monthly subfolders.`;
     });
 
   const openDialog = (which: "turn-off" | "delete-plain") => {
@@ -209,7 +212,7 @@ export const SecondBackupEncryption: React.FC<SecondBackupEncryptionProps> = ({
 
       {status.encrypted && status.available && !status.latest_encrypted && !mustEnter && (
         <p className="text-[12px] leading-relaxed">
-          There is no encrypted copy yet. The next backup makes one, or use Run backup now above.
+          The next backup makes an encrypted copy, or use Run backup now above.
         </p>
       )}
 
@@ -218,7 +221,7 @@ export const SecondBackupEncryption: React.FC<SecondBackupEncryptionProps> = ({
           <p>
             Older copies in this folder are not encrypted.
             {!status.latest_encrypted &&
-              " You can delete them once there is an encrypted copy."}
+              " You can delete them after the next backup."}
           </p>
           {status.latest_encrypted && !mustEnter && (
             <button

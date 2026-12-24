@@ -75,7 +75,10 @@ PASSPHRASE_SECRET = "backup_encryption.passphrase"
 # are kept than of the plain database copies.
 ENCRYPTED_DAILY_KEEP = 7
 ENCRYPTED_MONTHLY_KEEP = 3
-_TEMP_RE = re.compile(
+_PLAIN_TEMP_RE = re.compile(
+    r"^\.chavanni-\d{4}-\d{2}(-\d{2})?(-\d+)?\.db\..+\.tmp(-wal|-shm|-journal)?$"
+)
+_ENCRYPTED_TEMP_RE = re.compile(
     r"^\.chavanni-\d{4}-\d{2}(-\d{2})?(-\d+)?" + re.escape(ENCRYPTED_COPY_EXTENSION) + r"\..+\.tmp$"
 )
 _TEMP_MAX_AGE_SECONDS = 24 * 60 * 60
@@ -195,12 +198,12 @@ def disable_encryption(conn: sqlite3.Connection, config: Config) -> None:
 
 
 def _remove_old_temp_files(directory: Path) -> None:
-    """Remove unfinished encrypted copies left by a backup that was killed."""
+    """Remove unfinished copies, readable or encrypted, left by a backup that was killed."""
     limit = time.time() - _TEMP_MAX_AGE_SECONDS
     for path in directory.iterdir():
         try:
             if (
-                _TEMP_RE.match(path.name)
+                (_ENCRYPTED_TEMP_RE.match(path.name) or _PLAIN_TEMP_RE.match(path.name))
                 and path.is_file()
                 and not path.is_symlink()
                 and path.stat().st_mtime < limit
@@ -276,8 +279,12 @@ def write_encrypted_copies(
         write_second_copy_metadata(
             monthly, install_id, "monthly", month, encryption_id=state.encryption_id
         )
-    prune_own_copies(daily_dir, ENCRYPTED_DAILY_RE, ENCRYPTED_DAILY_KEEP, install_id)
-    prune_own_copies(monthly_dir, ENCRYPTED_MONTHLY_RE, ENCRYPTED_MONTHLY_KEEP, install_id)
+    prune_own_copies(
+        daily_dir, ENCRYPTED_DAILY_RE, ENCRYPTED_DAILY_KEEP, install_id, check_kept=False
+    )
+    prune_own_copies(
+        monthly_dir, ENCRYPTED_MONTHLY_RE, ENCRYPTED_MONTHLY_KEEP, install_id, check_kept=False
+    )
     return daily, monthly
 
 
@@ -302,8 +309,24 @@ def has_plain_copies(folder: Path, config: Config) -> bool:
     return bool(_own_copies(folder, installation_id(config), SECOND_DAILY_RE, SECOND_MONTHLY_RE))
 
 
-def delete_plain_copies(conn: sqlite3.Connection, config: Config) -> int:
-    """Delete this installation's unencrypted copies, once a good encrypted one is in the folder."""
+def _readable_files(folder: Path) -> list[Path]:
+    """Every file named like an unencrypted copy, finished or not, whoever wrote it."""
+    patterns = (SECOND_DAILY_RE, SECOND_MONTHLY_RE, _PLAIN_TEMP_RE)
+    return [
+        path
+        for kind in ("daily", "monthly")
+        if (folder / kind).is_dir()
+        for path in sorted((folder / kind).iterdir())
+        if any(p.match(path.name) for p in patterns) and path.is_file() and not path.is_symlink()
+    ]
+
+
+def delete_plain_copies(conn: sqlite3.Connection, config: Config) -> tuple[int, int]:
+    """Delete this installation's unencrypted copies, once a good encrypted one is in the folder.
+
+    Returns how many copies were deleted, and how many readable files are still there because they
+    could not be deleted or are not known to be Chavanni's.
+    """
     folder = _require_folder(conn, config)
     install_id = installation_id(config)
     with no_backup_running(config):
@@ -324,7 +347,17 @@ def delete_plain_copies(conn: sqlite3.Connection, config: Config) -> int:
             # A file changed since Chavanni wrote it is not ours to delete.
             if not is_own_second_copy(path, install_id):
                 continue
-            path.unlink()
-            copy_meta_path(path).unlink(missing_ok=True)
-            deleted += 1
-        return deleted
+            try:
+                path.unlink()
+                deleted += 1
+                copy_meta_path(path).unlink(missing_ok=True)
+            except OSError:
+                continue
+        for path in _readable_files(folder):
+            # No backup is running, so an unfinished copy is left over from one that was killed.
+            if _PLAIN_TEMP_RE.match(path.name):
+                try:
+                    path.unlink()
+                except OSError:
+                    continue
+        return deleted, len(_readable_files(folder))

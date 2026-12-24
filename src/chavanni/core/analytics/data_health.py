@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from chavanni.core import backup_folders
 from chavanni.core.account_labels import account_label as format_account_label
 from chavanni.core.analytics.income import compute_income
 from chavanni.core.analytics.lookthrough import compute_look_through
@@ -37,7 +38,7 @@ from chavanni.core.backup_encryption import (
 )
 from chavanni.core.backup_folders import (
     ENCRYPTED_COPY_EXTENSION,
-    is_own_second_copy,
+    copy_meta_path,
     marker_problem,
     read_second_copy_metadata,
 )
@@ -652,22 +653,32 @@ def backup_state_stamp(conn: sqlite3.Connection, cfg: Config) -> bytes:
 
 
 def _backup_file_is_good(path: Path) -> bool:
-    """Whether restore would accept this file; cached by path, size and modified time."""
+    """Whether restore would accept this file; cached by path, size and modified time.
+
+    An encrypted copy is judged by its metadata file, which is written after the copy itself, so
+    that file's size and time are part of the key too.
+    """
+    encrypted = path.name.endswith(ENCRYPTED_COPY_EXTENSION)
     try:
         st = path.stat()
+        key: tuple[str | int, ...] = (str(path), st.st_size, st.st_mtime_ns)
+        if encrypted:
+            meta = copy_meta_path(path).stat()
+            key += (meta.st_size, meta.st_mtime_ns)
     except OSError:
         return False
-    key = (str(path), int(st.st_size), int(st.st_mtime_ns))
     with _BACKUP_CACHE_LOCK:
         cached = _BACKUP_CHECK_CACHE.get(key)
     if cached is not None:
         return cached
     try:
-        if path.name.endswith(ENCRYPTED_COPY_EXTENSION):
+        if encrypted:
             # It was decrypted and checked when it was written; the recorded hash shows it is
             # still that file, without needing the passphrase.
             info = read_second_copy_metadata(path)
-            ok = info is not None and is_own_second_copy(path, info["installation_id"])
+            if info is None or info.get("size") != st.st_size:
+                return False  # quick to see again, and it may be about to change
+            ok = backup_folders.file_sha256(path) == info["sha256"]
         else:
             restore_mod.check_backup_file(path)
             ok = True
@@ -764,6 +775,7 @@ def second_backup_status(
         WHERE job_name = 'backup' ORDER BY id DESC
         """
     ).fetchall()
+    last_run_failed = False
     for run_row in run_rows:
         try:
             summary = json.loads(run_row["summary"] or "{}")
@@ -779,7 +791,10 @@ def second_backup_status(
                 else None
             )
             out["last_attempt_status"] = second.get("status")
-            if second.get("status") == "failed":
+            # A passphrase entered since then, or encryption turned off, has settled that failure.
+            settled = bool(second.get("passphrase_needed")) and encryption.problem is None
+            last_run_failed = second.get("status") == "failed" and not settled
+            if last_run_failed:
                 out["error"] = redact_text(
                     str(second.get("error") or "The second backup folder could not be written.")
                 )
@@ -822,7 +837,7 @@ def second_backup_status(
     if encryption.problem is not None:
         out["status"] = "failed"
         out["error"] = encryption.problem
-    elif out["last_attempt_status"] == "failed":
+    elif last_run_failed:
         out["status"] = "failed"
         if not out["error"]:
             out["error"] = "The last backup run could not write to the second backup folder."

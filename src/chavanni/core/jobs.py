@@ -101,6 +101,7 @@ def backup_database(conn: sqlite3.Connection, config: Config) -> dict[str, objec
             "error": None,
             **previous,
         }
+        encryption = None
         try:
             data_root = config.data_dir.resolve()
             resolved = folder.resolve()
@@ -166,6 +167,8 @@ def backup_database(conn: sqlite3.Connection, config: Config) -> dict[str, objec
                 "path": str(folder),
                 "status": "failed",
                 "error": message,
+                # Lets Settings drop this message once the passphrase is entered.
+                "passphrase_needed": encryption is not None and encryption.problem is not None,
                 **previous,
             }
             log.warning("Second backup folder %s failed: %s", folder, message)

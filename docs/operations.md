@@ -170,7 +170,7 @@ Set a passphrase under **Second backup folder** in Settings, especially for a cl
 
 - **Save the passphrase somewhere other than this computer.** Without it nobody can open the copies. If you are not sure you have it right, set it again: later copies use the new one, earlier copies keep the old one. To test a copy, restore it into empty folders: `CHAVANNI_DATA_DIR=/tmp/test-data CHAVANNI_CONFIG_DIR=/tmp/test-config uv run chavanni restore <file>`, then delete them.
 - The app keeps the passphrase in its encrypted secrets so that scheduled backups can run. If it can't be read, for example after restoring an older database, backups to this folder **stop and ask for it** instead of writing readable copies. The local backup still runs.
-- Unencrypted copies already in the folder stay until you choose **Delete unencrypted copies**, which is offered once a good encrypted copy exists. A cloud drive may keep deleted files in its trash.
+- Unencrypted copies already in the folder stay until you choose **Delete unencrypted copies**, which is offered once a good encrypted copy exists. It also removes unfinished copies left by a backup that was killed, and says if readable files are still there because Chavanni did not write them, they were changed, or they could not be deleted. A cloud drive may keep deleted files in its trash.
 - Each daily copy is a new full file, so a cloud drive uploads all of it every day. Settings shows its size. Uploading a file to restore it in Settings is limited to 512 MB; use `chavanni restore` for a larger one.
 - Versions of Chavanni without this feature refuse the folder while encryption is on.
 - Two computers must not back up to the same folder. After moving to a new computer, stop using the old one or give it another folder.

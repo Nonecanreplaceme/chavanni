@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
 import { SecondBackupEncryption } from "./SecondBackupEncryption";
@@ -80,5 +80,19 @@ describe("SecondBackupEncryption", () => {
       <SecondBackupEncryption status={status({ ...on, latest_encrypted: true })} onChanged={vi.fn()} />
     );
     expect(screen.getByRole("button", { name: "Delete unencrypted copies" })).toBeTruthy();
+  });
+
+  it("says how many readable files are left after deleting", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ deleted: 3, kept: 2 }))));
+    render(
+      <SecondBackupEncryption
+        status={status({ encrypted: true, plain_copies: true, latest_encrypted: true })}
+        onChanged={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete unencrypted copies" }));
+    const dialog = within(screen.getByRole("alertdialog"));
+    fireEvent.click(dialog.getByRole("button", { name: /Delete/ }));
+    expect((await screen.findByRole("status")).textContent).toMatch(/still there: 2/);
   });
 });

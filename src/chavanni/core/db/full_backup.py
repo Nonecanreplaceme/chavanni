@@ -33,7 +33,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-from chavanni.core.backup_folders import write_second_copy_metadata
+from chavanni.core.backup_folders import STATEMENT_TEMP_RE, write_second_copy_metadata
 from chavanni.core.config import Config, ConfigError, validate_config_toml_bytes
 from chavanni.core.db.atomic_restore import (
     StateToInstall,
@@ -353,6 +353,8 @@ def _list_imports(config: Config) -> list[tuple[str, Path]]:
                     "link (or move it outside imports/) and try again."
                 )
         for fname in filenames:
+            if base == root and STATEMENT_TEMP_RE.match(fname):
+                continue  # an import is still writing it, and will rename it
             p = base / fname
             if p.is_symlink():
                 raise BackupError(

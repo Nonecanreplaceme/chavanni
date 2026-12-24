@@ -101,7 +101,11 @@ from chavanni.core.settings import (
     set_mcp_token_auto_apply,
     token_is_expiring_soon,
 )
-from chavanni.core.statement_files import count_resolved_inbox_files, delete_saved_statements
+from chavanni.core.statement_files import (
+    count_resolved_inbox_files,
+    delete_saved_statements,
+    saved_files,
+)
 from chavanni.web.auth import (
     LOCAL_START_HOST,
     list_sessions,
@@ -189,12 +193,10 @@ def get_settings_summary(request: Request, conn: DbDep) -> SettingsSummaryRespon
     db_size = cfg.db_path.stat().st_size if cfg.db_path.exists() else 0
 
     backups = [BackupFileDto(**b) for b in list_backup_files(cfg)]
-    raw_files: list[Path] = []
-    if cfg.imports_dir.is_dir():
-        try:
-            raw_files = [p for p in cfg.imports_dir.iterdir() if p.is_file() and not p.is_symlink()]
-        except OSError:
-            raw_files = []
+    try:
+        raw_files = saved_files(cfg)
+    except OSError:
+        raw_files = []
     raw_size = 0
     for raw_file in raw_files:
         try:
@@ -946,7 +948,8 @@ def delete_second_backup_plain_copies(request: Request, conn: DbDep) -> DeletedF
     cfg = get_config(request)
     require_full_session(request, conn, cfg)
     with _backup_errors():
-        return DeletedFilesResponse(deleted=delete_plain_copies(conn, cfg))
+        deleted, kept = delete_plain_copies(conn, cfg)
+        return DeletedFilesResponse(deleted=deleted, kept=kept)
 
 
 @router.delete("/api/settings/statements", response_model=DeletedFilesResponse, tags=["settings"])
@@ -957,7 +960,8 @@ def delete_statements(request: Request, conn: DbDep) -> DeletedFilesResponse:
     if cfg.sample_mode:
         raise HTTPException(status_code=400, detail="Not available with sample data.")
     with _backup_errors():
-        return DeletedFilesResponse(deleted=delete_saved_statements(conn, cfg))
+        deleted, kept = delete_saved_statements(conn, cfg)
+        return DeletedFilesResponse(deleted=deleted, kept=kept)
 
 
 @router.post("/api/backup/full", tags=["settings"])

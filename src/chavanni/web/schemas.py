@@ -3842,6 +3842,10 @@ class SettingsSummaryResponse(BaseModel):
 
 class DeletedFilesResponse(BaseModel):
     deleted: int
+    kept: int = Field(
+        default=0,
+        description="Files of the same kind still there: not Chavanni's, in use, or not deletable.",
+    )
 
 
 class PreferencesUpdateRequest(BaseModel):

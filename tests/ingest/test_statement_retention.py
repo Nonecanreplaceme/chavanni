@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import time
 from contextlib import closing
 from pathlib import Path
@@ -223,8 +224,13 @@ def test_deleting_saved_statements_removes_only_those(env) -> None:
 
     notes = cfg.imports_dir / "notes.txt"
     notes.write_bytes(b"the user's own file")
-    changed = cfg.imports_dir / ("b" * 64)
-    changed.write_bytes(b"not what its name says")
+    # Left by an import that was killed; the second may belong to one that is still going.
+    (cfg.imports_dir / ("b" * 64)).write_bytes(b"cut off")
+    unfinished = cfg.imports_dir / ".0123456789ab-abcd_123"
+    unfinished.write_bytes(b"part of a statement")
+    os.utime(unfinished, (time.time() - 3600,) * 2)
+    in_use = cfg.imports_dir / ".ba9876543210-abcd_123"
+    in_use.write_bytes(b"part of a statement")
     outside = cfg.data_dir / "outside.pdf"
     outside.write_bytes(b"linked")
     link = cfg.imports_dir / hashlib.sha256(b"linked").hexdigest()
@@ -235,16 +241,36 @@ def test_deleting_saved_statements_removes_only_those(env) -> None:
 
     assert client.get("/api/settings/summary").json()["resolved_inbox_files_count"] == 1
     res = client.delete("/api/settings/statements", headers={"Origin": "http://testserver"})
-    assert (res.status_code, res.json()) == (200, {"deleted": 3})
-    assert _saved(env) == {"notes.txt", "b" * 64, link.name}
+    assert (res.status_code, res.json()) == (200, {"deleted": 5, "kept": 2})
+    assert _saved(env) == {"notes.txt", in_use.name, link.name}
     assert outside.exists()
     assert _units(env) == 150
-    assert client.get("/api/settings/summary").json()["resolved_inbox_files_count"] == 0
+    summary = client.get("/api/settings/summary").json()
+    assert (summary["resolved_inbox_files_count"], summary["raw_statements_count"]) == (0, 2)
 
     # The waiting item keeps its file; the approved one's bytes are gone from later backups too.
     stored = conn.execute("SELECT content_blob FROM review_item_files").fetchall()
     assert [bytes(r[0]) for r in stored] == [waiting]
     assert not _disk_has(env, content[200:400])
+
+
+def test_deleting_statements_does_not_claim_success_when_the_folder_cannot_be_read(
+    env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg, client = env["cfg"], env["client"]
+    saved = _saved(env)
+    listing = Path.iterdir
+
+    def unreadable(path: Path):
+        if path == cfg.imports_dir:
+            raise PermissionError(13, "Permission denied")
+        return listing(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "iterdir", unreadable)
+        res = client.delete("/api/settings/statements", headers={"Origin": "http://testserver"})
+    assert res.status_code == 400
+    assert saved and _saved(env) == saved
 
 
 def test_choice_stays_on_this_computer(env, tmp_path: Path) -> None:

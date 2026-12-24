@@ -5,6 +5,7 @@ import { apiJson } from "../../lib/api";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 type SettingsSummaryResponse = components["schemas"]["SettingsSummaryResponse"];
+type DeletedFilesResponse = components["schemas"]["DeletedFilesResponse"];
 type PreferencesUpdateResponse = components["schemas"]["PreferencesUpdateResponse"];
 
 export interface StatementFilesCardProps {
@@ -53,9 +54,13 @@ export const StatementFilesCard: React.FC<StatementFilesCardProps> = ({
 
   const deleteAll = () =>
     run(async () => {
-      await apiJson("/api/settings/statements", { method: "DELETE" });
+      const res = await apiJson<DeletedFilesResponse>("/api/settings/statements", {
+        method: "DELETE",
+      });
       await onChanged();
-      return "Saved statements deleted.";
+      const kept = res.kept ?? 0;
+      if (kept === 0) return "Saved statements deleted.";
+      return `Deleted ${res.deleted} saved ${res.deleted === 1 ? "statement" : "statements"}. Files still in the folder: ${kept}. Chavanni did not save them, an import is using them, or they could not be deleted.`;
     });
 
   return (
@@ -70,8 +75,9 @@ export const StatementFilesCard: React.FC<StatementFilesCardProps> = ({
           <span className="font-mono-code text-[var(--cv-ink)] break-all">
             {summary?.imports_path || "imports/"}
           </span>
-          , readable only by your user account. {count} file{count === 1 ? "" : "s"} saved,{" "}
-          {((summary?.raw_statements_size_bytes ?? 0) / 1024).toFixed(1)} KB. They stay until you
+          , readable only by your user account. {summary ? count : "—"}{" "}
+          {summary && count === 1 ? "file" : "files"} saved,{" "}
+          {summary ? ((summary.raw_statements_size_bytes ?? 0) / 1024).toFixed(1) : "—"} KB. They stay until you
           delete them.
         </p>
       </div>
