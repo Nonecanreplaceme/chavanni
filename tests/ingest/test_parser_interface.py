@@ -47,7 +47,7 @@ def test_odd_files_keep_their_parser_choice_and_errors() -> None:
     assert detect(b"%PDF-1.4", "x.dat", "cas_cams").parser == "cas_pdf"
     assert detect(b"%PDF-1.4", "x.dat", "cas_mfcentral").parser == "cas_pdf"
     assert detect(b"x", "x.csv", "cdsl_csv").parser == "cdsl_csv"
-    with pytest.raises(IngestionError, match=r"Unsupported source_kind 'nope'\."):
+    with pytest.raises(IngestionError, match=r"Unsupported source_kind 'nope'"):
         detect(b"x", "x.csv", "nope")
     with pytest.raises(IngestionError, match="Unrecognized file format for 'x.dat'"):
         detect(b"x", "x.dat", None)

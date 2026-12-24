@@ -31,7 +31,7 @@ from typing import Any
 from chavanni.core.clock import now_ist
 from chavanni.core.config import Config, ConfigError, validate_config_toml_bytes
 from chavanni.core.db.backup import BackupError, fsync_dir, integrity_problems, write_checked_backup
-from chavanni.core.db.connect import SCHEMA_VERSION
+from chavanni.core.db.connect import SCHEMA_VERSION, read_schema_version
 from chavanni.core.db.migrate import MigrationError, migrate
 from chavanni.core.db.restore import (
     LOCK_FILENAME,
@@ -117,7 +117,7 @@ def validate_db_bytes(db_bytes: bytes, label: str) -> tuple[int, int]:
             conn.deserialize(memory_bytes)
             del memory_bytes
             problems = integrity_problems(conn)
-            version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+            version = read_schema_version(conn)
             tables = {
                 str(r[0])
                 for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -868,7 +868,7 @@ def install_state_atomically(
             conn = sqlite3.connect(str(config.db_path))
             try:
                 problems = integrity_problems(conn)
-                restored_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+                restored_version = read_schema_version(conn)
             finally:
                 conn.close()
         except sqlite3.DatabaseError as exc:

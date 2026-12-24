@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import errno
 import getpass
 import json
 import logging
@@ -59,6 +58,7 @@ from chavanni.core.db.restore import (
 )
 from chavanni.core.feeds import immediate as import_prices
 from chavanni.core.ingest.models import CommitBlockedError, IngestionError
+from chavanni.core.ingest.parsers.interface import SOURCE_KINDS
 from chavanni.core.ingest.pipeline import commit_import, preview_import_with_auto_unlock
 from chavanni.core.ingest.pipeline.common import commit_blockers
 from chavanni.core.jobs import (
@@ -69,7 +69,12 @@ from chavanni.core.jobs import (
     run_job,
 )
 from chavanni.core.log_redaction import redact_text, redact_text_keep_example, uvicorn_log_config
-from chavanni.core.permissions import harden_permissions, plain_error, restrict_process_umask
+from chavanni.core.permissions import (
+    harden_permissions,
+    known_problem,
+    plain_error,
+    restrict_process_umask,
+)
 from chavanni.core.scheduler import run_scheduler_loop
 from chavanni.core.secrets import list_secret_names, mask_pan, set_secret
 from chavanni.core.seed_demo import seed_demo_data
@@ -120,6 +125,16 @@ def _poll_seconds(value: str) -> float:
     return seconds
 
 
+def _plugin_timeout(value: str) -> float:
+    try:
+        seconds = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a number of seconds") from exc
+    if not 0 < seconds <= 30:
+        raise argparse.ArgumentTypeError("must be more than 0 and at most 30 seconds")
+    return seconds
+
+
 def _positive_fd(value: str) -> int:
     try:
         fd = int(value)
@@ -133,10 +148,11 @@ def _positive_fd(value: str) -> int:
 def main(argv: list[str] | None = None) -> None:
     try:
         _main(argv)
-    except OSError as exc:
-        if not exc.filename or exc.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+    except (OSError, sqlite3.Error) as exc:
+        problem = known_problem(exc)
+        if problem is None:
             raise
-        print(f"Error: {plain_error(exc)}", file=sys.stderr)
+        print(f"Error: {problem}", file=sys.stderr)
         raise SystemExit(1) from exc
 
 
@@ -153,7 +169,9 @@ def _main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Use the sample data set instead of the real installation (where supported)",
     )
-    sub = parser.add_subparsers(dest="command", required=True)
+    parser.add_argument("--version", action="version", version=f"chavanni {__version__}")
+    # A metavar keeps `desktop-helper`, which only the desktop app runs, out of the usage line.
+    sub = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
 
     p_migrate = sub.add_parser("migrate", help="Apply SQLite schema migrations and enable WAL mode")
     p_migrate.add_argument(
@@ -199,7 +217,7 @@ def _main(argv: list[str] | None = None) -> None:
         help=argparse.SUPPRESS,
     )
 
-    p_dh = sub.add_parser("desktop-helper", help=argparse.SUPPRESS)
+    p_dh = sub.add_parser("desktop-helper")
     dh_sub = p_dh.add_subparsers(dest="helper_cmd", required=True)
     dh_sub.add_parser("paths", help=argparse.SUPPRESS)
     dh_sub.add_parser("backup", help=argparse.SUPPRESS)
@@ -287,7 +305,14 @@ def _main(argv: list[str] | None = None) -> None:
 
     p_imp = sub.add_parser("import", help="Preview or commit a statement file")
     p_imp.add_argument("file", type=Path)
-    p_imp.add_argument("--source", default=None)
+    p_imp.add_argument(
+        "--source",
+        default=None,
+        help=(
+            "What the file is, if Chavanni reads it as something else: "
+            f"{', '.join(SOURCE_KINDS)}"
+        ),
+    )
     p_imp.add_argument("--password", default=None)
     p_imp.add_argument("--pan", default=None, help="PAN confirmation for unconfirmed accounts")
     p_imp.add_argument("--include-conflicts", action="store_true")
@@ -370,7 +395,7 @@ def _main(argv: list[str] | None = None) -> None:
     )
     p_ext_test.add_argument(
         "--timeout",
-        type=float,
+        type=_plugin_timeout,
         default=15.0,
         help="Wall-clock timeout in seconds (default 15, max 30)",
     )
@@ -592,7 +617,7 @@ def _main(argv: list[str] | None = None) -> None:
             _emit_start_error_if_needed(str(exc))
             print(f"Error: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
-        except OSError as exc:
+        except (OSError, sqlite3.Error) as exc:
             _emit_start_error_if_needed(plain_error(exc))
             raise
         remove_stopped_restore_folders(cfg)
@@ -1237,8 +1262,11 @@ def _run_command(
             elif args.tok_cmd == "pause":
                 try:
                     ok = pause_mcp_token(conn, args.token_id)
-                except (OverflowError, sqlite3.Error):
+                except OverflowError:
                     ok = False
+                except sqlite3.Error as exc:
+                    print(f"Error: The token was NOT paused. {plain_error(exc)}", file=sys.stderr)
+                    raise SystemExit(1) from exc
                 if ok:
                     print("Paused.")
                 else:
@@ -1247,8 +1275,11 @@ def _run_command(
             elif args.tok_cmd == "resume":
                 try:
                     ok = resume_mcp_token(conn, args.token_id)
-                except (OverflowError, sqlite3.Error):
+                except OverflowError:
                     ok = False
+                except sqlite3.Error as exc:
+                    print(f"Error: The token was NOT resumed. {plain_error(exc)}", file=sys.stderr)
+                    raise SystemExit(1) from exc
                 if ok:
                     print("Resumed.")
                 else:
@@ -1257,8 +1288,11 @@ def _run_command(
             elif args.tok_cmd == "revoke":
                 try:
                     ok = revoke_mcp_token(conn, args.token_id)
-                except (OverflowError, sqlite3.Error):
+                except OverflowError:
                     ok = False
+                except sqlite3.Error as exc:
+                    print(f"Error: The token was NOT revoked. {plain_error(exc)}", file=sys.stderr)
+                    raise SystemExit(1) from exc
                 if ok:
                     print("Revoked.")
                 else:
@@ -1449,7 +1483,7 @@ def _run_command(
             missing = commit_blockers(
                 prev, pan_confirmations=confs, depository_answers=dep_answers
             )
-            if missing:
+            if missing and not prev.already_imported:
                 print("Missing before commit:")
                 for point in missing:
                     print(redact_text_keep_example(f"  - {point}"))
@@ -1473,7 +1507,9 @@ def _run_command(
                 )
                 harden_permissions(cfg.imports_dir)
                 print(
-                    f"Committed import #{res.import_file_id}: "
+                    f"Already imported as #{res.import_file_id}. Nothing was added."
+                    if res.already_imported
+                    else f"Committed import #{res.import_file_id}: "
                     f"inserted={res.inserted_events}, snapshots={res.inserted_snapshots}"
                 )
                 skipped = sum(1 for d in prev.diff_events if d.status == "conflict")
@@ -1536,6 +1572,9 @@ def _run_command(
                 print("", file=sys.stderr)
             print("Error: No secret value was provided. Nothing was changed.", file=sys.stderr)
             raise SystemExit(1) from exc
+        if not val:
+            print("Error: The value is empty. Nothing was changed.", file=sys.stderr)
+            raise SystemExit(1)
         conn = connect_rw(cfg.db_path)
         try:
             try:

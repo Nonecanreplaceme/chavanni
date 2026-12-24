@@ -28,6 +28,7 @@ from typing import Any
 from chavanni.core.account_labels import account_label
 from chavanni.core.clock import today_ist
 from chavanni.core.db.connect import SCHEMA_VERSION, write_tx
+from chavanni.core.db.connect import schema_version as schema_version_of
 from chavanni.core.export_format import (
     ARCHIVE_FILES,
     EVENT_COLUMNS,
@@ -573,7 +574,7 @@ def _parse_manifest(zf: zipfile.ZipFile) -> tuple[int, str, str, int, int]:
     schema_text = row["schema_version"]
     if not schema_text.isascii() or not schema_text.lstrip("-").isdigit():
         raise IngestionError(f"The ledger archive manifest has an invalid schema_version '{schema_text}'.")
-    schema_version = int(schema_text)
+    schema_version = schema_version_of(int(schema_text))
     if schema_version > SCHEMA_VERSION:
         raise IngestionError(
             f"The ledger archive was written for schema version {schema_version}, which is newer "

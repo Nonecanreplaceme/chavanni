@@ -9,6 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from chavanni.core.db.connect import read_schema_version
 from chavanni.core.permissions import ensure_private_dir, private_database_files
 
 # How long a backup waits for another connection's lock before giving up. Python's
@@ -87,7 +88,7 @@ def write_checked_backup(src: sqlite3.Connection, dest: Path, *, busy_timeout: f
             problems = integrity_problems(dst)
             if problems:
                 raise BackupError(f"Backup integrity_check failed: {'; '.join(problems)}")
-            version = int(dst.execute("PRAGMA user_version").fetchone()[0])
+            version = read_schema_version(dst)
         finally:
             dst.close()
         with tmp.open("rb+") as fh:

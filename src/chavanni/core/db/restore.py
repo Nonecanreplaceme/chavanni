@@ -61,9 +61,13 @@ from chavanni.core.db.backup import (
     run_backup,
     write_checked_backup,
 )
-from chavanni.core.db.connect import SCHEMA_VERSION, connect_rw
+from chavanni.core.db.connect import SCHEMA_VERSION, connect_rw, read_schema_version
 from chavanni.core.db.migrate import MigrationError, migrate
-from chavanni.core.permissions import ensure_private_dir, open_private_lock_file
+from chavanni.core.permissions import (
+    ensure_private_dir,
+    open_private_lock_file,
+    primary_sqlite_code,
+)
 
 LOCK_FILENAME = "database.lock"
 RESTORE_MUTEX_FILENAME = "restore.lock"
@@ -275,7 +279,7 @@ def _inspect(staged: Path, source: Path) -> int:
         conn = sqlite3.connect(str(staged))
         try:
             problems = integrity_problems(conn)
-            version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+            version = read_schema_version(conn)
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         finally:
             conn.close()
@@ -469,10 +473,6 @@ def check_backup_file(source: Path) -> None:
         _inspect(staged, source)
 
 
-def _primary_code(exc: sqlite3.Error) -> int:
-    return int(getattr(exc, "sqlite_errorcode", 0) or 0) & 0xFF
-
-
 def _save_current(config: Config) -> tuple[Path | None, bool]:
     """Save the live database before it is replaced. Returns (where, checked).
 
@@ -503,7 +503,7 @@ def _save_current(config: Config) -> tuple[Path | None, bool]:
     except BackupError:
         pass  # The copy failed its integrity check: the live database is damaged.
     except sqlite3.DatabaseError as exc:
-        if _primary_code(exc) not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+        if primary_sqlite_code(exc) not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
             raise RestoreError(
                 f"Could not save the current database before restoring ({exc}). {_NOTHING_CHANGED}"
             ) from exc
@@ -591,7 +591,7 @@ def _install(staged: Path, live: Path, *, live_existed: bool, live_damaged: bool
     except (sqlite3.DatabaseError, BackupBusyError) as exc:
         busy = isinstance(exc, BackupBusyError) or (
             isinstance(exc, sqlite3.DatabaseError)
-            and _primary_code(exc) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+            and primary_sqlite_code(exc) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
         )
         hint = " Another program is holding a lock on the database." if busy else ""
         raise RestoreError(f"Could not write the backup into {live} ({exc}).{hint} {_NOTHING_CHANGED}") from exc
@@ -653,7 +653,7 @@ def restore_database(
         conn = connect_rw(live)
         try:
             problems = integrity_problems(conn)
-            restored_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+            restored_version = read_schema_version(conn)
         finally:
             conn.close()
         if problems:

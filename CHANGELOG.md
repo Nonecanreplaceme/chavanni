@@ -14,6 +14,8 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - Making and restoring encrypted full backups needs much less memory.
 
 ### Fixed
+- Data made with 0.1.0 or 0.2.0 can be upgraded and its backups restored. Before, Chavanni called it too new.
+- **Command line:** a busy database, a full disk or a read-only folder gives one clear line, and `mcp-token revoke` no longer says "not found" for a token that is still active. `chavanni --version` is new, and `chavanni import --source` lists what it accepts.
 - A PAN column in a mapped CSV or Excel file is no longer suggested as the account number.
 - Selling or moving every share after a consolidation such as 1:3 no longer leaves a sale of "0.0000" units without a cost.
 - The Tax page says which sales the estimate leaves out and which it counts unverified, and counts each sale once.

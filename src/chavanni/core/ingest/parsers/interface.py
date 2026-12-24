@@ -34,6 +34,20 @@ class Parser:
 
 PARSERS: list[Parser] = []
 
+# What `chavanni import --source` accepts: each is known to one parser's `detect`.
+SOURCE_KINDS = (
+    "cas_cams",
+    "cas_kfintech",
+    "cas_mfcentral",
+    "cas_nsdl",
+    "cas_cdsl",
+    "zerodha_tradebook",
+    "cdsl_dpc9",
+    "cdsl_csv",
+    "chavanni_csv",
+    "statement_v1",
+)
+
 
 def detect(raw_bytes: bytes, filename: str, source_kind: str | None = None) -> Detection:
     """Detect the parser for a file; keep the error messages of the old detect step."""
@@ -47,7 +61,9 @@ def detect(raw_bytes: bytes, filename: str, source_kind: str | None = None) -> D
             best = detection
     if best is None:
         if kind is not None:
-            raise IngestionError(f"Unsupported source_kind '{source_kind}'.")
+            raise IngestionError(
+                f"Unsupported source_kind '{source_kind}'. Use one of: {', '.join(SOURCE_KINDS)}."
+            )
         raise IngestionError(
             f"Unrecognized file format for '{filename}'. Supported: CAS PDF, Zerodha CSV/XLSX, "
             "CDSL DPC9/CSV, Chavanni CSV."
