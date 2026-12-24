@@ -19,9 +19,10 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,7 +38,7 @@ from chavanni.core.db.connect import SCHEMA_VERSION, connect_rw, write_tx
 from chavanni.core.db.migrate import inspect_database, migrate
 from chavanni.core.db.restore import DatabaseAccessLock
 from chavanni.core.log_redaction import uvicorn_log_config
-from chavanni.core.permissions import PRIVATE_FILE_MODE, ensure_private_dir
+from chavanni.core.permissions import PRIVATE_FILE_MODE, ensure_private_dir, plain_error
 from chavanni.web.app import create_app
 from chavanni.web.auth import (
     LOCAL_START_HOST,
@@ -64,6 +65,9 @@ from chavanni.web.runtime_state import (
 log = logging.getLogger(__name__)
 
 DEFAULT_START_PORT = 8765
+# When that is busy, the next ones are tried in order, so that the address which connected apps saved
+# is the same at the next start.
+_FALLBACK_START_PORTS = 9
 LAST_STARTED_VERSION_KEY = "_last_started_version"
 PRE_UPGRADE_DIRNAME = "pre-upgrade"
 _IPV6_UNAVAILABLE_ERRNOS = frozenset(
@@ -232,11 +236,25 @@ def check_frontend_built() -> Path:
     return index_path
 
 
+def _something_answers(port: int) -> bool:
+    """Whether a program already takes connections to this port on this computer.
+
+    macOS lets us bind 127.0.0.1 next to a program that listens on all addresses, and we would then
+    get the connections meant for it.
+    """
+    for host in ("127.0.0.1", "::1"):
+        with contextlib.suppress(OSError), socket.create_connection((host, port), timeout=0.2):
+            return True
+    return False
+
+
 def _try_bind_port(port: int) -> list[socket.socket] | None:
     """Bind `127.0.0.1:port` and `::1:port` (when IPv6 loopback is available).
 
     Returns bound+listening sockets, or None if the port is already occupied on either IPv4 or IPv6.
     """
+    if port != 0 and _something_answers(port):
+        return None
     v4 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         if os.name == "posix":
@@ -298,8 +316,9 @@ def bind_loopback_sockets(
     if sockets is not None:
         return DEFAULT_START_PORT, sockets, False
 
-    for _ in range(_EPHEMERAL_BIND_ATTEMPTS):
-        sockets = _try_bind_port(0)
+    next_ports = range(DEFAULT_START_PORT + 1, min(DEFAULT_START_PORT + _FALLBACK_START_PORTS, 65535) + 1)
+    for port in (*next_ports, *([0] * _EPHEMERAL_BIND_ATTEMPTS)):
+        sockets = _try_bind_port(port)
         if sockets is not None:
             actual_port = int(sockets[0].getsockname()[1])
             return actual_port, sockets, True
@@ -474,7 +493,8 @@ class _StartUvicornServer(uvicorn.Server):
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
         await super().startup(sockets=sockets)
-        if self.started:
+        # They may have quit in the meantime: don't open a page that is about to stop working.
+        if self.started and not self.should_exit:
             self._on_ready()
 
 
@@ -498,6 +518,24 @@ def _mint_and_open_browser(cfg: Config, *, instance_id: str, url: str) -> bool:
     return True
 
 
+@contextlib.contextmanager
+def _exit_cleanly_on_sigterm() -> Iterator[None]:
+    """Let `finally` blocks run when the desktop app stops us before the server handles signals."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def stop(_signum: int, _frame: object) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second one must not cut the clean-up short
+        raise SystemExit(0)
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 def run_start_command(
     cfg: Config,
     *,
@@ -511,17 +549,18 @@ def run_start_command(
     """Run `chavanni start` (or reopen an already-running local start instance)."""
     emitter = _StatusEmitter(status_fd)
     try:
-        return _run_start_command_inner(
-            cfg,
-            port=port,
-            log_file=log_file,
-            no_browser=no_browser,
-            reopen_only=reopen_only,
-            emitter=emitter,
-            held_db_lock=held_db_lock,
-        )
+        with _exit_cleanly_on_sigterm():
+            return _run_start_command_inner(
+                cfg,
+                port=port,
+                log_file=log_file,
+                no_browser=no_browser,
+                reopen_only=reopen_only,
+                emitter=emitter,
+                held_db_lock=held_db_lock,
+            )
     except Exception as exc:
-        emitter.emit({"event": "error", "message": str(exc)})
+        emitter.emit({"event": "error", "message": plain_error(exc)})
         raise
     finally:
         emitter.close()

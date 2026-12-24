@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import getpass
 import json
 import logging
@@ -66,7 +67,7 @@ from chavanni.core.jobs import (
     run_job,
 )
 from chavanni.core.log_redaction import redact_text, redact_text_keep_example, uvicorn_log_config
-from chavanni.core.permissions import harden_permissions, restrict_process_umask
+from chavanni.core.permissions import harden_permissions, plain_error, restrict_process_umask
 from chavanni.core.scheduler import run_scheduler_loop
 from chavanni.core.secrets import list_secret_names, mask_pan, set_secret
 from chavanni.core.seed_demo import seed_demo_data
@@ -128,6 +129,16 @@ def _positive_fd(value: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> None:
+    try:
+        _main(argv)
+    except OSError as exc:
+        if not exc.filename or exc.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+            raise
+        print(f"Error: {plain_error(exc)}", file=sys.stderr)
+        raise SystemExit(1) from exc
+
+
+def _main(argv: list[str] | None = None) -> None:
     # Everything this process creates (the raw statement `import` saves, WAL files, lock files) is
     # readable only by this user, whatever the shell's umask is.
     restrict_process_umask()
@@ -407,6 +418,9 @@ def main(argv: list[str] | None = None) -> None:
         _emit_start_error_if_needed(str(exc))
         print(f"Error: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
+    except OSError as exc:
+        _emit_start_error_if_needed(plain_error(exc))
+        raise
 
     if args.sample:
         if args.command in ("auth", "mcp-token"):
@@ -576,6 +590,9 @@ def main(argv: list[str] | None = None) -> None:
             _emit_start_error_if_needed(str(exc))
             print(f"Error: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
+        except OSError as exc:
+            _emit_start_error_if_needed(plain_error(exc))
+            raise
         try:
             _run_command(args, cfg, initial_state, db_lock=db_lock)
         except (
