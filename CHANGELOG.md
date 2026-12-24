@@ -2,7 +2,7 @@
 
 Notable, user-readable changes for each Chavanni release, newest first. Each version's section is also used as the GitHub Release notes.
 
-## [Unreleased]
+## [0.6.0] - 2026-12-25
 
 ### Added
 - **Seven built-in themes**, each in light and dark: Passbook (the default), Graphite, Quartz, Glaze, Lime, Sodium and High contrast. Pick one from the **Theme** button or **Settings → Sync & Backups**. By [Vijay Singh](https://github.com/vijayksingh) (#248), with Graphite following a design by [ayush-that](https://github.com/ayush-that) (#205).
