@@ -168,6 +168,7 @@ class AlertInput:
     body: str
     link: str | None = None
     figure_unknown: bool = False
+    inbox_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -934,7 +935,7 @@ def ingest_alerts(
                     conn,
                     alert_id=alert_id,
                     severity=item.severity,
-                    sample_mode=suppress_delivery,
+                    sample_mode=suppress_delivery or item.inbox_only,
                     webhook_row=webhook_row,
                     now_iso=now_iso,
                 ):
@@ -982,7 +983,7 @@ def ingest_alerts(
                     conn,
                     alert_id=alert_id,
                     severity=item.severity,
-                    sample_mode=suppress_delivery,
+                    sample_mode=suppress_delivery or item.inbox_only,
                     webhook_row=webhook_row,
                     now_iso=now_iso,
                 ):
@@ -1005,7 +1006,7 @@ def ingest_alerts(
                     conn,
                     alert_id=alert_id,
                     severity=item.severity,
-                    sample_mode=suppress_delivery,
+                    sample_mode=suppress_delivery or item.inbox_only,
                     webhook_row=webhook_row,
                     now_iso=now_iso,
                 ):

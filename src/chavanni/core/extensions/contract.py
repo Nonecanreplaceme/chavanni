@@ -25,9 +25,10 @@ ALLOWED_LINK_PATHS: frozenset[str] = frozenset(
         "/settings",
     }
 )
-ALLOWED_TONES: frozenset[str] = frozenset({"neutral", "info", "positive", "warning", "danger"})
-ALLOWED_CALLOUT_TONES: frozenset[str] = frozenset({"neutral", "info", "warning"})
-ALLOWED_ALERT_SEVERITIES: frozenset[str] = frozenset({"info", "warning", "action"})
+# Tuples, because looking up a list or object in a set raises TypeError.
+ALLOWED_TONES = ("neutral", "info", "positive", "warning", "danger")
+ALLOWED_CALLOUT_TONES = ("neutral", "info", "warning")
+ALLOWED_ALERT_SEVERITIES = ("info", "warning", "action")
 
 _DECIMAL_RE = re.compile(r"^-?[0-9]+(\.[0-9]+)?$")
 _CARD_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
@@ -393,6 +394,10 @@ def validate_plugin_output(
     manifest: PluginManifest,
 ) -> dict[str, Any]:
     """Validate and redact raw plugin stdout JSON against plugin-contract-v1 and manifest."""
+    try:
+        json.dumps(raw_output, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise PluginContractError("Plugin output has text that is not valid Unicode.") from exc
     data = _check_keys(
         raw_output,
         allowed=frozenset({"schema_version", "cards", "alerts", "proposals", "logs"}),

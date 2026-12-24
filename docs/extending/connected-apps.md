@@ -18,7 +18,7 @@ Use a connected app when you need to read portfolio data externally, submit stat
 
    Presets: `read-only` (`read`), `submit-only` (`submit`), `ai-agent` (`read`, `submit`, `propose`), or pass `--permission` repeatedly for a custom scope. Add `--pan-id <id>` to limit PANs. Tokens default to 365 days; `--no-expiry` is available.
 3. Call the server with `Authorization: Bearer chv_...`. The token is shown once at creation.
-4. Restore safety: restoring a backup automatically pauses tokens with `submit` or `propose` until you resume them in Settings or with `chavanni mcp-token resume <id>`.
+4. Restore safety: restoring a backup pauses every token until you resume it in Settings or with `chavanni mcp-token resume <id>`.
 
 The default local server is `http://chavanni.localhost:8765`; use your configured HTTPS domain for Docker/remote installs. `/api/ext/*` accepts Bearer tokens only — never browser cookies or `?pan=` parameters.
 

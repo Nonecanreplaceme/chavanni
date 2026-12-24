@@ -24,7 +24,7 @@ Data commands default to real data and print `Data source: real data (...)`; pas
 | `chavanni auth bootstrap` / `chavanni auth create-session` | Issue a 15-minute single-use passkey bootstrap token or create a local full session ID. |
 | `chavanni export-openapi --output <path>` | Write the FastAPI OpenAPI JSON schema without opening the database. |
 | `chavanni seed-demo` | Seed a made-up two-PAN family portfolio into the **real** ledger unless `--sample` is passed. |
-| `chavanni restore <file> [--yes]` | Replace the database with a checked backup, or restore an encrypted full backup (prompting for passphrase). Current state is saved first, and active MCP tokens with `submit` or `propose` permissions are automatically paused until you resume them. |
+| `chavanni restore <file> [--yes]` | Replace the database with a checked backup, or restore an encrypted full backup (prompting for passphrase). Current state is saved first, and active MCP tokens are paused until you resume them. |
 | `chavanni backup-encrypted <file> [--overwrite]` | Write a complete encrypted backup (database, master key, config, installation id, raw statements). Alias: `backup-full`. |
 
 **Schema upgrades:** only `migrate` and long-running services (`web`, `scheduler`, `mcp`) upgrade the schema on start. Other commands refuse an out-of-date existing database, exit non-zero, and point to `chavanni migrate`. See [Getting Started](getting-started.md#upgrading).
@@ -47,7 +47,7 @@ Chavanni exposes 14 strictly read-only tools backed by `connect_ro` (`?mode=ro` 
 | `get_lots` | Open FIFO lots with cost and purchase-date quality |
 | `list_events` | Ledger events in scope (includes both rounded display values and exact stored `exact_quantity`, `exact_price`, `exact_amount`, `exact_fees`, `instrument_kind`, `cost_known`, `acquired_known`, `acquired_on`, EPF/NPS detail amounts, and NPS flags) |
 | `get_reconcile_status` | Statement reconciliation comparisons |
-| `get_job_status` | Recent feed/job status (no PAN data; available to any valid token) |
+| `get_job_status` | Recent feed/job status. PAN-limited tokens get each job's status and data date, without counts, tickers or error texts. |
 | `get_realized_gains` | Realized gains for a PAN and financial year |
 | `get_tax_harvesting` | Harvesting candidates and headroom |
 | `get_look_through` | Look-through company exposure and coverage |
@@ -99,7 +99,7 @@ A split that also changes the ISIN is two entries, `SPLIT` and `ISIN_CHANGE`. `e
 - **`read_only`** (`read`): query portfolio data only. Note: any token with `read` can send portfolio figures to whatever external AI provider your client uses.
 - **`submit_only`** (`submit`): can call `get_statement_schema` and `submit_statement`, without being able to read your portfolio.
 - **`ai_agent`** (`read`, `submit`, `propose`): full assistant workflow — reads your portfolio, submits transcribed statements, and proposes corporate actions or bulk transaction edits and deletions. Every write waits in **Inbox → To review**.
-- **Restore auto-pause:** whenever you restore a SQLite or encrypted full backup (via CLI `chavanni restore` or Settings), Chavanni automatically pauses every active MCP token that has `submit` or `propose` permission so agents don't replay stale proposals against a restored database. Read-only tokens remain active. Paused tokens return HTTP `403` until you resume them in **Settings → Connected apps & AI** or via `chavanni mcp-token resume <id>`.
+- **Restore auto-pause:** whenever you restore a SQLite or encrypted full backup (via CLI `chavanni restore` or Settings), Chavanni pauses every active MCP token. The backup can be older than a token you have since revoked, and agents could replay stale proposals against the restored database. Paused tokens return HTTP `403` until you resume them in **Settings → Connected apps & AI** or via `chavanni mcp-token resume <id>`.
 
 ### stdio vs HTTP
 

@@ -1214,6 +1214,10 @@ export const App: React.FC = () => {
                     under <span className="font-mono-code">backups/pre-restore/</span>.
                   </div>
                 )}
+                <div className="text-[12px] text-[var(--cv-ink-muted)]">
+                  Connected-app tokens, the alert webhook and uploaded plugins stay paused until you
+                  resume them in Settings.
+                </div>
                 {restoreBanner.passkey_warning && (
                   <div className="text-[12px] text-[var(--cv-warning)] font-medium flex flex-wrap items-center gap-2">
                     <span>{restoreBanner.passkey_warning}</span>

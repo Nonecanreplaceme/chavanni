@@ -6,10 +6,12 @@ import contextlib
 import fcntl
 import hashlib
 import json
+import logging
 import sqlite3
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -42,6 +44,8 @@ from chavanni.core.log_redaction import redact_text
 from chavanni.core.permissions import ensure_private_dir, open_private_lock_file
 from chavanni.core.review_queue import enqueue_change_set
 from chavanni.core.settings import get_app_settings
+
+log = logging.getLogger(__name__)
 
 BUNDLED_DIR = Path(__file__).with_name("bundled")
 AUTO_PAUSE_FAILURE_THRESHOLD = 3
@@ -471,7 +475,6 @@ def _execute_plugin_locked(
             state = conn.execute("SELECT * FROM plugin_state WHERE plugin_id = ?", (plugin_id,)).fetchone()
             assert state is not None
 
-    expected_sha = plugin.wasm_sha256
     expected_rev = int(state["settings_revision"])
     settings = _parse_stored_settings(plugin.manifest, str(state["settings_json"]))
 
@@ -508,6 +511,39 @@ def _execute_plugin_locked(
     except PluginContractError as exc:
         run_error = redact_text(str(exc))[:500]
 
+    save = partial(
+        _save_plugin_run,
+        conn,
+        config,
+        plugin,
+        expected_rev=expected_rev,
+        run_date=run_date,
+        duration_ms=duration_ms,
+        fuel_consumed=fuel_consumed,
+    )
+    try:
+        return save(validated=validated, run_error=run_error)
+    except (ValueError, OverflowError) as exc:
+        # Inbox refused what the plugin sent, such as a retry_key it used before for another
+        # proposal. Nothing of this run was saved; count it as a failed run.
+        return save(validated=None, run_error=redact_text(str(exc))[:500])
+
+
+def _save_plugin_run(
+    conn: sqlite3.Connection,
+    config: Config,
+    plugin: InstalledPlugin,
+    *,
+    expected_rev: int,
+    run_date: date,
+    duration_ms: int,
+    fuel_consumed: int,
+    validated: dict[str, Any] | None,
+    run_error: str | None,
+) -> PluginRunOutcome:
+    """Save one run's cards, alerts and proposals, or count it as failed, in one transaction."""
+    plugin_id = plugin.manifest.id
+    expected_sha = plugin.wasm_sha256
     finished_iso = datetime.now(UTC).isoformat()
 
     # Step 5-6: Short write_tx rechecking global kill switch, enabled, wasm_sha256, settings_revision.
@@ -830,13 +866,20 @@ def run_all_enabled_plugins(
                 # Recheck global kill switch before every child.
                 if not _is_plugins_globally_enabled(conn):
                     break
-                outcome = _execute_plugin_locked(
-                    conn,
-                    config,
-                    plugin.manifest.id,
-                    as_of=as_of,
-                    resume_if_paused=False,
-                )
+                try:
+                    outcome = _execute_plugin_locked(
+                        conn,
+                        config,
+                        plugin.manifest.id,
+                        as_of=as_of,
+                        resume_if_paused=False,
+                    )
+                except Exception:
+                    # One plugin must not stop the ones after it.
+                    log.warning("Plugin '%s' could not run.", plugin.manifest.id, exc_info=True)
+                    ran += 1
+                    failed_count += 1
+                    continue
                 if outcome.skipped:
                     continue
                 ran += 1

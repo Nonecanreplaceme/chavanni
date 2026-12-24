@@ -100,8 +100,8 @@ The full machine-readable schema is [`plugin-contract-v1.json`](../../src/chavan
 - **Global kill switch:** Settings → Extensions can turn off all plugins, hiding plugin cards and pausing scheduled runs without erasing settings.
 - **Starts off:** enabling shows the plain-language permissions and a sample-data preview first. Bundled plugins also start off.
 - **Bundled IDs are reserved:** an uploaded ZIP can't shadow a bundled plugin.
-- **Failures pause the plugin:** repeated failures pause it and surface the error in Settings/Data Health.
-- **Unverified limits:** uploaded plugins can raise Inbox alerts but cannot trigger external webhooks.
+- **Failures pause the plugin:** repeated failures pause it and surface the error in Settings/Data Health. A `retry_key` used again for a different proposal is a failure; leave it out, or change it with the proposal.
+- **Unverified limits:** uploaded plugins can raise Inbox alerts but cannot trigger external webhooks. An alert about a proposal of theirs stays in Inbox too.
 - **Runs:** scheduled by the app, after enabling, and via **Run now**. Plugins execute in a separate limited child process.
 
 See [`examples` in the repo](../../plugins) and [Extending Chavanni](README.md) · [Alerts & webhooks](alerts-and-webhooks.md) · [Connected apps](connected-apps.md)

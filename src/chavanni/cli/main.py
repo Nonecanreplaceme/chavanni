@@ -756,6 +756,13 @@ def _run_migrate(args: argparse.Namespace, cfg: Config) -> None:
             print(f"Pre-migration backup: {used_backups[0]}")
 
 
+def _print_paused_connections() -> None:
+    print(
+        "Connected-app tokens, the alert webhook and uploaded plugins stay paused until you "
+        "resume them in Settings."
+    )
+
+
 def _print_saved_state(saved: Path | None, *, verified: bool) -> None:
     """Say what a restore saved of the state before it: one database file, or a whole bundle."""
     if saved is None:
@@ -797,6 +804,7 @@ def _restore(cfg: Config, file: Path) -> None:
     if getattr(res, "master_key_restored", False):
         print("The master key, config and statements were restored with the database.")
     _print_saved_state(res.saved_current, verified=res.saved_current_verified)
+    _print_paused_connections()
 
 
 def _read_passphrase(prompt: str, *, confirm: bool = False) -> str:
@@ -849,6 +857,7 @@ def _restore_full(cfg: Config, file: Path, *, allow_overwrite: bool) -> None:
         print(f"The previous master key was saved to {res.saved_master_key}")
     if res.saved_config:
         print(f"The previous config.toml was saved to {res.saved_config}")
+    _print_paused_connections()
 
 
 def _browser_url(host: str, port: int) -> str:
