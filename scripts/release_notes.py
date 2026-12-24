@@ -53,7 +53,7 @@ def release_notes(version: str, changelog: str) -> str:
 | Other Linux, with an Intel or AMD processor | {link["tar"]}<br>Extract it and run `./install.sh`. |
 | Docker | `ghcr.io/{REPO}:{version}`<br>[Set it up with Docker Compose]({DOCS}/getting-started.md#docker-compose). |
 
-**Updating the app?** Quit Chavanni from its menu bar or tray icon, install the new version over the old one, then open it. Your data stays.
+**Updating the app?** Your data stays. On a Mac, click the menu bar icon and choose **Check for updates…**. On Linux, or on a Mac with 0.5.0 or older, quit Chavanni from its icon, install the new version over the old one, then open it.
 
 **Updating Docker or a source install, or switching between them?** See [Update or switch]({DOCS}/updating.md).
 

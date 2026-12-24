@@ -122,6 +122,16 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var isBackingUp: Bool = false
     private var isCheckingUpdate: Bool = false
     private var pendingReleaseURL: URL?
+    private var pendingVersion: String = ""
+    private var isUpdating: Bool = false
+    private lazy var updater = ChavanniUpdater(callbacks: .init(
+        progress: { [weak self] text in self?.statusHeaderItem.title = "Chavanni — \(text)" },
+        quit: { [weak self] in self?.quitForUpdate() },
+        prepareToInstall: { [weak self] done in self?.stopServerForUpdate(completion: done) },
+        ended: { [weak self] problem in self?.updateEnded(problem) }
+    ))
+    private var isStoppingForUpdate: Bool = false
+    private var restartAfterFailedUpdate: Bool = false
 
     private var sigtermSource: DispatchSourceSignal?
     private var sigintSource: DispatchSourceSignal?
@@ -207,7 +217,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 if res.exitCode != 0 {
                     let errText = String(data: res.stderr, encoding: .utf8)?
                         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    showCalmAlert(
+                    showCalmAlertAndWait(
                         title: "Could not open Chavanni",
                         message: errText.isEmpty ? "Could not open Chavanni in your browser." : errText,
                         offerOpenLogs: false
@@ -326,6 +336,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
         menu = NSMenu()
         menu.delegate = self
+        menu.autoenablesItems = false
 
         statusHeaderItem = NSMenuItem(title: "Chavanni v\(appVersion) — Starting…", action: nil, keyEquivalent: "")
         statusHeaderItem.isEnabled = false
@@ -350,7 +361,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         startAtLoginItem.target = self
         menu.addItem(startAtLoginItem)
 
-        updateAvailableItem = NSMenuItem(title: "Update available — Download…", action: #selector(openUpdateDownloadAction(_:)), keyEquivalent: "")
+        updateAvailableItem = NSMenuItem(title: "Update and restart", action: #selector(updateAndRestartAction(_:)), keyEquivalent: "")
         updateAvailableItem.target = self
         updateAvailableItem.isHidden = true
         menu.addItem(updateAvailableItem)
@@ -428,7 +439,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     private func startServer(noBrowser: Bool) {
-        guard serverPid <= 0 else { return }
+        guard serverPid <= 0, !isStoppingForUpdate else { return }
 
         serverState = .starting
         ownsServer = false
@@ -597,7 +608,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 self.ownsServer = false
                 self.isStartingServer = false
 
-                if self.isQuitting {
+                if self.isQuitting || self.isStoppingForUpdate {
                     return
                 }
                 if wasStarting && !hadShownError {
@@ -691,7 +702,10 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         startupErrorShown = true
         serverState = .failed
         updateMenuForState()
+        runOnMainRunLoop { [weak self] in self?.showStartupAlert(message) }
+    }
 
+    private func showStartupAlert(_ message: String) {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -861,19 +875,24 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
     }
 
-    private func performUpdateCheck(force: Bool, userInitiated: Bool) {
+    private func readUpdateCheck(force: Bool) -> UpdateCheckResult? {
         var args = ["desktop-helper", "check-update"]
         if force {
             args.append("--force")
         }
         let res = runPythonSync(arguments: args, timeoutSeconds: 20.0)
-        let parsed = try? JSONDecoder().decode(UpdateCheckResult.self, from: res.stdout)
+        return try? JSONDecoder().decode(UpdateCheckResult.self, from: res.stdout)
+    }
+
+    private func performUpdateCheck(force: Bool, userInitiated: Bool) {
+        let parsed = readUpdateCheck(force: force)
 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.isCheckingUpdate = false
-            self.checkUpdatesItem.isEnabled = true
             self.checkUpdatesItem.title = "Check for updates…"
+            guard !self.isUpdating else { return }
+            self.checkUpdatesItem.isEnabled = true
 
             guard let result = parsed else {
                 if userInitiated {
@@ -886,53 +905,68 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 return
             }
 
-            if result.updateAvailable == true,
-               let latest = result.latestVersion,
-               let urlStr = result.releaseUrl,
-               let url = Self.validatedReleaseURL(urlStr) {
-                self.pendingReleaseURL = url
-                self.updateAvailableItem.title = "Update available (v\(latest)) — Download…"
-                self.updateAvailableItem.isHidden = false
+            if self.offerUpdate(from: result) {
                 if userInitiated {
-                    NSApp.activate(ignoringOtherApps: true)
-                    let alert = NSAlert()
-                    alert.alertStyle = .informational
-                    alert.messageText = "Chavanni v\(latest) is available"
-                    alert.informativeText = "You are running v\(self.appVersion). Download the latest release from GitHub."
-                    alert.addButton(withTitle: "Download…")
-                    alert.addButton(withTitle: "Later")
-                    if alert.runModal() == .alertFirstButtonReturn {
-                        NSWorkspace.shared.open(url)
-                    }
+                    self.runOnMainRunLoop { self.showUpdateAlert() }
                 }
-            } else {
-                self.pendingReleaseURL = nil
-                self.updateAvailableItem.isHidden = true
-                if userInitiated {
-                    if result.disabled == true {
-                        let disabledMsg = (result.error?.isEmpty == false)
-                            ? result.error!
-                            : "CHAVANNI_NO_UPDATE_CHECK is enabled in your environment."
-                        self.showCalmAlert(
-                            title: "Update checks are disabled",
-                            message: disabledMsg,
-                            offerOpenLogs: false
-                        )
-                    } else if let err = result.error, !err.isEmpty {
-                        self.showCalmAlert(
-                            title: "Could not check for updates",
-                            message: err,
-                            offerOpenLogs: false
-                        )
-                    } else {
-                        self.showCalmAlert(
-                            title: "You are up to date",
-                            message: "Chavanni v\(self.appVersion) is the latest release.",
-                            offerOpenLogs: false
-                        )
-                    }
-                }
+            } else if userInitiated {
+                self.showNoUpdateAlert(result)
             }
+        }
+    }
+
+    /// Shows or hides the update in the menu, and says whether there is one.
+    private func offerUpdate(from result: UpdateCheckResult) -> Bool {
+        guard result.updateAvailable == true,
+              let latest = result.latestVersion,
+              let urlStr = result.releaseUrl,
+              let url = Self.validatedReleaseURL(urlStr) else {
+            pendingReleaseURL = nil
+            updateAvailableItem.isHidden = true
+            return false
+        }
+        pendingReleaseURL = url
+        pendingVersion = latest
+        updateAvailableItem.title = "Update to v\(latest) and restart"
+        updateAvailableItem.isHidden = false
+        return true
+    }
+
+    private func showUpdateAlert() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "Chavanni v\(pendingVersion) is available"
+        alert.informativeText = "You have v\(appVersion). Chavanni will download the update, close and open again. Your data is backed up first."
+        alert.addButton(withTitle: "Update and restart")
+        alert.addButton(withTitle: "Later")
+        alert.addButton(withTitle: "What's new")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            updateAndRestartAction(nil)
+        case .alertThirdButtonReturn:
+            if let url = pendingReleaseURL {
+                NSWorkspace.shared.open(url)
+            }
+        default:
+            break
+        }
+    }
+
+    private func showNoUpdateAlert(_ result: UpdateCheckResult) {
+        if result.disabled == true {
+            let disabledMsg = (result.error?.isEmpty == false)
+                ? result.error!
+                : "CHAVANNI_NO_UPDATE_CHECK is enabled in your environment."
+            showCalmAlert(title: "Update checks are disabled", message: disabledMsg, offerOpenLogs: false)
+        } else if let err = result.error, !err.isEmpty {
+            showCalmAlert(title: "Could not check for updates", message: err, offerOpenLogs: false)
+        } else {
+            showCalmAlert(
+                title: "You are up to date",
+                message: "Chavanni v\(appVersion) is the latest release.",
+                offerOpenLogs: false
+            )
         }
     }
 
@@ -946,8 +980,137 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         return url
     }
 
-    @objc private func openUpdateDownloadAction(_ sender: Any?) {
-        if let url = pendingReleaseURL {
+    // MARK: - Update and restart
+
+    @objc private func updateAndRestartAction(_ sender: Any?) {
+        guard !isUpdating, !isQuitting else { return }
+        if isBackingUp {
+            showCalmAlert(
+                title: "A backup is running",
+                message: "Wait for it to finish, then update.",
+                offerOpenLogs: false
+            )
+            return
+        }
+        if serverState == .starting {
+            showCalmAlert(
+                title: "Chavanni is still starting",
+                message: "Wait until it has started, then update.",
+                offerOpenLogs: false
+            )
+            return
+        }
+        if serverState == .runningExternal && isProcessAlive(externalServerPid) {
+            showCalmAlert(
+                title: "Chavanni is running somewhere else",
+                message: "This app didn't start it, so it can't stop it to update. Stop it where you started it, for example in Terminal. Then open Chavanni from this menu and update.",
+                offerOpenLogs: false
+            )
+            return
+        }
+
+        isUpdating = true
+        updateAvailableItem.isEnabled = false
+        checkUpdatesItem.isEnabled = false
+        backupItem.isEnabled = false
+
+        // Sample data or a setting may have turned update checks off since the menu item appeared.
+        bgQueue.async { [weak self] in
+            let result = self?.readUpdateCheck(force: false)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let result, result.disabled == true {
+                    self.updateEnded(nil)
+                    _ = self.offerUpdate(from: result)
+                    self.showNoUpdateAlert(result)
+                    return
+                }
+                self.updater.updateAndRestart()
+            }
+        }
+    }
+
+    /// Waits for the server to stop by itself. It is never forced: it may be saving something.
+    private func stopServerForUpdate(completion: @escaping (Bool) -> Void) {
+        let runsElsewhere = serverState == .runningExternal && isProcessAlive(externalServerPid)
+        guard !isQuitting, !isBackingUp, !isStartingServer, !runsElsewhere else {
+            completion(false)
+            showCalmAlert(
+                title: "Chavanni was not updated",
+                message: "It is busy with something else. Try again in a minute.",
+                offerOpenLogs: false
+            )
+            return
+        }
+
+        // Until the update ends, nothing may start the server: its files are about to be replaced.
+        isStoppingForUpdate = true
+        statusHeaderItem.title = "Chavanni — Stopping to update…"
+        openItem.isEnabled = false
+        restartItem.isEnabled = false
+        quitItem.isEnabled = false
+        guard ownsServer, serverPid > 0, let exitGroup = serverExitGroup else {
+            completion(true)
+            return
+        }
+        kill(serverPid, SIGTERM)
+
+        bgQueue.async { [weak self] in
+            let stopped = exitGroup.wait(timeout: .now() + 60.0) == .success
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isStoppingForUpdate = stopped
+                self.restartAfterFailedUpdate = stopped
+                completion(stopped)
+                if !stopped {
+                    self.showCalmAlert(
+                        title: "Chavanni was not updated",
+                        message: "It is still finishing something, so the update was cancelled. Wait until this menu says Stopped, then choose Start Chavanni and update again.",
+                        offerOpenLogs: true
+                    )
+                }
+            }
+        }
+    }
+
+    /// Sparkle asks the app to quit too, but an open alert makes the app miss that.
+    private func quitForUpdate() {
+        guard NSApp.modalWindow != nil else { return }
+        NSApp.abortModal()
+        NSApp.terminate(nil)
+    }
+
+    /// The update ended without a restart: puts the menu and the server back.
+    private func updateEnded(_ problem: String?) {
+        isUpdating = false
+        updateAvailableItem.isEnabled = true
+        checkUpdatesItem.isEnabled = true
+        openItem.isEnabled = true
+        restartItem.isEnabled = true
+        backupItem.isEnabled = true
+        quitItem.isEnabled = true
+        let restart = restartAfterFailedUpdate
+        isStoppingForUpdate = false
+        restartAfterFailedUpdate = false
+        guard !isQuitting else { return }
+        updateMenuForState()
+        if restart {
+            startServer(noBrowser: true)
+        }
+
+        guard let problem else { return }
+        runOnMainRunLoop { [weak self] in self?.showUpdateFailedAlert(problem) }
+    }
+
+    private func showUpdateFailedAlert(_ problem: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Chavanni was not updated"
+        alert.informativeText = "\(problem)\n\nYou still have v\(appVersion), and your data is unchanged. You can also download the new version and install it over this one."
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Download…")
+        if alert.runModal() == .alertSecondButtonReturn, let url = pendingReleaseURL {
             NSWorkspace.shared.open(url)
         }
     }
@@ -993,16 +1156,19 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
         let pid = serverPid
         let exitGroup = serverExitGroup
+        // While it starts, it may be upgrading the database. During an update, the new version is
+        // installed as soon as this app has quit. Both get longer to stop by themselves.
+        let patience = isStartingServer || isUpdating ? 300.0 : 20.0
         bgQueue.async { [weak self] in
             // Graceful SIGTERM so uvicorn flushes WAL, removes runtime.json, and releases lock.
             kill(pid, SIGTERM)
             if let group = exitGroup {
-                if group.wait(timeout: .now() + 20.0) == .timedOut {
+                if group.wait(timeout: .now() + patience) == .timedOut {
                     kill(pid, SIGKILL)
                     _ = group.wait(timeout: .now() + 2.0)
                 }
             } else {
-                let deadline = Date().addingTimeInterval(20.0)
+                let deadline = Date().addingTimeInterval(patience)
                 while kill(pid, 0) == 0 && Date() < deadline {
                     Thread.sleep(forTimeInterval: 0.1)
                 }
@@ -1019,7 +1185,14 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     // MARK: - Alerts
 
+    /// Shows an alert without holding up the main queue, which an update in progress needs.
     private func showCalmAlert(title: String, message: String, offerOpenLogs: Bool) {
+        runOnMainRunLoop { [weak self] in
+            self?.showCalmAlertAndWait(title: title, message: message, offerOpenLogs: offerOpenLogs)
+        }
+    }
+
+    private func showCalmAlertAndWait(title: String, message: String, offerOpenLogs: Bool) {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .informational
@@ -1038,8 +1211,15 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
 // MARK: - Main Entrypoint
 
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
-let delegate = ChavanniAppDelegate()
-app.delegate = delegate
-app.run()
+@main
+enum ChavanniMain {
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let delegate = ChavanniAppDelegate()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) {
+            app.run()
+        }
+    }
+}

@@ -41,8 +41,17 @@ describe("UpdateNotice", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("gives the app a download", async () => {
+  it("sends the Mac app to its menu, with the download as the other way", async () => {
     answer({ update: MAC });
+    render(<UpdateNotice />);
+    fireEvent.click(await screen.findByRole("button", { name: "How to update" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Update and restart");
+    expect(within(dialog).getByRole("link", { name: /download/ }).getAttribute("href")).toBe(MAC.download_url);
+  });
+
+  it("gives the Linux app a download", async () => {
+    answer({ update: { ...MAC, kind: "deb" } });
     render(<UpdateNotice />);
     fireEvent.click(await screen.findByRole("button", { name: "How to update" }));
     const dialog = await screen.findByRole("dialog");

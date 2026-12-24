@@ -208,6 +208,7 @@ jobs:
           APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
           set -euo pipefail
           missing=()
@@ -217,7 +218,8 @@ jobs:
             MACOS_CODESIGN_IDENTITY \
             APPLE_NOTARY_KEY_BASE64 \
             APPLE_NOTARY_KEY_ID \
-            APPLE_NOTARY_ISSUER_ID; do
+            APPLE_NOTARY_ISSUER_ID \
+            SPARKLE_PRIVATE_KEY; do
             if [ -z "${!var:-}" ]; then
               missing+=("$var")
             fi
@@ -523,6 +525,33 @@ jobs:
             exit 1
           fi
 
+      - name: Write appcast.xml, which offers this version to the Mac app
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          DMG_PATH="$(ls dist/macos/Chavanni-*-macos-arm64.dmg | head -n 1)"
+          SPARKLE_DIR="$(mktemp -d)"
+          tar -xJf dist/cache/Sparkle-*.tar.xz -C "$SPARKLE_DIR"
+          SIGNATURE="$(printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SPARKLE_DIR/bin/sign_update" -p --ed-key-file - "$DMG_PATH")"
+
+          # A key that doesn't match the one inside the app would make every update fail.
+          PUBLIC_KEY="$(plutil -extract SUPublicEDKey raw dist/macos/Chavanni.app/Contents/Info.plist)"
+          dist/macos/Chavanni.app/Contents/Resources/Python/bin/python3.12 -I -B - "$DMG_PATH" "$PUBLIC_KEY" "$SIGNATURE" <<'PY'
+          import base64
+          import sys
+          from pathlib import Path
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+          dmg, public_key, signature = sys.argv[1:]
+          key = Ed25519PublicKey.from_public_bytes(base64.b64decode(public_key))
+          key.verify(base64.b64decode(signature), Path(dmg).read_bytes())
+          print("The app accepts this update's signature.")
+          PY
+
+          printf '%s' "$SIGNATURE" | python3 scripts/mac_appcast.py "${GITHUB_REF_NAME#v}" "$DMG_PATH" > dist/macos/appcast.xml
+          cat dist/macos/appcast.xml
+
       - name: Clean up signing keychain and notarization key
         if: always()
         run: |
@@ -537,7 +566,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: desktop-macos-arm64
-          path: dist/macos/Chavanni-*-macos-arm64.dmg
+          path: |
+            dist/macos/Chavanni-*-macos-arm64.dmg
+            dist/macos/appcast.xml
           if-no-files-found: error
 
   linux-x86_64:

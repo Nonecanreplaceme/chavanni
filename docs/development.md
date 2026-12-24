@@ -99,7 +99,7 @@ Pushing a `vMAJOR.MINOR.PATCH` tag runs `.github/workflows/release.yml`, which:
 1. Refuses unless the tag matches all version declarations and `CHANGELOG.md` has a bulleted section for that version.
 2. Runs the full `CI` workflow (`.github/workflows/ci.yml`) on the tagged commit in parallel with desktop builds, gating GHCR image publishing and the final GitHub Release on CI passing.
 3. Builds and pushes a multi-arch (`linux/amd64`, `linux/arm64`) image to `ghcr.io/shantanugoel/chavanni`, tagged with version, `MAJOR.MINOR`, and `latest` (prerelease tags skip `latest`), and verifies anonymous pullability.
-4. Builds, signs/notarizes, and smoke-tests the macOS arm64 DMG (`Chavanni-<version>-macos-arm64.dmg`) and builds/smoke-tests the Linux x86_64 `.deb` and `.tar.gz` packages.
+4. Builds, signs/notarizes, and smoke-tests the macOS arm64 DMG (`Chavanni-<version>-macos-arm64.dmg`) and builds/smoke-tests the Linux x86_64 `.deb` and `.tar.gz` packages. It also signs the DMG for **Update and restart** and writes `appcast.xml`, which tells the Mac app where the new version is.
 5. Creates the GitHub Release with that version's changelog highlights, download links, desktop artifacts, and `SHA256SUMS.txt`. Read the notes first with `python3 scripts/release_notes.py <version>`.
 
 A failed verification, CI, image, or desktop packaging job stops the release before the GitHub Release is created.
@@ -119,3 +119,6 @@ Signed and notarized macOS releases in `.github/workflows/release.yml` require t
 - `APPLE_NOTARY_KEY_BASE64` — base64-encoded App Store Connect API `.p8` private key
 - `APPLE_NOTARY_KEY_ID` — App Store Connect API Key ID
 - `APPLE_NOTARY_ISSUER_ID` — App Store Connect API Issuer ID (UUID)
+- `SPARKLE_PRIVATE_KEY` — signs Mac updates. Its public half is `SUPublicEDKey` in `desktop/macos/Info.plist.template`. The maintainer's login Keychain has the original, as account `chavanni_sparkle`; print the public half with Sparkle's `generate_keys --account chavanni_sparkle -p`
+
+The Mac app updates itself with [Sparkle](https://sparkle-project.org). `build_macos.sh` pins its version and checksum. A new minimum macOS version goes in both `Info.plist.template` and `scripts/mac_appcast.py`.
