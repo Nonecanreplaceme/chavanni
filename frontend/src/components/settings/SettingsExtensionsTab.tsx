@@ -16,7 +16,7 @@ import { apiJson, dataModeHeaders } from "../../lib/api";
 import { ToggleSwitch } from "../common/ToggleSwitch";
 import { PluginCardView } from "../overview/OverviewPluginCards";
 import { BrokerRecipesCard } from "./BrokerRecipesCard";
-import { Badge, Button, Callout, Card, Checkbox, Dialog, Input, NativeSelect } from "../ui";
+import { Badge, Button, Callout, Card, Checkbox, ConfirmDialog, Dialog, Input, NativeSelect } from "../ui";
 
 type SettingsSummaryResponse = components["schemas"]["SettingsSummaryResponse"];
 type PreferencesUpdateResponse = components["schemas"]["PreferencesUpdateResponse"];
@@ -162,6 +162,9 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
   const [previewData, setPreviewData] = useState<PluginPreviewResponse | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewErr, setPreviewErr] = useState<string | null>(null);
+
+  const [replaceUpload, setReplaceUpload] = useState<{ file: File; question: string } | null>(null);
+  const [removing, setRemoving] = useState<PluginDto | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -368,28 +371,35 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
     }
   };
 
-  const handleUploadZip = async (file: File) => {
+  const handleUploadZip = async (file: File, replace = false) => {
     setUploading(true);
     setErrMsg(null);
     setStatusMsg(null);
     try {
       const form = new FormData();
       form.append("file", file);
-      const res = await fetch("/api/extensions/plugins/upload", {
+      const res = await fetch(`/api/extensions/plugins/upload${replace ? "?replace=true" : ""}`, {
         method: "POST",
         headers: dataModeHeaders(),
         body: form,
         credentials: "same-origin",
       });
       const payload = await res.json().catch(() => ({}));
+      if (res.status === 409 && !replace && typeof payload?.detail === "string") {
+        setReplaceUpload({ file, question: payload.detail });
+        return;
+      }
       if (!res.ok) {
         throw new Error(typeof payload?.detail === "string" ? payload.detail : `Upload failed (${res.status})`);
       }
       const installed = payload as PluginDto;
       setStatusMsg(
-        `Installed "${installed.name}" (Unverified). Preview it on sample data before turning it on.`
+        replace
+          ? `Replaced with ${installed.name} ${installed.version}. Turn it on when you're ready.`
+          : `Installed "${installed.name}" (Unverified). Preview it on sample data before turning it on.`
       );
       await loadPlugins();
+      if (replace) await onRefresh?.();
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : "Failed to install plugin ZIP");
     } finally {
@@ -576,6 +586,13 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                     </div>
                   )}
 
+                  {(plugin.settings_reset ?? []).length > 0 && (
+                    <Callout tone="warning">
+                      This version doesn&rsquo;t accept your saved value for{" "}
+                      {plugin.settings_reset!.join(", ")}, so the default is used. Check Settings.
+                    </Callout>
+                  )}
+
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <Button
                       size="sm"
@@ -639,7 +656,7 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                         icon={<Trash2 />}
                         className="ml-auto"
                         disabled={isBusy}
-                        onClick={() => void handleRemovePlugin(plugin)}
+                        onClick={() => setRemoving(plugin)}
                       >
                         Remove
                       </Button>
@@ -893,6 +910,40 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
 
       {/* 4. Broker Recipes */}
       <BrokerRecipesCard onMessage={(m) => { setErrMsg(null); setStatusMsg(m); }} />
+
+      {replaceUpload && (
+        <ConfirmDialog
+          open
+          onOpenChange={(next) => {
+            if (!next) setReplaceUpload(null);
+          }}
+          title="Replace this plugin?"
+          description={replaceUpload.question}
+          confirmLabel="Replace"
+          onConfirm={() => {
+            const { file } = replaceUpload;
+            setReplaceUpload(null);
+            void handleUploadZip(file, true);
+          }}
+        />
+      )}
+      {removing && (
+        <ConfirmDialog
+          open
+          onOpenChange={(next) => {
+            if (!next) setRemoving(null);
+          }}
+          title={`Remove ${removing.name}?`}
+          description="Its settings and cards are deleted, and its alerts are closed. To update a plugin, install the new .zip instead."
+          confirmLabel="Remove"
+          tone="danger"
+          onConfirm={() => {
+            const plugin = removing;
+            setRemoving(null);
+            void handleRemovePlugin(plugin);
+          }}
+        />
+      )}
 
       {/* Preview / Enable Consent Dialog */}
       {modalPlugin && (

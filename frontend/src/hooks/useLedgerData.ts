@@ -327,6 +327,8 @@ export function useLedgerData({
   dataModeRef.current = dataMode;
   const ledgerVersionRef = useRef<string | null>(null);
   const pluginsVersionRef = useRef<string | null>(null);
+  const pluginsTokenRef = useRef<string | null>(null);
+  const [failedPluginsToken, setFailedPluginsToken] = useState<string | null>(null);
   const cacheRef = useRef<Map<string, CacheEntry>>(new Map());
   const cacheUnitsRef = useRef(0);
   const resetDataRef = useRef<() => void>(() => {});
@@ -1661,8 +1663,36 @@ export function useLedgerData({
     shownSecretNames = [];
   }
 
+  // Plugin cards older than the ledger are made again once, while Summary is open.
+  const pluginsToken =
+    (tab === "overview" &&
+      effectiveLoadedTabs.overview &&
+      !tabDataStaleForChoice &&
+      shownOverview?.plugins_refresh_token) ||
+    null;
+  useEffect(() => {
+    if (!pluginsToken || pluginsTokenRef.current === pluginsToken) return;
+    pluginsTokenRef.current = pluginsToken;
+    void (async () => {
+      try {
+        await apiJson("/api/extensions/plugins/refresh", { method: "POST" });
+        await refreshAfterWrite();
+      } catch {
+        // The card says it is out of date.
+      }
+      // Seen only if the page still has this token, so nothing was made again.
+      setFailedPluginsToken(pluginsToken);
+    })();
+  }, [pluginsToken, refreshAfterWrite]);
+  const pluginsRefresh = !pluginsToken
+    ? null
+    : pluginsToken === failedPluginsToken
+    ? ("failed" as const)
+    : ("updating" as const);
+
   return {
     meta: modeChanged ? null : meta,
+    pluginsRefresh,
     overview: shownOverview,
     dataHealth: shownHealth,
     holdings: shownHoldings,

@@ -406,6 +406,49 @@ def parse_manifest_toml(raw_toml: str | bytes) -> PluginManifest:
     )
 
 
+def check_plugin_setting(spec: PluginSettingSpec, raw_val: Any) -> str | int | bool:
+    """One setting's normalized value; raises `ManifestError` when its type or limits refuse it."""
+    if spec.type == "decimal":
+        dec = _parse_finite_decimal(raw_val, field=spec.key)
+        if spec.min_value is not None and dec < Decimal(str(spec.min_value)):
+            raise ManifestError(f"Setting '{spec.label}' must be at least {spec.min_value}.")
+        if spec.max_value is not None and dec > Decimal(str(spec.max_value)):
+            raise ManifestError(f"Setting '{spec.label}' must be at most {spec.max_value}.")
+        return _format_decimal_str(dec)
+    elif spec.type == "integer":
+        if isinstance(raw_val, bool):
+            raise ManifestError(f"Setting '{spec.label}' must be an integer.")
+        if isinstance(raw_val, int):
+            iv = raw_val
+        elif isinstance(raw_val, str) and re.fullmatch(r"-?[0-9]+", raw_val.strip()):
+            iv = int(raw_val.strip())
+        else:
+            raise ManifestError(f"Setting '{spec.label}' must be an integer.")
+        if spec.min_value is not None and iv < int(spec.min_value):
+            raise ManifestError(f"Setting '{spec.label}' must be at least {spec.min_value}.")
+        if spec.max_value is not None and iv > int(spec.max_value):
+            raise ManifestError(f"Setting '{spec.label}' must be at most {spec.max_value}.")
+        return iv
+    elif spec.type == "boolean":
+        if isinstance(raw_val, bool):
+            return raw_val
+        elif isinstance(raw_val, str) and raw_val.strip().lower() in ("true", "false"):
+            return raw_val.strip().lower() == "true"
+        else:
+            raise ManifestError(f"Setting '{spec.label}' must be true or false.")
+    elif spec.type == "select":
+        text = _clean_text(raw_val, field=spec.key, min_len=1, max_len=60)
+        if text not in spec.options:
+            raise ManifestError(
+                f"Setting '{spec.label}' must be one of: {', '.join(spec.options)}."
+            )
+        return text
+    else:  # string
+        max_len = spec.max_length or 80
+        text = _clean_text(raw_val, field=spec.key, min_len=0, max_len=max_len)
+        return redact_text(text)
+
+
 def validate_plugin_settings(
     manifest: PluginManifest,
     values: Mapping[str, Any] | None,
@@ -421,46 +464,7 @@ def validate_plugin_settings(
         raise ManifestError(f"Unknown setting key(s): {', '.join(sorted(unknown))}.")
 
     for key, raw_val in values.items():
-        spec = specs_by_key[key]
-        if spec.type == "decimal":
-            dec = _parse_finite_decimal(raw_val, field=key)
-            if spec.min_value is not None and dec < Decimal(str(spec.min_value)):
-                raise ManifestError(f"Setting '{spec.label}' must be at least {spec.min_value}.")
-            if spec.max_value is not None and dec > Decimal(str(spec.max_value)):
-                raise ManifestError(f"Setting '{spec.label}' must be at most {spec.max_value}.")
-            merged[key] = _format_decimal_str(dec)
-        elif spec.type == "integer":
-            if isinstance(raw_val, bool):
-                raise ManifestError(f"Setting '{spec.label}' must be an integer.")
-            if isinstance(raw_val, int):
-                iv = raw_val
-            elif isinstance(raw_val, str) and re.fullmatch(r"-?[0-9]+", raw_val.strip()):
-                iv = int(raw_val.strip())
-            else:
-                raise ManifestError(f"Setting '{spec.label}' must be an integer.")
-            if spec.min_value is not None and iv < int(spec.min_value):
-                raise ManifestError(f"Setting '{spec.label}' must be at least {spec.min_value}.")
-            if spec.max_value is not None and iv > int(spec.max_value):
-                raise ManifestError(f"Setting '{spec.label}' must be at most {spec.max_value}.")
-            merged[key] = iv
-        elif spec.type == "boolean":
-            if isinstance(raw_val, bool):
-                merged[key] = raw_val
-            elif isinstance(raw_val, str) and raw_val.strip().lower() in ("true", "false"):
-                merged[key] = raw_val.strip().lower() == "true"
-            else:
-                raise ManifestError(f"Setting '{spec.label}' must be true or false.")
-        elif spec.type == "select":
-            text = _clean_text(raw_val, field=key, min_len=1, max_len=60)
-            if text not in spec.options:
-                raise ManifestError(
-                    f"Setting '{spec.label}' must be one of: {', '.join(spec.options)}."
-                )
-            merged[key] = text
-        else:  # string
-            max_len = spec.max_length or 80
-            text = _clean_text(raw_val, field=key, min_len=0, max_len=max_len)
-            merged[key] = redact_text(text)
+        merged[key] = check_plugin_setting(specs_by_key[key], raw_val)
 
     # Plugin-specific invariant for bundled asset_drift: target equity + debt + gold must sum to 100.
     if manifest.id == "asset_drift":

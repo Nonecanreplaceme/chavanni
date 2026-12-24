@@ -76,7 +76,7 @@ from chavanni.core.settings import (
 )
 
 MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
-COMPATIBLE_ARCHIVE_SCHEMA_VERSIONS: frozenset[int] = frozenset({1, 2, 3, 4, 5, 6, 7, SCHEMA_VERSION})
+COMPATIBLE_ARCHIVE_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, SCHEMA_VERSION + 1))
 EXPORT_MARKER_PREFIX = "imported_ledger_export:"
 _ARCHIVE_EVENT_TYPES = ALLOWED_EVENT_TYPES | {"REVERSAL"}
 _ARCHIVE_INSTRUMENT_KINDS = ALLOWED_KINDS | {"benchmark"}

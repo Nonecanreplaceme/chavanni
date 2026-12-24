@@ -173,8 +173,8 @@ def run_wasm_plugin(
             error_kind="input_limit",
         )
 
-    started = time.monotonic()
     with _WASM_CHILD_LOCK:
+        started = time.monotonic()  # waiting for another plugin isn't this one's time
         with tempfile.TemporaryDirectory(prefix="chavanni-wasm-") as tmpdir:
             os.chmod(tmpdir, 0o700)
             tmp_path = Path(tmpdir)

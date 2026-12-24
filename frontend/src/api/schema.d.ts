@@ -2560,6 +2560,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/extensions/plugins/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Outdated Plugins
+         * @description Run the plugins whose cards and alerts are older than the ledger.
+         */
+        post: operations["refresh_outdated_plugins_api_extensions_plugins_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/extensions/plugins/upload": {
         parameters: {
             query?: never;
@@ -7244,6 +7264,12 @@ export interface components {
             /** Generated At */
             generated_at: string;
             /**
+             * Outdated
+             * @description The ledger changed after this card was made.
+             * @default false
+             */
+            outdated: boolean;
+            /**
              * Stale Refresh
              * @default false
              */
@@ -7440,6 +7466,11 @@ export interface components {
              * @description Cached Overview cards emitted by enabled, unpaused sandboxed WASM plugins (household scope only).
              */
             plugin_cards?: components["schemas"]["OverviewPluginCardDto"][];
+            /**
+             * Plugins Refresh Token
+             * @description Set when a plugin that is on last ran on older data. Post to `/api/extensions/plugins/refresh` once per value to run those plugins again.
+             */
+            plugins_refresh_token?: string | null;
         };
         /**
          * OwnerConflictDto
@@ -7667,6 +7698,11 @@ export interface components {
             settings_values: {
                 [key: string]: string | number | boolean;
             };
+            /**
+             * Settings Reset
+             * @description Labels of saved settings that this version refuses; they have their defaults.
+             */
+            settings_reset?: string[];
             /** Last Run At */
             last_run_at?: string | null;
             /** Last Run Status */
@@ -15730,9 +15766,33 @@ export interface operations {
             };
         };
     };
-    upload_plugin_zip_api_extensions_plugins_upload_post: {
+    refresh_outdated_plugins_api_extensions_plugins_refresh_post: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: number;
+                    };
+                };
+            };
+        };
+    };
+    upload_plugin_zip_api_extensions_plugins_upload_post: {
+        parameters: {
+            query?: {
+                replace?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;

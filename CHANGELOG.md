@@ -37,6 +37,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - `chavanni import` names each row it skipped as a possible duplicate and how to add it.
 - **Mail fetcher** (`chavanni-imap-cas`) opens folders with spaces or other alphabets in their names, keeps running with `--watch` when the mail server or Chavanni drops the connection, and logs each check. A mistake in its config file, such as a misspelt setting, now stops it with a message instead of being ignored.
 - Approved changes to the same transaction, or to transactions of the same day, can be undone one after another in **To review**, newest first.
+- **Plugins:** cards update when you open Summary after your data changed, and an alert closes once it is no longer true or its plugin is off. A new version of your own plugin can be installed over the old one and keeps its settings, and removing one asks first.
 - **To review** no longer says that nothing is waiting when the list couldn't be loaded, stops offering an item that was handled in another tab, and shows the whole impact table on a laptop.
 - **Holdings** says when NPS couldn't be loaded, instead of "0 schemes".
 - An alert about a corporate action closes when you approve or reject it, and the number on **Inbox** counts the two once. A dismissed alert returns if its problem goes away and comes back.

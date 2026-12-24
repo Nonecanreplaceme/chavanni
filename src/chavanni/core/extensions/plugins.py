@@ -8,14 +8,15 @@ import hashlib
 import json
 import logging
 import sqlite3
-from collections.abc import Iterator, Mapping
+import time
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
-from chavanni.core.alerts import AlertInput, ingest_alerts
+from chavanni.core.alerts import AlertInput, close_plugin_alerts, ingest_alerts
 from chavanni.core.clock import today_ist
 from chavanni.core.config import Config
 from chavanni.core.db.connect import connect_rw, write_tx
@@ -24,6 +25,7 @@ from chavanni.core.extensions.manifest import (
     ManifestError,
     PluginManifest,
     build_permissions_summary,
+    check_plugin_setting,
     parse_manifest_toml,
     parse_plugin_zip,
     validate_plugin_settings,
@@ -40,6 +42,7 @@ from chavanni.core.extensions.wasm_runner import (
     WasmSandboxError,
     run_wasm_plugin,
 )
+from chavanni.core.ledger.cache import ledger_fingerprint
 from chavanni.core.log_redaction import redact_text
 from chavanni.core.permissions import ensure_private_dir, open_private_lock_file
 from chavanni.core.review_queue import enqueue_change_set
@@ -50,6 +53,7 @@ log = logging.getLogger(__name__)
 BUNDLED_DIR = Path(__file__).with_name("bundled")
 AUTO_PAUSE_FAILURE_THRESHOLD = 3
 PLUGIN_LOCK_FILENAME = "run-plugins.lock"
+PLUGIN_LOCK_WAIT_SECONDS = 30.0
 
 
 class PluginError(RuntimeError):
@@ -172,17 +176,47 @@ def _ensure_plugin_state_row(conn: sqlite3.Connection, plugin_id: str, now_iso: 
     return row
 
 
-def _parse_stored_settings(manifest: PluginManifest, raw_json: str | None) -> dict[str, str | int | bool]:
+def _alert_source(plugin_id: str) -> str:
+    return f"plugin:{plugin_id}"
+
+
+def _read_stored_settings(
+    manifest: PluginManifest, raw_json: str | None
+) -> tuple[dict[str, str | int | bool], list[str]]:
+    """The saved settings, and the labels of those that this version of the plugin doesn't accept.
+
+    An update can change a setting's limits. That setting gets its default; the others stay.
+    """
     defaults = manifest.default_settings()
-    if not raw_json:
-        return defaults
     try:
-        parsed = json.loads(raw_json)
-        if not isinstance(parsed, dict):
-            return defaults
-        return validate_plugin_settings(manifest, parsed)
-    except Exception:
-        return defaults
+        parsed = json.loads(raw_json or "{}")
+    except ValueError:
+        parsed = {}
+    saved = {k: v for k, v in parsed.items() if k in defaults} if isinstance(parsed, dict) else {}
+    try:
+        return validate_plugin_settings(manifest, saved), []
+    except ManifestError:
+        pass
+    kept: dict[str, Any] = {}
+    refused: list[str] = []
+    for spec in manifest.settings:
+        if spec.key not in saved:
+            continue
+        try:
+            check_plugin_setting(spec, saved[spec.key])
+        except ManifestError:
+            refused.append(spec.label)
+        else:
+            kept[spec.key] = saved[spec.key]
+    try:
+        return validate_plugin_settings(manifest, kept), refused
+    except ManifestError:
+        # Each value is fine by itself, but not together, such as targets that don't add up to 100%.
+        return defaults, [spec.label for spec in manifest.settings if spec.key in saved]
+
+
+def _parse_stored_settings(manifest: PluginManifest, raw_json: str | None) -> dict[str, str | int | bool]:
+    return _read_stored_settings(manifest, raw_json)[0]
 
 
 def _parse_logs(raw_json: str | None) -> list[str]:
@@ -214,7 +248,7 @@ def plugin_summary_dict(
     else:
         status = "active"
 
-    settings_values = _parse_stored_settings(
+    settings_values, settings_reset = _read_stored_settings(
         plugin.manifest, str(state["settings_json"]) if state is not None else None
     )
     return {
@@ -231,6 +265,7 @@ def plugin_summary_dict(
         "outputs": list(plugin.manifest.outputs),
         "settings_schema": [spec.to_dict() for spec in plugin.manifest.settings],
         "settings_values": settings_values,
+        "settings_reset": settings_reset,
         "last_run_at": str(state["last_run_at"]) if (state is not None and state["last_run_at"]) else None,
         "last_run_status": (
             str(state["last_run_status"]) if (state is not None and state["last_run_status"]) else None
@@ -267,18 +302,26 @@ def list_plugins_with_state(conn: sqlite3.Connection) -> dict[str, Any]:
 
 @contextlib.contextmanager
 def _acquire_plugin_lock(config: Config) -> Iterator[None]:
-    """Acquire shared non-blocking flock (`locks/run-plugins.lock`) visible across web & scheduler."""
+    """Hold the lock shared by web and scheduler, after waiting a while for a run that has it.
+
+    Summary runs outdated plugins by itself, so a click on another page must not fail for that.
+    """
     ensure_private_dir(config.locks_dir)
     lock_path = config.locks_dir / PLUGIN_LOCK_FILENAME
     fh = open_private_lock_file(lock_path, "w")
     try:
-        try:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise PluginError(
-                "Another plugin run is already in progress. Try again in a moment.",
-                status_code=409,
-            ) from exc
+        deadline = time.monotonic() + PLUGIN_LOCK_WAIT_SECONDS
+        while True:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as exc:
+                if time.monotonic() >= deadline:
+                    raise PluginError(
+                        "Another plugin run is already in progress. Try again in a moment.",
+                        status_code=409,
+                    ) from exc
+            time.sleep(0.1)
         try:
             yield
         finally:
@@ -346,11 +389,24 @@ def preview_plugin_on_sample(
     }
 
 
+def _name_and_version(manifest_toml: str, plugin_id: str) -> str:
+    try:
+        manifest = parse_manifest_toml(manifest_toml)
+    except ManifestError:
+        return f"Plugin '{plugin_id}'"
+    return f"{manifest.name} {manifest.version}"
+
+
 def install_user_plugin_zip(
     conn: sqlite3.Connection,
     zip_bytes: bytes,
+    *,
+    replace: bool = False,
 ) -> dict[str, Any]:
-    """Validate and store a user-uploaded .zip plugin (always starts OFF and Unverified)."""
+    """Validate and store a user-uploaded .zip plugin (always starts OFF and Unverified).
+
+    With `replace`, an installed plugin with the same id is updated and keeps its settings.
+    """
     bundled_ids = set(discover_bundled_plugins().keys())
     try:
         parsed = parse_plugin_zip(zip_bytes, bundled_ids=bundled_ids)
@@ -360,16 +416,18 @@ def install_user_plugin_zip(
     now_iso = datetime.now(UTC).isoformat()
     with write_tx(conn):
         existing = conn.execute(
-            "SELECT id FROM user_plugins WHERE id = ?", (parsed.manifest.id,)
+            "SELECT manifest_toml FROM user_plugins WHERE id = ?", (parsed.manifest.id,)
         ).fetchone()
-        if existing is not None:
+        if existing is not None and not replace:
             raise PluginError(
-                f"Plugin '{parsed.manifest.id}' is already installed. Remove it first before uploading a replacement.",
+                f"{_name_and_version(str(existing['manifest_toml']), parsed.manifest.id)} is already "
+                f"installed. Replace it with {parsed.manifest.name} {parsed.manifest.version}? "
+                "Its settings are kept, and it will be off until you turn it on.",
                 status_code=409,
             )
         conn.execute(
             """
-            INSERT INTO user_plugins (id, manifest_toml, wasm_blob, wasm_sha256, installed_at)
+            INSERT OR REPLACE INTO user_plugins (id, manifest_toml, wasm_blob, wasm_sha256, installed_at)
             VALUES (?, ?, ?, ?, ?)
             """,
             (
@@ -381,7 +439,21 @@ def install_user_plugin_zip(
             ),
         )
         conn.execute("DELETE FROM plugin_cards WHERE plugin_id = ?", (parsed.manifest.id,))
-        conn.execute("DELETE FROM plugin_state WHERE plugin_id = ?", (parsed.manifest.id,))
+        if existing is None:
+            conn.execute("DELETE FROM plugin_state WHERE plugin_id = ?", (parsed.manifest.id,))
+        else:
+            conn.execute(
+                """
+                UPDATE plugin_state
+                SET enabled = 0, paused_at = NULL, pause_reason = NULL, consecutive_failures = 0,
+                    last_run_at = NULL, last_run_status = NULL, last_run_duration_ms = NULL,
+                    last_run_fuel = NULL, last_error = NULL, last_logs_json = '[]',
+                    settings_revision = settings_revision + 1, input_version = NULL, updated_at = ?
+                WHERE plugin_id = ?
+                """,
+                (now_iso, parsed.manifest.id),
+            )
+            close_plugin_alerts(conn, _alert_source(parsed.manifest.id), include_dismissed=False)
         state = _ensure_plugin_state_row(conn, parsed.manifest.id, now_iso)
 
     installed = InstalledPlugin(
@@ -395,13 +467,14 @@ def install_user_plugin_zip(
 
 
 def uninstall_user_plugin(conn: sqlite3.Connection, plugin_id: str) -> None:
-    """Remove a user-installed plugin, its state, and its cached cards."""
+    """Remove a user-installed plugin, its state, and its cached cards, and close its alerts."""
     if plugin_id in discover_bundled_plugins():
         raise PluginError("Bundled plugins cannot be removed; turn them off instead.", status_code=400)
     with write_tx(conn):
         cur = conn.execute("DELETE FROM user_plugins WHERE id = ?", (plugin_id,))
         if cur.rowcount == 0:
             raise PluginError(f"Unknown user plugin '{plugin_id}'.", status_code=404)
+        close_plugin_alerts(conn, _alert_source(plugin_id), include_dismissed=True)
         conn.execute("DELETE FROM plugin_cards WHERE plugin_id = ?", (plugin_id,))
         conn.execute("DELETE FROM plugin_state WHERE plugin_id = ?", (plugin_id,))
 
@@ -418,6 +491,11 @@ def set_plugins_global_enabled(conn: sqlite3.Connection, enabled: bool) -> bool:
             """,
             (val, now_iso),
         )
+        if not enabled:
+            for row in conn.execute("SELECT plugin_id FROM plugin_state").fetchall():
+                close_plugin_alerts(conn, _alert_source(str(row["plugin_id"])), include_dismissed=False)
+            # Once they are on again, each runs when Summary is opened.
+            conn.execute("UPDATE plugin_state SET input_version = NULL, updated_at = ?", (now_iso,))
     return enabled
 
 
@@ -478,6 +556,9 @@ def _execute_plugin_locked(
     expected_rev = int(state["settings_revision"])
     settings = _parse_stored_settings(plugin.manifest, str(state["settings_json"]))
 
+    # Taken before the views are read: a change in between makes the result count as outdated.
+    input_version = ledger_fingerprint(conn)
+
     # Step 3: Create consistent read snapshot and ensure no open write transaction during execution.
     views = build_plugin_views(conn, plugin.manifest.views, as_of=run_date)
     input_payload = {
@@ -517,6 +598,7 @@ def _execute_plugin_locked(
         config,
         plugin,
         expected_rev=expected_rev,
+        input_version=input_version,
         run_date=run_date,
         duration_ms=duration_ms,
         fuel_consumed=fuel_consumed,
@@ -535,6 +617,7 @@ def _save_plugin_run(
     plugin: InstalledPlugin,
     *,
     expected_rev: int,
+    input_version: str,
     run_date: date,
     duration_ms: int,
     fuel_consumed: int,
@@ -601,6 +684,7 @@ def _save_plugin_run(
                     last_run_duration_ms = ?,
                     last_run_fuel = ?,
                     last_error = ?,
+                    input_version = ?,
                     updated_at = ?
                 WHERE plugin_id = ?
                 """,
@@ -612,6 +696,7 @@ def _save_plugin_run(
                     duration_ms,
                     fuel_consumed,
                     run_error or "Execution failed.",
+                    input_version,
                     finished_iso,
                     plugin_id,
                 ),
@@ -647,35 +732,34 @@ def _save_plugin_run(
                 ),
             )
 
-        source_tag = f"plugin:{plugin.manifest.id}@{plugin.manifest.version}"
-        if alerts:
-            alert_inputs = [
-                AlertInput(
-                    source=source_tag,
-                    dedup_key=f"plugin:{plugin.manifest.id}:{a['dedup_key']}",
-                    rule_id=None,
-                    severity=a["severity"],
-                    title=a["title"],
-                    body=a["body"],
-                    link=a.get("link_path"),
-                    figure_unknown=False,
-                )
-                for a in alerts
-            ]
-            # Unverified plugins are strictly Inbox-only in v1 (never enqueue external webhooks).
-            ingest_alerts(
-                conn,
-                config,
-                alert_inputs,
-                deliver_webhook=(plugin.source == "bundled"),
+        alert_inputs = [
+            AlertInput(
+                source=_alert_source(plugin_id),
+                dedup_key=f"plugin:{plugin_id}:{a['dedup_key']}",
+                rule_id=None,
+                severity=a["severity"],
+                title=a["title"],
+                body=a["body"],
+                link=a.get("link_path"),
+                figure_unknown=False,
             )
+            for a in alerts
+        ]
+        # Unverified plugins are strictly Inbox-only in v1 (never enqueue external webhooks).
+        ingest_alerts(conn, config, alert_inputs, deliver_webhook=(plugin.source == "bundled"))
+        close_plugin_alerts(
+            conn,
+            _alert_source(plugin_id),
+            still_true={item.dedup_key for item in alert_inputs},
+            include_dismissed=True,
+        )
 
         for prop in proposals:
             enqueue_change_set(
                 conn,
                 operations=prop["operations"],
                 evidence=prop.get("evidence"),
-                producer=source_tag,
+                producer=f"plugin:{plugin_id}@{plugin.manifest.version}",
                 producer_label=f"{plugin.manifest.name} (plugin)",
                 retry_key=prop.get("retry_key"),
                 title=prop["title"],
@@ -694,6 +778,7 @@ def _save_plugin_run(
                 last_run_fuel = ?,
                 last_error = NULL,
                 last_logs_json = ?,
+                input_version = ?,
                 updated_at = ?
             WHERE plugin_id = ?
             """,
@@ -702,6 +787,7 @@ def _save_plugin_run(
                 duration_ms,
                 fuel_consumed,
                 json.dumps(logs, separators=(",", ":"), ensure_ascii=False),
+                input_version,
                 finished_iso,
                 plugin_id,
             ),
@@ -757,6 +843,7 @@ def toggle_plugin(
                     (now_iso, plugin_id),
                 )
                 conn.execute("DELETE FROM plugin_cards WHERE plugin_id = ?", (plugin_id,))
+                close_plugin_alerts(conn, _alert_source(plugin_id), include_dismissed=False)
 
         if enabled and _is_plugins_globally_enabled(conn):
             fresh = conn.execute(
@@ -838,8 +925,9 @@ def run_all_enabled_plugins(
     *,
     as_of: date | None = None,
     already_locked: bool = False,
+    only_outdated: bool = False,
 ) -> dict[str, Any]:
-    """Scheduled job handler: run every enabled, non-paused plugin sequentially."""
+    """Run every enabled, non-paused plugin one after another, or only the outdated ones."""
     lock_cm = contextlib.nullcontext() if already_locked else _acquire_plugin_lock(config)
     with lock_cm:
         conn = connect_rw(config.db_path)
@@ -855,6 +943,9 @@ def run_all_enabled_plugins(
                 ).fetchall()
             }
             eligible = [p for p in plugins if p.manifest.id in states]
+            if only_outdated:
+                outdated = outdated_plugin_ids(conn, ledger_fingerprint(conn))
+                eligible = [p for p in eligible if p.manifest.id in outdated]
             if not eligible:
                 return {"ran": 0, "ok": 0, "failed": 0}
 
@@ -899,6 +990,21 @@ def run_all_enabled_plugins(
             conn.close()
 
 
+def outdated_plugin_ids(conn: sqlite3.Connection, ledger_version: str) -> set[str]:
+    """Plugins that are on and last ran on other data than the ledger has now."""
+    if not _is_plugins_globally_enabled(conn):
+        return set()
+    rows = conn.execute(
+        """
+        SELECT plugin_id FROM plugin_state
+        WHERE enabled = 1 AND paused_at IS NULL AND input_version IS NOT ?
+        """,
+        (ledger_version,),
+    ).fetchall()
+    ids = {str(r["plugin_id"]) for r in rows}
+    return ids & {p.manifest.id for p in list_installed_plugins(conn)} if ids else ids
+
+
 def plugins_version(conn: sqlite3.Connection) -> str:
     """Compact digest of plugin runtime state, cached cards, and global kill switch for polling."""
     h = hashlib.blake2b(digest_size=12)
@@ -926,7 +1032,9 @@ def plugins_version(conn: sqlite3.Connection) -> str:
     return h.hexdigest()
 
 
-def load_overview_plugin_cards(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+def load_overview_plugin_cards(
+    conn: sqlite3.Connection, *, outdated: Collection[str] = ()
+) -> list[dict[str, Any]]:
     """Return active, non-paused plugin cards for household-scope Overview."""
     if not _is_plugins_globally_enabled(conn):
         return []
@@ -959,6 +1067,7 @@ def load_overview_plugin_cards(conn: sqlite3.Connection) -> list[dict[str, Any]]
                 "card_key": str(row["card_key"]),
                 "run_date": str(row["run_date"]),
                 "generated_at": str(row["generated_at"]),
+                "outdated": pid in outdated,
                 "stale_refresh": str(row["last_run_status"] or "") == "error",
                 "stale_error": (
                     str(row["last_error"])

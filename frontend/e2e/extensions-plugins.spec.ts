@@ -154,6 +154,7 @@ test("Settings Extensions: preview on sample, enable, Overview drift card, setti
   await expect(customRow.getByText("Off", { exact: true }).first()).toBeVisible();
 
   await customRow.getByRole("button", { name: /Remove/ }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
   await expect(customRow).toHaveCount(0);
 
   // Dark mode axe check on Settings -> Extensions.

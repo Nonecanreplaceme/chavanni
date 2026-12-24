@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
+import time
 import zipfile
 from pathlib import Path
 
@@ -14,6 +16,7 @@ from fastapi.testclient import TestClient
 from chavanni.core.config import Config
 from chavanni.core.db.connect import connect_rw
 from chavanni.core.db.migrate import migrate
+from chavanni.core.extensions import wasm_runner
 from chavanni.core.extensions.contract import CONTRACT_SCHEMA_PATH
 from chavanni.core.extensions.plugins import BUNDLED_DIR, discover_bundled_plugins
 from chavanni.core.extensions.wasm_runner import (
@@ -292,3 +295,23 @@ def test_bundled_artifacts_and_wheel_packaging(tmp_path: Path) -> None:
     assert "chavanni/core/extensions/bundled/asset_drift/plugin.wasm" in names
     assert "chavanni/core/extensions/bundled/goal_projection/manifest.toml" in names
     assert "chavanni/core/extensions/bundled/goal_projection/plugin.wasm" in names
+
+
+def test_waiting_for_another_plugin_is_not_counted_as_running_time() -> None:
+    prints_an_empty_object = r"""
+    (module
+      (import "wasi_snapshot_preview1" "fd_write" (func $fd_write (param i32 i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "\08\00\00\00\02\00\00\00{}")
+      (func (export "_start") (drop (call $fd_write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 16)))))
+    """
+    wasm = _wat_to_wasm_in_subprocess(prints_an_empty_object)
+    held = 1.5
+    wasm_runner._WASM_CHILD_LOCK.acquire()
+    timer = threading.Timer(held, wasm_runner._WASM_CHILD_LOCK.release)
+    timer.start()
+    began = time.monotonic()
+    result = run_wasm_plugin(plugin_id="waits", wasm_bytes=wasm, input_payload={})
+    waited_and_ran = time.monotonic() - began
+    timer.join()
+    assert result.duration_ms <= (waited_and_ran - held) * 1000 + 100

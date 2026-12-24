@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import sqlite3
 import subprocess
 import sys
 import zipfile
@@ -13,10 +14,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from chavanni.core.alert_rules import evaluate_alert_rules
+from chavanni.core.alerts import dismiss_alert
 from chavanni.core.analytics.data_health import build_data_health
 from chavanni.core.config import Config
 from chavanni.core.db.connect import connect_rw, write_tx
-from chavanni.core.db.migrate import migrate
+from chavanni.core.db.migrate import MIGRATIONS_DIR, migrate
 from chavanni.core.db.restore import finalize_staged_database
 from chavanni.core.extensions import plugins as plugins_mod
 from chavanni.core.extensions.plugins import (
@@ -27,6 +29,7 @@ from chavanni.core.extensions.plugins import (
     set_plugins_global_enabled,
     toggle_plugin,
     uninstall_user_plugin,
+    update_plugin_settings,
 )
 from chavanni.core.ingest.pipeline import preview_import
 from chavanni.core.ledger.engine import load_ledger
@@ -151,7 +154,7 @@ outputs = ["cards", "alerts", "proposals"]
         assert outcome.alerts_count == 1
         assert outcome.proposals_count == 1
 
-        alert_row = conn.execute("SELECT * FROM alerts WHERE source = 'plugin:unverified_router@1.0.0'").fetchone()
+        alert_row = conn.execute("SELECT * FROM alerts WHERE source = 'plugin:unverified_router'").fetchone()
         assert alert_row is not None
         assert alert_row["dedup_key"] == "plugin:unverified_router:test-alert"
 
@@ -181,18 +184,177 @@ outputs = ["cards", "alerts", "proposals"]
         conn.close()
 
 
-def _install(conn, plugin_id: str, output: dict) -> None:
+def _install(
+    conn, plugin_id: str, output: dict, *, version: str = "1.0.0", settings: str = "", replace: bool = False
+) -> dict:
     manifest = f"""
 schema_version = 1
 id = "{plugin_id}"
 name = "{plugin_id}"
-version = "1.0.0"
+version = "{version}"
 description = "Prints a fixed output"
 views = ["overview"]
-outputs = ["cards", "proposals"]
+outputs = ["cards", "alerts", "proposals"]
+{settings}
 """
     full = {"schema_version": 1, "cards": [], "alerts": [], "proposals": [], "logs": [], **output}
-    install_user_plugin_zip(conn, _make_plugin_zip(manifest, _make_static_output_wasm(json.dumps(full))))
+    zip_bytes = _make_plugin_zip(manifest, _make_static_output_wasm(json.dumps(full)))
+    return install_user_plugin_zip(conn, zip_bytes, replace=replace)
+
+
+def _alerts(*keys: str) -> dict:
+    return {"alerts": [{"dedup_key": k, "severity": "warning", "title": k, "body": "B"} for k in keys]}
+
+
+def _alert_states(conn) -> dict[str, str]:
+    rows = conn.execute("SELECT dedup_key, state FROM alerts WHERE source = 'plugin:p1'").fetchall()
+    return {str(r["dedup_key"]).removeprefix("plugin:p1:"): str(r["state"]) for r in rows}
+
+
+@pytest.fixture
+def ledger(tmp_path: Path):
+    cfg = Config.load(data_dir=tmp_path / "data", config_dir=tmp_path / "config")
+    cfg.ensure_dirs()
+    migrate(cfg.db_path)
+    conn = connect_rw(cfg.db_path)
+    yield cfg, conn
+    conn.close()
+
+
+def test_plugin_alerts_close_when_no_longer_true(ledger) -> None:
+    cfg, conn = ledger
+    _install(conn, "p1", _alerts("drift", "muted"))
+    toggle_plugin(conn, cfg, "p1", enabled=True)
+    muted = conn.execute("SELECT id FROM alerts WHERE dedup_key = 'plugin:p1:muted'").fetchone()["id"]
+    dismiss_alert(conn, int(muted))
+
+    toggle_plugin(conn, cfg, "p1", enabled=False)
+    assert _alert_states(conn) == {"drift": "resolved", "muted": "dismissed"}
+    toggle_plugin(conn, cfg, "p1", enabled=True)
+    assert _alert_states(conn) == {"drift": "active", "muted": "dismissed"}
+
+    set_plugins_global_enabled(conn, False)
+    assert _alert_states(conn) == {"drift": "resolved", "muted": "dismissed"}
+    set_plugins_global_enabled(conn, True)
+    assert run_all_enabled_plugins(cfg, only_outdated=True)["ok"] == 1
+    assert _alert_states(conn) == {"drift": "active", "muted": "dismissed"}
+
+    # A failed run says nothing about them.
+    with write_tx(conn):
+        conn.execute("UPDATE user_plugins SET wasm_blob = ?", (_make_static_output_wasm("no JSON"),))
+    assert run_all_enabled_plugins(cfg)["failed"] == 1
+    assert _alert_states(conn) == {"drift": "active", "muted": "dismissed"}
+
+    # A newer version that no longer reports `muted`.
+    _install(conn, "p1", _alerts("drift"), version="1.1.0", replace=True)
+    assert _alert_states(conn) == {"drift": "resolved", "muted": "dismissed"}
+    toggle_plugin(conn, cfg, "p1", enabled=True)
+    assert _alert_states(conn) == {"drift": "active", "muted": "resolved"}
+
+    uninstall_user_plugin(conn, "p1")
+    assert _alert_states(conn) == {"drift": "resolved", "muted": "resolved"}
+
+
+_LIMIT = """
+[[settings]]
+key = "limit"
+label = "Limit"
+type = "integer"
+default = 5
+min = 1
+max = {max}
+
+[[settings]]
+key = "note"
+label = "Note"
+type = "string"
+default = ""
+"""
+
+
+def test_replacing_a_plugin_keeps_settings_that_still_fit(ledger) -> None:
+    cfg, conn = ledger
+    _install(conn, "p1", {"cards": [{"key": "c", "title": "Old"}]}, settings=_LIMIT.format(max=50))
+    update_plugin_settings(conn, cfg, "p1", settings={"limit": 40, "note": "mine"})
+    toggle_plugin(conn, cfg, "p1", enabled=True)
+
+    with pytest.raises(PluginError) as refused:
+        _install(conn, "p1", {}, version="1.1.0", settings=_LIMIT.format(max=50))
+    assert refused.value.status_code == 409
+    assert "p1 1.0.0" in str(refused.value) and "p1 1.1.0" in str(refused.value)
+
+    updated = _install(conn, "p1", {}, version="1.1.0", settings=_LIMIT.format(max=50), replace=True)
+    assert (updated["version"], updated["enabled"]) == ("1.1.0", False)
+    assert updated["settings_values"] == {"limit": 40, "note": "mine"} and updated["settings_reset"] == []
+    assert conn.execute("SELECT count(*) FROM plugin_cards").fetchone()[0] == 0
+
+    stricter = _install(conn, "p1", {}, version="2.0.0", settings=_LIMIT.format(max=10), replace=True)
+    assert stricter["settings_values"] == {"limit": 5, "note": "mine"}
+    assert stricter["settings_reset"] == ["Limit"]
+
+
+def test_only_plugins_older_than_the_ledger_run_again_and_a_failing_one_once(ledger) -> None:
+    cfg, conn = ledger
+    _install(conn, "fine", {"cards": [{"key": "c", "title": "Fine"}]})
+    _install(conn, "refused", {"cards": [{"key": "c", "title": "\ud800"}]})
+    toggle_plugin(conn, cfg, "fine", enabled=True)
+    toggle_plugin(conn, cfg, "refused", enabled=True)
+    assert run_all_enabled_plugins(cfg, only_outdated=True)["ran"] == 0
+
+    with write_tx(conn):
+        conn.execute(
+            "INSERT INTO pans (pan, label, is_primary, created_at) "
+            "VALUES ('ABCDE1234F', 'Primary', 1, '2025-01-01T00:00:00+00:00')"
+        )
+    changed = run_all_enabled_plugins(cfg, only_outdated=True)
+    assert (changed["ran"], changed["ok"], changed["failed"]) == (2, 1, 1)
+    assert run_all_enabled_plugins(cfg, only_outdated=True)["ran"] == 0
+
+
+def test_upgrade_merges_alerts_of_older_plugin_versions(tmp_path: Path) -> None:
+    path = tmp_path / "v8.db"
+    old = sqlite3.connect(path)
+    for file in sorted(MIGRATIONS_DIR.glob("00[1-8]_*.sql")):
+        old.executescript(file.read_text(encoding="utf-8"))
+    now = "2026-01-01T00:00:00+00:00"
+    for alert_id, source, key in [
+        (1, "plugin:p1@1.0.0", "k"),
+        (2, "plugin:p1@1.1.0", "k"),
+        (3, "plugin:p1@1.0.0", "only-old"),
+        (4, "plugin:p1x@1.0.0", "k"),
+        (5, "builtin:stale_prices", "k"),
+    ]:
+        old.execute(
+            "INSERT INTO alerts (id, source, dedup_key, severity, title, body, first_seen_at, last_seen_at,"
+            " created_at, updated_at) VALUES (?, ?, ?, 'info', 'T', 'B', ?, ?, ?, ?)",
+            (alert_id, source, key, now, now, now, now),
+        )
+        old.execute(
+            "INSERT INTO alert_deliveries (alert_id, status, created_at, updated_at) VALUES (?, 'delivered', ?, ?)",
+            (alert_id, now, now),
+        )
+    # p1x is off, so nothing would ever close its alert.
+    for plugin_id, enabled in [("p1", 1), ("p1x", 0)]:
+        old.execute(
+            "INSERT INTO plugin_state (plugin_id, enabled, updated_at) VALUES (?, ?, ?)", (plugin_id, enabled, now)
+        )
+    old.execute("PRAGMA user_version = 8")
+    old.commit()
+    old.close()
+
+    migrate(path, backup=False)
+    conn = connect_rw(path)
+    try:
+        assert [tuple(r) for r in conn.execute("SELECT id, source, state FROM alerts ORDER BY id")] == [
+            (2, "plugin:p1", "active"),
+            (3, "plugin:p1", "active"),
+            (4, "plugin:p1x", "resolved"),
+            (5, "builtin:stale_prices", "active"),
+        ]
+        sent = conn.execute("SELECT alert_id FROM alert_deliveries ORDER BY alert_id").fetchall()
+        assert [r["alert_id"] for r in sent] == [2, 3, 4, 5]
+    finally:
+        conn.close()
 
 
 def _split_proposal(quote: str, **op: object) -> dict:
@@ -390,6 +552,16 @@ def test_overview_hides_cards_when_pan_filtered_or_globally_disabled(
         assert len(ov["plugin_cards"]) == 1
         assert ov["plugin_cards"][0]["plugin_id"] == "asset_drift"
 
+        # A changed ledger marks the card as outdated until the page has the plugins run again.
+        assert ov["plugins_refresh_token"] is None and ov["plugin_cards"][0]["outdated"] is False
+        with sqlite3.connect(cfg.db_path) as other:
+            other.execute("UPDATE pans SET label = 'Renamed'")
+        ov = client.get("/api/overview").json()
+        assert ov["plugins_refresh_token"] and ov["plugin_cards"][0]["outdated"] is True
+        assert client.post("/api/extensions/plugins/refresh").json() == {"ran": 1, "ok": 1, "failed": 0}
+        ov = client.get("/api/overview").json()
+        assert ov["plugins_refresh_token"] is None and ov["plugin_cards"][0]["outdated"] is False
+
         # Filtered by PAN -> plugin cards hidden.
         meta = client.get("/api/meta").json()
         pan_id = meta["pans"][0]["pan_id"]
@@ -427,7 +599,8 @@ outputs = ["cards"]
     try:
         install_user_plugin_zip(conn, _make_plugin_zip(manifest, wasm))
         toggle_plugin(conn, cfg, "restored_demo", enabled=True)
-        assert conn.execute("SELECT count(*) FROM plugin_cards").fetchone()[0] == 1
+        toggle_plugin(conn, cfg, "asset_drift", enabled=True)
+        assert conn.execute("SELECT count(*) FROM plugin_cards").fetchone()[0] == 2
     finally:
         conn.close()
 
@@ -440,6 +613,9 @@ outputs = ["cards"]
         assert st["paused_at"] is not None
         assert st["pause_reason"] == "restored_from_backup"
         assert conn.execute("SELECT count(*) FROM plugin_cards").fetchone()[0] == 0
+        # The bundled plugin that was on makes its card again when Summary is opened.
+        assert run_all_enabled_plugins(cfg, only_outdated=True)["ran"] == 1
+        assert conn.execute("SELECT count(*) FROM plugin_cards").fetchone()[0] == 1
 
         # Export archive from this DB (with plugins_enabled = true) and import into a fresh DB where plugins_enabled = false.
         archive_bytes = export_ledger_archive(conn)

@@ -11,6 +11,7 @@ const SAMPLE_CARD = {
   card_key: "asset_drift",
   run_date: new Date(Date.UTC(2026, 5, 15)).toISOString().slice(0, 10),
   generated_at: new Date(Date.UTC(2026, 5, 15, 4, 0, 0)).toISOString(),
+  outdated: false,
   stale_refresh: true,
   stale_error: "Last run failed",
   card: {
@@ -96,5 +97,17 @@ describe("OverviewPluginCards", () => {
     expect(screen.queryByText("Secret Net Worth ₹99 Cr")).toBeNull();
     expect(screen.queryByText("82% on track")).toBeNull();
     expect(screen.queryByText("₹22,50,000")).toBeNull();
+  });
+
+  it("marks only outdated cards while they are made again or when that failed", () => {
+    const cards = [
+      { ...SAMPLE_CARD, outdated: true },
+      { ...SAMPLE_CARD, plugin_id: "fresh", outdated: false },
+    ];
+    const props = { cards, privacy: false, onNavigate: vi.fn() };
+    const { rerender } = render(<OverviewPluginCards {...props} refresh="updating" />);
+    expect(screen.getAllByText("Updating…")).toHaveLength(1);
+    rerender(<OverviewPluginCards {...props} refresh="failed" />);
+    expect(screen.getAllByText("Out of date")).toHaveLength(1);
   });
 });

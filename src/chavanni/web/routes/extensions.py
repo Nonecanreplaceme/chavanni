@@ -13,6 +13,7 @@ from chavanni.core.extensions.plugins import (
     install_user_plugin_zip,
     list_plugins_with_state,
     preview_plugin_on_sample,
+    run_all_enabled_plugins,
     run_plugin_now,
     set_plugins_global_enabled,
     toggle_plugin,
@@ -72,6 +73,18 @@ def toggle_plugins_global(
     return PluginGlobalToggleResponse(plugins_enabled=enabled)
 
 
+@router.post("/api/extensions/plugins/refresh", tags=["extensions"])
+def refresh_outdated_plugins(request: Request, conn: DbDep) -> dict[str, int]:
+    """Run the plugins whose cards and alerts are older than the ledger."""
+    cfg = get_config(request)
+    require_full_session(request, conn, cfg)
+    try:
+        summary = run_all_enabled_plugins(cfg, only_outdated=True)
+    except PluginError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return {key: int(summary[key]) for key in ("ran", "ok", "failed")}
+
+
 @router.post(
     "/api/extensions/plugins/upload",
     response_model=PluginDto,
@@ -81,6 +94,7 @@ async def upload_plugin_zip(
     request: Request,
     conn: DbDep,
     file: Annotated[UploadFile, File(...)],
+    replace: bool = False,
 ) -> PluginDto:
     cfg = get_config(request)
     require_full_session(request, conn, cfg)
@@ -91,7 +105,7 @@ async def upload_plugin_zip(
             detail=f"Plugin archive exceeds {MAX_ZIP_BYTES // (1024 * 1024)} MiB limit.",
         )
     try:
-        installed = install_user_plugin_zip(conn, raw)
+        installed = install_user_plugin_zip(conn, raw, replace=replace)
     except PluginError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return PluginDto.model_validate(installed)

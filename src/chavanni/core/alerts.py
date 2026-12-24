@@ -85,7 +85,7 @@ ALL_WEBHOOK_SECRET_KEYS: tuple[str, ...] = (
     SECRET_CUSTOM_AUTH_HEADER,
 )
 
-_SOURCE_RE = re.compile(r"^(builtin:[a-z0-9_]+|plugin:[a-z0-9._-]+@[0-9A-Za-z._+-]+)$")
+_SOURCE_RE = re.compile(r"^(builtin:[a-z0-9_]+|plugin:[a-z0-9._-]+)$")
 _TELEGRAM_TOKEN_RE = re.compile(r"^\d+:[A-Za-z0-9_-]{20,}$")
 _TELEGRAM_CHAT_ID_RE = re.compile(r"^(-?\d+|@[A-Za-z0-9_]{5,})$")
 _NTFY_TOPIC_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
@@ -1111,6 +1111,28 @@ def resolve_missing_builtin_alerts(
             _resolve_alert_tx(conn, int(row["id"]), now_iso)
             resolved += 1
     return resolved
+
+
+def close_plugin_alerts(
+    conn: sqlite3.Connection,
+    source: str,
+    *,
+    still_true: Collection[str] = (),
+    include_dismissed: bool,
+) -> None:
+    """Close a plugin's alerts, except `still_true` (dedup keys), inside the caller's transaction.
+
+    Dismissed alerts are closed only when the plugin itself no longer reports them. When it is only
+    turned off, they stay dismissed.
+    """
+    states = ("active", "snoozed", "dismissed") if include_dismissed else ("active", "snoozed")
+    now_iso = _now_utc_iso()
+    for row in conn.execute(
+        f"SELECT id, dedup_key FROM alerts WHERE source = ? AND state IN ({','.join('?' * len(states))})",
+        (source, *states),
+    ).fetchall():
+        if str(row["dedup_key"]) not in still_true:
+            _resolve_alert_tx(conn, int(row["id"]), now_iso)
 
 
 def _resolve_alert_tx(conn: sqlite3.Connection, alert_id: int, now_iso: str) -> None:

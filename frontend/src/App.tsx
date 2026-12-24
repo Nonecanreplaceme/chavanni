@@ -384,6 +384,7 @@ const AppRoot: React.FC = () => {
     refreshAfterWrite,
     noteLedgerVersion,
     notePluginsVersion,
+    pluginsRefresh,
     prefetchBucket,
     cancelBucketPrefetch,
     prefetchPanChoices,
@@ -1299,6 +1300,7 @@ const AppRoot: React.FC = () => {
           {tab === "overview" && overview && (
             <OverviewPage
               data={overview}
+              pluginsRefresh={pluginsRefresh}
               privacy={privacy}
               themeKey={themeKey}
               syncing={syncing}
