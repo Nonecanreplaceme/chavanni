@@ -459,7 +459,9 @@ test("keyboard focus is visible and not hidden under fixed bars; popup notes are
   await prepareTaxPerson(page);
   const explainLoss = page.getByRole("button", { name: "Explain Loss set-off order" });
   await explainLoss.scrollIntoViewIfNeeded();
-  await explainLoss.click();
+  // Not a click: its mouse move already opens the popup, which covers the button in a window this
+  // small, so on a slow computer the press would hit the popup and never reach the button.
+  await explainLoss.hover();
   const tinyTip = page.locator('[role="tooltip"]');
   await expect(tinyTip).toBeVisible();
   const bodyInfo = await tinyTip.locator("[data-infotip-body]").evaluate((el) => ({
