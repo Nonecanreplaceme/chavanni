@@ -94,7 +94,7 @@ export const OverviewHero: React.FC<{
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <Button variant="primary" icon={<Upload />} onClick={() => onNavigate("inbox")}>
+          <Button variant="primary" icon={<Upload />} onClick={() => onNavigate("inbox", { inboxTab: "upload" })}>
             <span>Import statements</span>
           </Button>
           <Button
