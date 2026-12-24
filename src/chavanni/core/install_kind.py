@@ -9,6 +9,11 @@ from pathlib import Path
 from typing import Literal
 
 InstallKind = Literal["docker", "source", "app"]
+UpdateKind = Literal["docker", "source", "mac", "deb", "tar"]
+
+GITHUB_URL = "https://github.com/shantanugoel/chavanni"
+# desktop/linux/install.sh leaves this file beside the app; a .deb doesn't have it.
+TAR_INSTALL_MARKER = ".chavanni-desktop-install"
 
 SOURCE_ROOT = Path(__file__).resolve().parents[3]
 
@@ -69,3 +74,46 @@ def restore_command(path: Path) -> str:
     if install_kind() == "docker":
         return f"docker compose run --rm web chavanni restore {quoted}"
     return f"uv run chavanni restore {quoted}"
+
+
+def update_kind() -> UpdateKind:
+    """How this copy is updated: like install_kind, with the desktop packages told apart."""
+    kind = install_kind()
+    if kind != "app":
+        return kind
+    if sys.platform == "darwin":
+        return "mac"
+    return "tar" if (Path(sys.prefix).parent / TAR_INSTALL_MARKER).is_file() else "deb"
+
+
+def update_download_url(version: str) -> str | None:
+    """The file that updates this copy, or None where commands do it."""
+    name = {
+        "mac": f"Chavanni-{version}-macos-arm64.dmg",
+        "deb": f"Chavanni-{version}-linux-x86_64.deb",
+        "tar": f"Chavanni-{version}-linux-x86_64.tar.gz",
+    }.get(update_kind())
+    return f"{GITHUB_URL}/releases/download/v{version}/{name}" if name else None
+
+
+def update_commands(version: str) -> list[str]:
+    """The commands that update this copy, or none where a download does it."""
+    kind = update_kind()
+    if kind == "docker":
+        return ["docker compose pull", "docker compose up -d"]
+    if kind == "source":
+        return [
+            f"cd {shlex.quote(str(SOURCE_ROOT))}",
+            "git fetch",
+            f"git checkout v{version}",
+            "uv sync --python 3.12",
+            "pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend build",
+        ]
+    return []
+
+
+def update_guide_url() -> str:
+    section = {"docker": "update-docker", "source": "update-a-source-install"}.get(
+        update_kind(), "update-the-mac-or-linux-app"
+    )
+    return f"{GITHUB_URL}/blob/main/docs/updating.md#{section}"

@@ -27,6 +27,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from chavanni import __version__
 from chavanni.cli import main as cli_main
 from chavanni.cli import start as start_cli
 from chavanni.core.config import Config
@@ -1949,12 +1950,20 @@ def test_sign_in_file_is_outside_hidden_folders_when_snap_browsers_may_open_it(
     assert list(home.iterdir()) == [own_file]
 
 
+@pytest.mark.parametrize(
+    ("running_version", "schema"),
+    [(__version__, 2), (None, SCHEMA_VERSION), ("0.0.1", SCHEMA_VERSION)],
+    ids=["older-database", "0.5.0-or-older", "same-database"],
+)
 def test_opening_a_new_version_while_the_old_one_runs_says_to_quit_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    running_version: str | None,
+    schema: int,
 ) -> None:
     cfg = _cfg(tmp_path)
     conn = sqlite3.connect(str(cfg.db_path))
-    conn.execute("PRAGMA user_version = 2")
+    conn.execute(f"PRAGMA user_version = {schema}")
     conn.close()
     now = datetime.now(UTC).isoformat()
     write_runtime_record(
@@ -1969,6 +1978,7 @@ def test_opening_a_new_version_while_the_old_one_runs_says_to_quit_it(
             started_at=now,
             updated_at=now,
             instance_id="old-version",
+            version=running_version,
         ),
     )
     lock = WebProcessLock.acquire(cfg)
@@ -1978,7 +1988,7 @@ def test_opening_a_new_version_while_the_old_one_runs_says_to_quit_it(
     monkeypatch.setattr(start_cli, "open_in_browser", lambda _path: True)
     try:
         for reopen_only in (True, False):
-            with pytest.raises(start_cli.StartError, match="older version .* still running.*Quit"):
+            with pytest.raises(start_cli.StartError, match="Another version .* still running.*Quit"):
                 start_cli.run_start_command(cfg, reopen_only=reopen_only)
     finally:
         lock.release()
@@ -2003,6 +2013,7 @@ def test_start_reopen_waits_briefly_for_runtime_record_after_lock_acquired(
         started_at=now,
         updated_at=now,
         instance_id="delayed-start-instance",
+        version=__version__,
     )
 
     def _delayed_write() -> None:

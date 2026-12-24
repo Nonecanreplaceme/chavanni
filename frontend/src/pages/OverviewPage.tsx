@@ -12,6 +12,7 @@ import { OverviewPerformanceChart } from "../components/overview/OverviewPerform
 import { OverviewPluginCards, type PluginsRefresh } from "../components/overview/OverviewPluginCards";
 import { OverviewRecentActivity } from "../components/overview/OverviewRecentActivity";
 import { OverviewTopHoldings } from "../components/overview/OverviewTopHoldings";
+import { UpdateNotice } from "../components/overview/UpdateNotice";
 
 type OverviewResponse = components["schemas"]["OverviewResponse"];
 
@@ -75,6 +76,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
   return (
     <div className="space-y-5">
+      <UpdateNotice />
       <OverviewHero
         data={data}
         privacy={privacy}

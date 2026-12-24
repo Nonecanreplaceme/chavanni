@@ -1202,6 +1202,7 @@ def _run_command(
                 started_at=now_iso,
                 updated_at=now_iso,
                 instance_id=instance_id,
+                version=__version__,
             )
             try:
                 write_runtime_record(cfg, initial_record, exclusive=True)

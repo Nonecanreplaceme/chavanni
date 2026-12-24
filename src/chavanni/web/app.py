@@ -28,6 +28,7 @@ from chavanni.core.db.restore import DatabaseAccessLock
 from chavanni.core.diagnostics import ensure_ring_handler_attached
 from chavanni.core.ledger.cache import LedgerCache
 from chavanni.core.scheduler import ManagedScheduler
+from chavanni.core.updates import BackgroundUpdateCheck
 from chavanni.mcp.server import create_http_mcp_asgi, create_mcp_server
 from chavanni.web.auth import sweep_handoff_files
 from chavanni.web.rate_limit import AuthRateLimits
@@ -56,6 +57,7 @@ from chavanni.web.routes import (
     settings,
     spa,
     tax,
+    updates,
 )
 from chavanni.web.routes.ext import plain_validation_text
 from chavanni.web.runtime_state import WEB_LOCK_FILENAME as WEB_LOCK_FILENAME
@@ -452,6 +454,7 @@ def create_app(
     app.state.data_mode = data_mode
     app.state.auth_limits = AuthRateLimits()
     app.state.ledger_cache = ledger_cache
+    app.state.update_check = BackgroundUpdateCheck()
     app.state.launch_mode = launch_mode
     app.state.instance_id = instance_id
     app.state.expected_host = expected_host
@@ -504,6 +507,7 @@ def create_app(
     app.include_router(tax.income_router)
     app.include_router(portfolio.search_router)
     app.include_router(settings.router)
+    app.include_router(updates.router)
     app.include_router(exports.router)
     app.include_router(ext.router)
     app.include_router(extensions.router)

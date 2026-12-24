@@ -59,7 +59,7 @@ Your ledger, statements, and PANs stay on your machine unless you connect someth
 | **BSE (`www.bseindia.com`)** | `sync-corporate-actions`, only while you hold a share that only BSE lists | Daily price file for all shares | **Only that you hold such a share**, not which one |
 | Protean CRA (`www.npscra.proteantech.in`) | **Off by default.** Only after enabling NPS NAV download: `sync-nav`/`sync-all` for held NPS schemes, `sync-nps-nav`, and immediate refresh after adding an unpriced NPS scheme | Public daily `NAV_File_DDMMYYYY.zip` | No |
 | GitHub | `sync-mf-portfolios`, `sync-historical-nav`; immediate refresh after adding an unpriced fund/ETF | Public `india-mutual-funds-info` and `historical-mf-data` archives | No |
-| GitHub Releases (`api.github.com`) | Desktop app update check (once every 24 hours, or when clicking **Check for updates**); disabled in sample mode or via `CHAVANNI_NO_UPDATE_CHECK=1` | `GET /repos/shantanugoel/chavanni/releases/latest` | No |
+| GitHub Releases (`api.github.com`) | Check for a new version, at most once a day while you use Chavanni, or when you click **Check for updates**. Off in sample mode. Turn it off with `CHAVANNI_NO_UPDATE_CHECK=1` (Docker: in `.env`) | `GET /repos/shantanugoel/chavanni/releases/latest` | No |
 | mfapi.in | `sync-benchmark` | Fixed Nifty 50 proxy scheme `120716` | No |
 | Yahoo Finance | `sync-benchmark` fallback; per-holding history if enabled | `^NSEI`, or held tickers | Only with per-holding lookups |
 | **mfapi.in** | `sync-historical-nav` (also `sync-all` and post-import refresh) | **AMFI scheme code of each held fund/ETF** | **Yes**, unless per-holding lookups are off |

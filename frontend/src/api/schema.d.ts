@@ -2108,6 +2108,23 @@ export interface paths {
         patch: operations["update_broker_recipe_api_api_settings_recipes__recipe_id__patch"];
         trace?: never;
     };
+    "/api/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Update Status */
+        get: operations["get_update_status_api_update_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/export/ledger.csv": {
         parameters: {
             query?: never;
@@ -10141,6 +10158,41 @@ export interface components {
              */
             still_held: boolean;
         };
+        /** UpdateDto */
+        UpdateDto: {
+            /** Version */
+            version: string;
+            /**
+             * Kind
+             * @description How this copy was installed, which decides how it is updated.
+             * @enum {string}
+             */
+            kind: "docker" | "source" | "mac" | "deb" | "tar";
+            /**
+             * Download Url
+             * @description The file to install; null where commands do the update.
+             */
+            download_url?: string | null;
+            /** Commands */
+            commands: string[];
+            /** Release Url */
+            release_url: string;
+            /** Guide Url */
+            guide_url: string;
+        };
+        /** UpdateStatusResponse */
+        UpdateStatusResponse: {
+            /** Current Version */
+            current_version: string;
+            /**
+             * Checking
+             * @description True while a check runs in the background; ask again soon.
+             * @default false
+             */
+            checking: boolean;
+            /** @description The newer version, or null when there is none or it isn't known. */
+            update?: components["schemas"]["UpdateDto"] | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -14469,6 +14521,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_update_status_api_update_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateStatusResponse"];
                 };
             };
         };

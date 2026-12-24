@@ -485,6 +485,7 @@ def test_status_fd_emits_reopened(
             started_at="2026-06-01T00:00:00+00:00",
             updated_at="2026-06-01T00:00:00+00:00",
             instance_id="live-instance",
+            version=__version__,
         )
         write_runtime_record(cfg, record, exclusive=True)
         monkeypatch.setattr(start_cli, "check_frontend_built", lambda: tmp_path / "index.html")

@@ -102,6 +102,8 @@ export function createTempEnvironment(): TempEnvironment {
       ...folders,
       // The local test server speaks http://localhost; a Secure-only cookie is not needed for it.
       CHAVANNI_COOKIE_SECURE: "0",
+      // Browser tests make no outside requests, and Summary asks whether an update is out.
+      CHAVANNI_NO_UPDATE_CHECK: "1",
       // Test-only hooks loaded by every child Python process (see sitecustomize.py in this folder).
       PYTHONPATH: [E2E_DIR, baseEnv.PYTHONPATH].filter(Boolean).join(path.delimiter),
       CHAVANNI_TEST_HOOKS_MARKER: hooksMarker,

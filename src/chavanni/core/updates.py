@@ -8,6 +8,8 @@ import logging
 import os
 import re
 import tempfile
+import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,8 @@ GITHUB_REPO = "shantanugoel/chavanni"
 LATEST_RELEASE_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 UPDATE_CACHE_FILENAME = "update-check.json"
 UPDATE_CACHE_TTL_SECONDS = 24 * 3600
+# After a failed check, such as while offline, the web app waits this long before the next one.
+BACKGROUND_RETRY_SECONDS = 3600
 
 _SEMVER_RE = re.compile(r"\Av?([0-9]+)\.([0-9]+)\.([0-9]+)\Z")
 
@@ -134,6 +138,15 @@ def _cache_age_seconds(checked_at: object, now: datetime) -> float | None:
     return (now - dt.astimezone(UTC)).total_seconds()
 
 
+def _is_fresh(cached: dict[str, Any], now: datetime, current_version: str) -> bool:
+    age = _cache_age_seconds(cached.get("checked_at"), now)
+    return (
+        age is not None
+        and 0 <= age <= UPDATE_CACHE_TTL_SECONDS
+        and cached.get("cached_for_version") == current_version
+    )
+
+
 def _plain_error(exc: Exception) -> str:
     if isinstance(exc, httpx.HTTPStatusError):
         return f"GitHub answered with error {exc.response.status_code}. Try again later."
@@ -176,12 +189,7 @@ def check_for_update(
     cached = _read_cache(cache_path)
 
     if not force and cached is not None:
-        age = _cache_age_seconds(cached.get("checked_at"), now)
-        if (
-            age is not None
-            and 0 <= age <= UPDATE_CACHE_TTL_SECONDS
-            and cached.get("cached_for_version") == current_version
-        ):
+        if _is_fresh(cached, now, current_version):
             rebuilt = _result_from_cached(cached, current_version=current_version)
             if rebuilt is not None:
                 return rebuilt
@@ -240,3 +248,47 @@ def check_for_update(
             "disabled": False,
             "error": error,
         }
+
+
+class BackgroundUpdateCheck:
+    """What the last check found, for the web app: a page never waits for GitHub."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._last_attempt: float | None = None
+
+    def latest_known(
+        self, cfg: Config, *, current_version: str = __version__
+    ) -> tuple[str | None, bool]:
+        """The newer version if there is one, and whether a check is running now."""
+        if read_active_mode(cfg) == "sample" or _is_disabled():
+            return None, False
+        cached = _read_cache(cfg.locks_dir / UPDATE_CACHE_FILENAME)
+        checking = False
+        if cached is None or not _is_fresh(cached, now_utc(), current_version):
+            checking = self._start(cfg, current_version)
+        known = _result_from_cached(cached, current_version=current_version) if cached else None
+        newer = known["latest_version"] if known and known["update_available"] else None
+        return newer, checking
+
+    def _start(self, cfg: Config, current_version: str) -> bool:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return True
+            now = time.monotonic()
+            if (
+                self._last_attempt is not None
+                and now - self._last_attempt < BACKGROUND_RETRY_SECONDS
+            ):
+                return False
+            self._last_attempt = now
+            self._thread = threading.Thread(
+                target=check_for_update,
+                args=(cfg,),
+                kwargs={"current_version": current_version},
+                name="update-check",
+                daemon=True,
+            )
+            self._thread.start()
+            return True
