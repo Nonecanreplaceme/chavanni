@@ -771,7 +771,10 @@ def _recipe_formats(conn: sqlite3.Connection | None) -> tuple[SupportedFormat, .
         SupportedFormat(
             f"{recipe.broker} {recipe.report_name}",
             recipe.file_kind.upper(),
-            recipe.download_hint.replace("->", "→"),
+            (recipe.download_hint or f"Download it from {recipe.broker}")
+            .replace("->", "→")
+            .rstrip(".")
+            + ".",
         )
         for recipe in recipes
     )

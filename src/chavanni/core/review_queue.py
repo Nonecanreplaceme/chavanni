@@ -2515,14 +2515,14 @@ def undo_review_item(conn: sqlite3.Connection, item_id: int) -> dict[str, Any]:
         if kind == "statement":
             if applied.get("already_imported"):
                 raise ReviewConflictError(
-                    "This statement was already imported before approval; nothing new was added to undo.",
+                    "This statement was already imported earlier; nothing new was added to undo.",
                     code="undo_blocked",
                 )
             inserted_events = int(applied.get("inserted_events") or 0)
             inserted_snapshots = int(applied.get("inserted_snapshots") or 0)
             if inserted_events == 0 and inserted_snapshots == 0:
                 raise ReviewConflictError(
-                    "Approving this statement added no new events or closing balances to undo.",
+                    "This statement added no new events or closing balances to undo.",
                     code="undo_blocked",
                 )
             import_file_id = applied.get("import_file_id")
@@ -2551,7 +2551,7 @@ def undo_review_item(conn: sqlite3.Connection, item_id: int) -> dict[str, Any]:
             )
             if commit_seq is not None and latest_seq != int(commit_seq):
                 raise ReviewConflictError(
-                    "This import was modified or re-read after approval and cannot be undone from Inbox.",
+                    "This import was modified or re-read afterwards and cannot be undone from Inbox.",
                     code="undo_blocked",
                 )
             try:

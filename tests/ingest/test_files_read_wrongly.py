@@ -55,9 +55,10 @@ def test_a_buy_or_sell_column_is_found_by_heading_or_by_its_words(db, heading: s
     assert _fields(db[1], raw)[heading] == "type"
 
 
-def test_a_share_series_is_not_taken_for_a_buy_or_sell_column(db) -> None:
-    raw = BS_FILE.replace(b"B/S", b"Group").replace(b",S,", b",B,")
-    assert _fields(db[1], raw)["Group"] == "ignore"
+@pytest.mark.parametrize("word", ["B", "SIP"])
+def test_a_column_with_one_word_is_not_taken_for_buy_or_sell(db, word: str) -> None:
+    raw = BS_FILE.replace(b"B/S", b"Way").replace(b",S,", b",B,").replace(b",B,", b",%b," % word.encode())
+    assert _fields(db[1], raw)["Way"] == "ignore"
 
 
 def test_reading_every_row_as_a_purchase_warns_about_a_column_that_says_sell(db) -> None:
@@ -66,8 +67,10 @@ def test_reading_every_row_as_a_purchase_warns_about_a_column_that_says_sell(db)
     mapping.update(
         kind="shares_etf", account_name="Broker", type_source="all_purchases", date_order="dmy"
     )
-    warnings = analyze_mapping(db[1], BS_FILE, "trades.csv", mapping=mapping)["warnings"]
-    assert any("B/S" in w and "sales" in w for w in warnings)
+    with_bonus = BS_FILE + f"17-01-2026,Reliance,{REL},Bonus,1,0,0\n".encode()
+    for raw in (BS_FILE, with_bonus):
+        warnings = analyze_mapping(db[1], raw, "trades.csv", mapping=mapping)["warnings"]
+        assert any("B/S" in w and "sales" in w for w in warnings)
 
     only_buys = BS_FILE.replace(b",S,", b",B,")
     warnings = analyze_mapping(db[1], only_buys, "trades.csv", mapping=mapping)["warnings"]
@@ -130,11 +133,12 @@ def test_a_brokers_semicolon_file_is_not_taken_for_a_chavanni_csv(db) -> None:
 
 
 @pytest.mark.parametrize(
-    ("before", "after"), [("2026-01-05", "05-01-2026"), ("Broker-1", "1.20816E+15")]
+    ("before", "after"),
+    [("2026-01-05", "05-01-2026"), ("Broker-1", "1.20816E+15"), ("1500.50", "1500,50")],
 )
 def test_values_a_spreadsheet_changed_are_named(db, before: str, after: str) -> None:
     with pytest.raises(IngestionError) as caught:
-        preview_import(db[1], ROWS.replace(before, after).encode(), "mine.csv")
+        preview_import(db[1], ROWS.replace(",", ";").replace(before, after).encode(), "mine.csv")
     assert "line 2" in str(caught.value)
     assert after in str(caught.value)
 
@@ -184,7 +188,7 @@ def test_rejected_instalments_without_figures_add_no_warning(db) -> None:
 def test_a_scheme_cut_short_says_that_transactions_may_be_missing(db) -> None:
     def cut_short(raw: bytes) -> bool:
         warnings = preview_import(db[1], raw, "mf.pdf").warnings
-        return any("no closing balance" in w for w in warnings)
+        return any("no closing balance for Parag Parikh" in w for w in warnings)
 
     assert cut_short(_mfcentral(closing=None))
     assert not cut_short(_mfcentral())

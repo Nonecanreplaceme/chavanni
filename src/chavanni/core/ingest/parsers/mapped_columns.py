@@ -8,7 +8,7 @@ import json
 import re
 import sqlite3
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, timezone
@@ -917,39 +917,46 @@ def delete_saved_mapping(conn: sqlite3.Connection, mapping_id: int) -> int:
     return int(cur.rowcount or 0)
 
 
-def buy_sell_column(table: LoadedTable, fields: Sequence[str]) -> int | None:
-    """The column without a meaning whose cells say only buy or sell, whatever its heading.
+def _column_words(table: LoadedTable, idx: int) -> Counter[str]:
+    """The words of one column, without title and total rows that fill a single cell."""
+    return Counter(
+        row.cells[idx].strip()
+        for row in table.rows
+        if idx < len(row.cells)
+        and row.cells[idx].strip()
+        and sum(1 for cell in row.cells if cell.strip()) > 1
+    )
 
-    A lone "B" can be a share series, so the column must hold both words or a word longer than
-    one letter.
+
+def _buy_sell_column(table: LoadedTable, fields: Sequence[str]) -> int | None:
+    """The column without a meaning that holds both buy and sell words and nothing else.
+
+    One word alone proves nothing: "B" can be a share series, and "SIP" how an order was placed.
     """
-    rows = [row for row in table.rows if sum(1 for cell in row.cells if cell.strip()) > 1]
     for idx, field_name in enumerate(fields):
-        if field_name != "ignore":
-            continue
-        meanings: dict[str, str] = {}
-        for row in rows:
-            word = row.cells[idx].strip() if idx < len(row.cells) else ""
-            if not word or word in meanings:
-                continue
-            meaning = _suggest_word(word)
-            if meaning not in ("buy", "sell"):
-                break
-            meanings[word] = meaning
-        else:
-            if len(set(meanings.values())) == 2 or any(len(word) > 1 for word in meanings):
-                return idx
+        if field_name == "ignore" and {
+            _suggest_word(word) for word in _column_words(table, idx)
+        } == {"buy", "sell"}:
+            return idx
     return None
 
 
-def says_sell(table: LoadedTable, idx: int) -> bool:
-    return any(idx < len(row.cells) and _suggest_word(row.cells[idx]) == "sell" for row in table.rows)
+def column_that_says_sell(table: LoadedTable, fields: Sequence[str]) -> int | None:
+    """A column without a meaning that mostly names transaction types, sales among them."""
+    for idx, field_name in enumerate(fields):
+        if field_name != "ignore":
+            continue
+        words = _column_words(table, idx)
+        known = {word: meaning for word in words if (meaning := _suggest_word(word))}
+        if "sell" in known.values() and sum(words[w] for w in known) * 2 > words.total():
+            return idx
+    return None
 
 
 def _default_mapping(table: LoadedTable) -> dict[str, Any]:
     fields = _suggest_fields(table.columns)
     if not {"type", "buy_quantity", "sell_quantity"} & set(fields):
-        type_idx = buy_sell_column(table, fields)
+        type_idx = _buy_sell_column(table, fields)
         if type_idx is not None:
             fields[type_idx] = "type"
     return {

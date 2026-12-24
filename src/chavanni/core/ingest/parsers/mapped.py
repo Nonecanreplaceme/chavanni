@@ -78,13 +78,12 @@ from chavanni.core.ingest.parsers.mapped_columns import (
     _suggest_fields,
     _suggest_word,
     _type_word_restricted,
-    buy_sell_column,
+    column_that_says_sell,
     delete_saved_mapping,
     find_saved_mapping,
     list_saved_mappings,
     load_table,
     save_mapping,
-    says_sell,
 )
 from chavanni.core.ingest.parsers.mapped_columns import parse_mapped_number as parse_mapped_number
 from chavanni.core.ingest.parsers.status_columns import (
@@ -265,8 +264,8 @@ def _evaluate(
             "purchases."
         )
     if type_source == "all_purchases":
-        said_idx = buy_sell_column(table, fields)
-        if said_idx is not None and says_sell(table, said_idx):
+        said_idx = column_that_says_sell(table, fields)
+        if said_idx is not None:
             warnings.append(
                 f"All rows are read as purchases, but column {_quoted(columns[said_idx])} says "
                 "that some are sales. Match the columns again and choose Buy or Sell for it."

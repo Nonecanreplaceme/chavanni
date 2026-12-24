@@ -25,11 +25,13 @@ from chavanni.core.ingest.statement_schema import (
     ALLOWED_EVENT_KEYS,
     ALLOWED_EVENT_TYPES,
     ALLOWED_KINDS,
+    DECIMAL_EVENT_FIELDS,
     build_parsed_statement,
 )
 
 PARSER_VERSION = "chavanni-csv-v7"
 
+_DECIMAL_COMMA_RE = re.compile(r"^-?\d+,(?:\d{1,2}|\d{4,})$")
 # How a spreadsheet shortens a long number: 1208160012345678 becomes 1.20816E+15.
 _SHORTENED_NUMBER_RE = re.compile(r"^\d(?:\.\d+)?E\+\d+$", re.IGNORECASE)
 
@@ -70,6 +72,13 @@ def _check_spreadsheet_changes(row: dict[str, str], row_num: int) -> None:
                 "look like 2024-06-15 (year-month-day). Spreadsheets change dates when they open "
                 "a CSV: format the column as Text, correct the dates and save again."
             ) from exc
+    for field_name in DECIMAL_EVENT_FIELDS:
+        value = row.get(field_name) or ""
+        if _DECIMAL_COMMA_RE.match(value):
+            raise IngestionError(
+                f"Chavanni CSV line {row_num}: {field_name} is \"{value[:40]}\". Use a dot for "
+                f"decimals: {value[:40].replace(',', '.')}"
+            )
     for field_name in ("account", "pran", "fd_reference"):
         value = row.get(field_name) or ""
         if _SHORTENED_NUMBER_RE.match(value):
