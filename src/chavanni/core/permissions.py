@@ -205,6 +205,17 @@ _SQLITE_PROBLEMS = {
 }
 
 
+DATABASE_BUSY = "Chavanni is busy with another change. Try again in a moment."
+
+
+def is_database_busy(exc: BaseException) -> bool:
+    """Whether another write held the database for too long. Nothing was saved."""
+    return isinstance(exc, sqlite3.Error) and primary_sqlite_code(exc) in (
+        sqlite3.SQLITE_BUSY,
+        sqlite3.SQLITE_LOCKED,
+    )
+
+
 def plain_error(exc: BaseException) -> str:
     """The error for a person, in plain words where the cause is known."""
     return known_problem(exc) or str(exc)

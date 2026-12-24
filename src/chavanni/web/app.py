@@ -8,6 +8,7 @@ import math
 import os
 import secrets
 import socket
+import sqlite3
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,6 +29,7 @@ from chavanni.core.db.restore import DatabaseAccessLock
 from chavanni.core.diagnostics import ensure_ring_handler_attached
 from chavanni.core.install_kind import build_version
 from chavanni.core.ledger.cache import LedgerCache
+from chavanni.core.permissions import DATABASE_BUSY, is_database_busy
 from chavanni.core.scheduler import ManagedScheduler
 from chavanni.core.updates import BackgroundUpdateCheck
 from chavanni.mcp.server import create_http_mcp_asgi, create_mcp_server
@@ -389,6 +391,17 @@ def create_app(
         redirect_slashes=False,
     )
     app.add_exception_handler(Exception, internal_error_response)
+
+    @app.exception_handler(sqlite3.OperationalError)
+    async def _database_busy_error(
+        request: Request, exc: sqlite3.OperationalError
+    ) -> JSONResponse:
+        if not is_database_busy(exc):
+            raise exc  # for `internal_error_response`, with its traceback in the log
+        log.warning("%s %s gave up: %s", request.method, request.url.path, exc)
+        resp = JSONResponse(status_code=503, content={"detail": DATABASE_BUSY})
+        resp.raw_headers = add_security_headers(list(resp.raw_headers), request.url.path)
+        return resp
 
     @app.exception_handler(BodyTooLargeError)
     async def _body_too_large_error(
