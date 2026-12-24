@@ -78,6 +78,29 @@ test("a saved theme that arrives late leaves a half-filled form alone", async ({
   await expect(page.locator("html")).toHaveClass(/quartz/);
 });
 
+for (const theme of ["passbook", "graphite", "contrast"]) {
+  test(`${theme} shows the hand cursor over everything that can be pressed`, async ({ page }) => {
+    await openWith(page, theme, "light", "/#holdings");
+    for (const place of ["/#holdings", "/#settings?tab=system"]) {
+      await page.goto(`${server.url}${place}`);
+      await expect(page.locator("main").getByRole(place === "/#holdings" ? "tab" : "switch").first()).toBeVisible();
+      // A dropdown's trigger keeps the arrow, as a desktop menu does.
+      const wrong = await page
+        .locator('button:not([role="combobox"]), [role="switch"], [role="checkbox"]')
+        .evaluateAll((controls) =>
+          controls
+            .filter((el) => el.getClientRects().length > 0)
+            .filter((el) => {
+              const off = el.matches(':disabled, [aria-disabled="true"], [data-disabled]');
+              return getComputedStyle(el).cursor !== (off ? "not-allowed" : "pointer");
+            })
+            .map((el) => `${el.getAttribute("aria-label") ?? el.textContent}: ${getComputedStyle(el).cursor}`)
+        );
+      expect(wrong, place).toEqual([]);
+    }
+  });
+}
+
 for (const [theme, name] of [["quartz", "Quartz"], ["glaze", "Glaze"], ["lime", "Lime"], ["sodium", "Sodium"]]) {
   test(`${name} loads from this server, is kept, and stays readable in light and dark`, async ({ page }) => {
     const problems: string[] = [];

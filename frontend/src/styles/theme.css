@@ -105,6 +105,15 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Tailwind leaves buttons with the arrow cursor. The systems' base.css sets the same two rules. */
+  :where(button, [role="button"]) {
+    cursor: pointer;
+  }
+
+  :where(button:disabled, [aria-disabled="true"]) {
+    cursor: not-allowed;
+  }
+
   *:focus-visible {
     outline: var(--cv-focus-width) solid var(--cv-focus);
     outline-offset: 2px;
