@@ -94,22 +94,29 @@ describe("theme store", () => {
       await vi.advanceTimersByTimeAsync(1500);
       await ready;
       vi.useRealTimers();
-      return store.use();
+      return { theme: store.use(), setThemeMode: store.setThemeMode };
     }
 
     it("changes over on a page nobody is using", async () => {
-      const theme = await openSlowly();
+      const { theme } = await openSlowly();
       expect(theme.current.kit).toBeNull();
       arrive();
       await vi.waitFor(() => expect(theme.current.kit).toBe(quartz));
     });
 
     it("leaves the controls alone once something was typed, even after leaving the field", async () => {
-      const theme = await openSlowly();
+      const { theme, setThemeMode } = await openSlowly();
       typeInto("12").blur();
       arrive();
       await settled();
       expect(theme.current.kit).toBeNull();
+      // Nor does light or dark, chosen here or in another tab, bring them in through the back door.
+      localStorage.setItem("chavanni_theme", "dark");
+      window.dispatchEvent(new StorageEvent("storage", { key: "chavanni_theme" }));
+      await vi.waitFor(() => expect(theme.current.mode).toBe("dark"));
+      expect(theme.current.kit).toBeNull();
+      setThemeMode("light");
+      await vi.waitFor(() => expect(theme.current).toMatchObject({ mode: "light", kit: null }));
     });
   });
 

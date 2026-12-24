@@ -101,7 +101,8 @@ function show(theme: ThemeId, mode: ThemeMode, onShown?: () => void) {
   const settle = (ok: boolean) => {
     if (wanted !== theme) return;
     failed = ok ? null : theme;
-    apply(ok ? theme : current().theme, wantedMode);
+    if (ok) apply(theme, wantedMode);
+    else apply(current().theme, wantedMode, current().kit);
     if (ok) onShown?.();
   };
   if (!needsKit(theme)) return settle(true);
@@ -139,7 +140,7 @@ async function reread() {
   const theme = asTheme(read(LOOK_KEY));
   const mode = asMode(read(MODE_KEY));
   const { theme: shown, kit } = current();
-  if (theme !== shown && kitFor(theme) !== kit && inUse()) return apply(shown, mode, kit);
+  if (kitFor(theme) !== kit && inUse()) return apply(shown, mode, kit);
   show(theme, mode);
 }
 const systemChanged = () => apply(current().theme, current().mode, current().kit);
@@ -173,7 +174,7 @@ export function setTheme(theme: ThemeId) {
 export function setThemeMode(mode: ThemeMode) {
   save(MODE_KEY, mode);
   wantedMode = mode;
-  apply(current().theme, mode);
+  apply(current().theme, mode, current().kit);
 }
 
 /** The theme in use. Any component can call this; they all see the same one. */
