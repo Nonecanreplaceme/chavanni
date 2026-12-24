@@ -73,6 +73,8 @@ test("encrypt the second folder, replace its readable copies and restore from it
 
   await deletePlain.click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete copies" }).click();
+  // The page behind an open dialog is hidden from roles, so wait for the dialog itself to go.
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await expect(deletePlain).toHaveCount(0);
   const left = filesIn(folder);
   expect(left).toHaveLength(2);
