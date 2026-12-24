@@ -103,7 +103,7 @@ def update_download_url(version: str) -> str | None:
 def _read(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8").strip()
-    except (OSError, UnicodeDecodeError):
+    except (OSError, ValueError):  # ValueError: not text, or a path that can't exist
         return ""
 
 
