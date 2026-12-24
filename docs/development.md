@@ -90,8 +90,8 @@ A pull request that changes only `docs/`, top-level `.md` files or the issue and
 Releases are created by pushing a version tag; nothing is published from a branch. Update `CHANGELOG.md` with a concise release section for the version (crediting external PR contributors by name/handle on the changes they contributed, since that section is used as the GitHub Release notes), keep the version in sync in `pyproject.toml`, `uv.lock`, `src/chavanni/__init__.py`, and `frontend/package.json`, commit to `main` after CI passes, then push the tag:
 
 ```bash
-git tag -a v0.4.0 -m "Chavanni 0.4.0"
-git push origin v0.4.0
+git tag -a v0.5.0 -m "Chavanni 0.5.0"
+git push origin v0.5.0
 ```
 
 Pushing a `vMAJOR.MINOR.PATCH` tag runs `.github/workflows/release.yml`, which:
