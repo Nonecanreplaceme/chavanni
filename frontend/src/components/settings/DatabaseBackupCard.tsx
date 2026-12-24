@@ -289,11 +289,11 @@ export const DatabaseBackupCard: React.FC<DatabaseBackupCardProps> = ({
         )}
         <p className="rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface-sunken)] px-2.5 py-2">
           <span className="font-semibold text-[var(--cv-ink)]">What each copy leaves out: </span>
-          daily, monthly and second-folder copies are database copies only. They do not include
+          daily, monthly and unencrypted second-folder copies are database copies only. They do not include
           the master key (so saved CAS passwords do not work from them),{" "}
           <span className="font-mono-code">config.toml</span> or the raw statements under{" "}
           <span className="font-mono-code break-all">{summary?.imports_path || "imports/"}</span>
-          . Use the complete encrypted backup below to include those.
+          . Encrypted second-folder copies and the complete encrypted backup below include those.
         </p>
         {[...kindsPresent]
           .filter((k) => (showCliCommands ? KIND_NOTES_WEB[k] : KIND_NOTES_START[k]))
@@ -308,22 +308,6 @@ export const DatabaseBackupCard: React.FC<DatabaseBackupCardProps> = ({
           never pruned automatically, and pre-restore folders are listed as one entry that restores
           the database, master key, config and statements together.
         </p>
-        <div className="rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface-sunken)] p-2.5 space-y-1">
-          <div className="font-semibold text-[var(--cv-ink)]">Raw statements</div>
-          <p>
-            Stored unencrypted (owner-only permissions) under{" "}
-            <span className="font-mono-code text-[var(--cv-ink)] break-all">
-              {summary?.imports_path || "imports/"}
-            </span>
-            : {summary?.raw_statements_count ?? 0} file
-            {summary?.raw_statements_count === 1 ? "" : "s"},{" "}
-            {summary?.raw_statements_size_bytes
-              ? `${(summary.raw_statements_size_bytes / 1024).toFixed(1)} KB`
-              : "0 KB"}
-            . They are kept until you delete them and are never expired or removed automatically;
-            the encrypted full backup below includes them.
-          </p>
-        </div>
         <div className="flex items-start gap-1.5">
           <RotateCcw className="w-3 h-3 shrink-0 mt-0.5" />
           <span>

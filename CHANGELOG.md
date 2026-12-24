@@ -2,6 +2,18 @@
 
 Notable, user-readable changes for each Chavanni release, newest first. Each version's section is also used as the GitHub Release notes.
 
+## [Unreleased]
+
+### Added
+- **Encrypted second backup folder:** set a passphrase in **Settings → Sync & Backups** and copies in that folder become encrypted full backups that restore on a new computer with only the passphrase.
+- **Original statements:** choose not to keep imported statement files, and delete the ones already saved.
+
+### Changed
+- Making and restoring encrypted full backups needs much less memory.
+
+### Fixed
+- A PAN column in a mapped CSV or Excel file is no longer suggested as the account number.
+
 ## [0.5.0] - 2026-12-24
 
 ### Added

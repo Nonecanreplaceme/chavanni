@@ -171,9 +171,9 @@ export const OverviewOnboarding: React.FC<{
               <p className="text-[12.5px] text-[var(--cv-ink-muted)] leading-relaxed max-w-3xl">
                 Your portfolio stays on this computer. Choose a second backup folder (such as
                 iCloud Drive, Dropbox, or an external drive) in Settings → Sync &amp; Backups so a
-                lost or broken computer does not mean lost data. Second-folder copies contain the
-                database only; export an encrypted full backup there too to protect your master
-                key, configuration, and raw statements.
+                lost or broken computer does not mean lost data. Set a passphrase for that folder
+                too: copies are then encrypted and also include your settings, saved passwords and
+                statements.
               </p>
             </div>
           </div>

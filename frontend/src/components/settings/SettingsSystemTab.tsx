@@ -9,6 +9,7 @@ import { DiagnosticsCard } from "./DiagnosticsCard";
 import { SavedColumnMappingsCard } from "./SavedColumnMappingsCard";
 import { FullBackupCard } from "./FullBackupCard";
 import { SecondBackupCard } from "./SecondBackupCard";
+import { StatementFilesCard } from "./StatementFilesCard";
 import { CRON_PRESETS } from "../../lib/cron";
 import { formatDayMonth, formatIst, formatIstDate } from "../../lib/istDate";
 
@@ -40,6 +41,7 @@ export const SettingsSystemTab: React.FC<{
   onRunJob: (jobName: string) => Promise<unknown>;
   onRestoreIgnoredInstrument: (instrumentId: number) => Promise<void>;
   onRunBackup: () => Promise<void>;
+  onRefresh?: () => Promise<void>;
   onResetNotes: () => Promise<void>;
   onRestored?: (res: RestoreResponse) => Promise<void> | void;
   setErrMsg: React.Dispatch<React.SetStateAction<string | null>>;
@@ -59,6 +61,7 @@ export const SettingsSystemTab: React.FC<{
   onRunJob,
   onRestoreIgnoredInstrument,
   onRunBackup,
+  onRefresh = async () => {},
   onResetNotes,
   onRestored,
   setErrMsg,
@@ -499,7 +502,11 @@ export const SettingsSystemTab: React.FC<{
               A second backup folder is not available with sample data.
             </div>
           ) : (
-            <SecondBackupCard summary={summary} onUpdatePreferences={onUpdatePreferences} />
+            <SecondBackupCard
+              summary={summary}
+              onUpdatePreferences={onUpdatePreferences}
+              onChanged={onRefresh}
+            />
           )}
           <FullBackupCard
             summary={summary}
@@ -507,6 +514,13 @@ export const SettingsSystemTab: React.FC<{
             launchMode={launchMode}
             onRestored={onRestored}
           />
+          {!sampleMode && (
+            <StatementFilesCard
+              summary={summary}
+              onUpdatePreferences={onUpdatePreferences}
+              onChanged={onRefresh}
+            />
+          )}
           <DiagnosticsCard />
           <BrokerRecipesCard onMessage={(m) => { setErrMsg(null); setStatusMsg(m); }} />
           <SavedColumnMappingsCard onMessage={(m) => { setErrMsg(null); setStatusMsg(m); }} />

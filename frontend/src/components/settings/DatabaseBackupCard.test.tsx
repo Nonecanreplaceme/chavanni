@@ -47,6 +47,7 @@ function makeSummary(overrides: Partial<SettingsSummaryResponse> = {}): Settings
     imports_path: "/data/imports",
     raw_statements_count: 0,
     raw_statements_size_bytes: 0,
+    resolved_inbox_files_count: 0,
     second_backup: null,
     ...overrides,
   };
