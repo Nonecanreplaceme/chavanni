@@ -530,14 +530,17 @@ const AppRoot: React.FC = () => {
     meta?.alerts_version,
   ]);
 
+  // Open the Inbox on what is waiting, then stay there: approving the last item must not take its
+  // Undo away. With nothing waiting yet, an item that arrives still opens its tab.
+  const inboxSubTabPicked = useRef(false);
   useEffect(() => {
-    if (inboxSubTabExplicit) return;
-    if (pendingReviewCount > 0) {
-      setInboxSubTab("review");
-    } else if (activeAlertCount > 0) {
-      setInboxSubTab("alerts");
-    }
-  }, [inboxSubTabExplicit, pendingReviewCount, activeAlertCount]);
+    if (tab !== "inbox") inboxSubTabPicked.current = false;
+    if (inboxSubTabExplicit || inboxSubTabPicked.current) return;
+    const waiting = pendingReviewCount > 0 ? "review" : activeAlertCount > 0 ? "alerts" : null;
+    if (!waiting) return;
+    setInboxSubTab(waiting);
+    inboxSubTabPicked.current = tab === "inbox";
+  }, [tab, inboxSubTabExplicit, pendingReviewCount, activeAlertCount]);
 
   // Another tab, MCP, a scheduled job or a restart can change the data set or ledger. Ask when
   // this tab regains focus and otherwise at most every 30 s; the server refuses a stale write too.
@@ -1571,6 +1574,8 @@ const AppRoot: React.FC = () => {
                   setSelectedInstrumentId(null);
                   setPendingFix(null);
                   setManualPanelOpen(false);
+                  setInboxSubTab("upload");
+                  setInboxSubTabExplicit(true);
                   setTab("inbox");
                 })
               }

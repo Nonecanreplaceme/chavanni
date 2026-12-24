@@ -24,6 +24,7 @@ const STALENESS_DEFAULTS: Record<string, string> = {
   staleness_broker_days: "35",
   staleness_nav_days: "3",
   staleness_bhavcopy_days: "4",
+  staleness_corporate_actions_days: "4",
   staleness_chavanni_csv_days: "90",
   staleness_mf_portfolios_days: "40",
 };
@@ -434,6 +435,7 @@ export const SettingsSystemTab: React.FC<{
                     ],
                     ["staleness_nav_days", "AMFI NAV feed (days)"],
                     ["staleness_bhavcopy_days", "NSE Bhavcopy (days)"],
+                    ["staleness_corporate_actions_days", "Corporate action announcements (days)"],
                     ["staleness_chavanni_csv_days", "Chavanni CSV (days)"],
                     ["staleness_mf_portfolios_days", "MF portfolio disclosures (days)"],
                   ] as const

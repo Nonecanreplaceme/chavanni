@@ -266,6 +266,17 @@ test("sample mode is separate, labelled on every page, opens in two tabs and lea
     await expectNoTechnicalTerms(page);
   }
 
+  // The examples waiting in the Inbox can be approved, and the last one can still be undone.
+  await goTab(page, "Inbox");
+  for (const left of [1, 0]) {
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(page.getByRole("tab", { name: left ? `To review (${left})` : "To review", exact: true })).toBeVisible();
+    if (left) await page.getByRole("button", { name: "Trades sent by a connected app" }).click();
+  }
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByRole("button", { name: /undone/ })).toBeVisible();
+  await goTab(page, "Summary");
+
   // A second tab follows the same mode and returns to real data when the first leaves.
   const second = await context.newPage();
   await second.goto(emptyServer.url);
