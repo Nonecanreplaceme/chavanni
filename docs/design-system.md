@@ -101,6 +101,7 @@ The last four aren't recolours. Their buttons, fields, menus and dialogs are the
 - `systems/<name>/app.css` covers what isn't a component: page titles, ledger tables, the side rail. It uses only that system's tokens.
 - The other files in those folders are copied by `scripts/vendor-systems.py`. Don't edit them by hand.
 - A kit loads only when its theme is chosen, from the same server as the rest of the app. If the download fails, the theme in use stays, and the Theme button and the picker say which one couldn't be loaded. If the saved theme fails when the app opens, the app uses Passbook and tries the saved one again on the next visit.
+- Changing to or from a kit rebuilds the controls on the page. When the change isn't the person's own choice (a slow download, or another browser tab), it waits for the next visit if something was typed on the page (`theme/store.ts`).
 
 ### Adding a theme
 

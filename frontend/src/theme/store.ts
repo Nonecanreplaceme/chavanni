@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { kitFor, loadKit, needsKit } from "../systems";
+import { takesTyping } from "../lib/keyboard";
 import type { Kit } from "../systems/kit";
 import { DEFAULT_THEME, THEMES, type ResolvedMode, type ThemeId, type ThemeMode } from "./themes";
 
@@ -47,10 +48,9 @@ let state: ThemeState | null = null;
 let failed: ThemeId | null = null;
 const listeners = new Set<() => void>();
 
-function apply(theme: ThemeId, mode: ThemeMode) {
+function apply(theme: ThemeId, mode: ThemeMode, kit: Kit | null = kitFor(theme)) {
   const resolved: ResolvedMode = mode === "system" ? (darkQuery()?.matches ? "dark" : "light") : mode;
   const key = `${theme}-${resolved}`;
-  const kit = kitFor(theme);
   if (state && state.mode === mode && state.key === key && state.kit === kit && state.failed === failed) return;
   const before = state?.kit;
   state = { theme, mode, resolved, key, kit, failed };
@@ -75,6 +75,18 @@ function current(): ThemeState {
   }
   return state!;
 }
+
+/*
+ * Changing to or from a theme's own components rebuilds the controls on the page, which drops the
+ * focus and can lose what someone is typing. That's fine when they pick a theme, but not when a
+ * change arrives by itself, so those wait for the next visit if something was typed on this page.
+ */
+let typedOn: string | null = null;
+const page = () => window.location.pathname + window.location.hash;
+const noteTyping = () => {
+  typedOn = page();
+};
+const inUse = () => typedOn === page() || takesTyping(document.activeElement);
 
 /*
  * A theme with its own components waits for them, so the page never shows half of one. The last
@@ -109,7 +121,7 @@ export async function prepareTheme(): Promise<void> {
   const theme = asTheme(read(LOOK_KEY));
   const arrived = loadKit(theme).then(
     () => {
-      if (state?.theme === theme) apply(theme, state.mode);
+      if (state?.theme === theme && !inUse()) apply(theme, state.mode);
     },
     () => {
       // Someone may have picked another theme while this one was still on its way.
@@ -121,17 +133,26 @@ export async function prepareTheme(): Promise<void> {
   await Promise.race([arrived, new Promise((done) => setTimeout(done, 1500))]);
 }
 
-const reread = () => show(asTheme(read(LOOK_KEY)), asMode(read(MODE_KEY)));
-const systemChanged = () => apply(current().theme, current().mode);
+async function reread() {
+  // Fetched first, so what was typed or chosen meanwhile counts too.
+  await loadKit(asTheme(read(LOOK_KEY))).catch(() => {});
+  const theme = asTheme(read(LOOK_KEY));
+  const mode = asMode(read(MODE_KEY));
+  const { theme: shown, kit } = current();
+  if (theme !== shown && kitFor(theme) !== kit && inUse()) return apply(shown, mode, kit);
+  show(theme, mode);
+}
+const systemChanged = () => apply(current().theme, current().mode, current().kit);
 // Another tab changed it. A null key means the storage was cleared.
 const otherTab = (e: StorageEvent) => {
-  if (e.key === null || e.key === LOOK_KEY || e.key === MODE_KEY) reread();
+  if (e.key === null || e.key === LOOK_KEY || e.key === MODE_KEY) void reread();
 };
 
 function subscribe(tell: () => void) {
   if (listeners.size === 0) {
     darkQuery()?.addEventListener("change", systemChanged);
     window.addEventListener("storage", otherTab);
+    window.addEventListener("input", noteTyping, true);
   }
   listeners.add(tell);
   return () => {
@@ -139,6 +160,7 @@ function subscribe(tell: () => void) {
     if (listeners.size === 0) {
       darkQuery()?.removeEventListener("change", systemChanged);
       window.removeEventListener("storage", otherTab);
+      window.removeEventListener("input", noteTyping, true);
     }
   };
 }
