@@ -320,7 +320,7 @@ export const OverviewAllocation: React.FC<{
                       Direct stocks &amp; equity funds
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <SegmentedControl
                       label="Equity breakdown"
                       size="sm"

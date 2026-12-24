@@ -133,7 +133,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             )}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <kbd className="cv-kbd hidden sm:inline-flex">Esc</kbd>
+            <span className="hidden sm:inline-flex">
+              <kbd className="cv-kbd">Esc</kbd>
+            </span>
             <IconButton label="Close panel" variant="secondary" size="sm" onClick={requestClose}>
               <X />
             </IconButton>

@@ -137,4 +137,37 @@ describe("useFocusTrap", () => {
       outside.remove();
     }
   });
+
+  it("brings focus back when the browser's Tab skips the last buttons and leaves the panel", async () => {
+    // Safari does this. jsdom doesn't move focus on Tab, so the test moves it as Safari would.
+    const app = document.createElement("div");
+    app.id = "root";
+    document.body.appendChild(app);
+    function Panel() {
+      const ref = useRef<HTMLDivElement | null>(null);
+      useFocusTrap(true, ref, () => {});
+      return (
+        <>
+          <input aria-label="Behind" />
+          <div ref={ref} tabIndex={-1}>
+            <button type="button">Close</button>
+            <input aria-label="Amount" />
+            <button type="button">Save</button>
+          </div>
+        </>
+      );
+    }
+    const view = render(<Panel />, { container: app });
+    try {
+      await flushTimer();
+      screen.getByLabelText("Amount").focus();
+      fireEvent.keyDown(screen.getByLabelText("Amount"), { key: "Tab" });
+      screen.getByLabelText("Behind").focus();
+      await flushTimer();
+      expect(document.activeElement).toBe(screen.getByText("Close"));
+    } finally {
+      view.unmount();
+      app.remove();
+    }
+  });
 });

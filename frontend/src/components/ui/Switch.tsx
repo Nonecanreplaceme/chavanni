@@ -65,12 +65,14 @@ function OwnSwitch({ checked, onCheckedChange, disabled, label, description, cla
         "relative inline-flex h-4.5 w-8 shrink-0 cursor-pointer items-center rounded-full border border-rule-control bg-surface-track",
         "motion-colors",
         "data-checked:border-check-edge data-checked:bg-check data-disabled:cursor-not-allowed",
+        "forced-colors:data-checked:[forced-color-adjust:none] forced-colors:data-checked:bg-[Highlight]",
         !label && className,
       )}
     >
       <BaseSwitch.Thumb
         className={cx(
           "size-3.5 rounded-full bg-surface-raised shadow-thumb translate-x-px",
+          "forced-colors:[forced-color-adjust:none] forced-colors:bg-[CanvasText] forced-colors:data-checked:bg-[HighlightText]",
           "motion-slide data-checked:translate-x-[15px] motion-reduce:transition-none",
         )}
       />

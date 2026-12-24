@@ -124,6 +124,14 @@
     outline: var(--cv-focus-width) solid var(--cv-focus);
     outline-offset: 2px;
   }
+
+  /* With forced colours, a background can't mark the page or item that is open. */
+  @media (forced-colors: active) {
+    [aria-current]:not(:focus-visible) {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
 }
 
 @layer components {

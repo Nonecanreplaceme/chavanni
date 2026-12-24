@@ -457,7 +457,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   <X />
                 </IconButton>
               </div>
-              <div className="p-4 divide-y divide-rule max-h-[70vh] overflow-y-auto">
+              <div className="p-4 divide-y divide-rule max-h-[70vh] overflow-y-auto" tabIndex={0}>
                 {SHORTCUTS_LIST.map((s) => (
                   <div key={s.label} className="py-2 flex items-center justify-between gap-3 text-base">
                     <span className="text-ink">{s.label}</span>

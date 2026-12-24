@@ -114,6 +114,7 @@ function groups(server: AppServer, taxPerson?: string): Array<GroupDef & { base:
       label: "Inbox",
       tabs: [
         { label: "review", button: /^To review/ },
+        { label: "alerts", button: /^Alerts/ },
         { label: "upload", button: /^Import$/ },
         { label: "history", button: /^History \(/ },
       ],
@@ -139,6 +140,7 @@ function groups(server: AppServer, taxPerson?: string): Array<GroupDef & { base:
       tabs: [
         { label: "family", button: /^Family & PANs/ },
         { label: "sync", button: /^Sync & Backups/ },
+        { label: "extensions", button: /^Extensions$/ },
         { label: "security", button: /^Security & Secrets/ },
         { label: "mcp", button: /^Connected apps & AI/ },
       ],
@@ -292,6 +294,43 @@ test("every data state fits: empty, one person, two people, long names and big l
     for (const context of contexts) await context.close();
   }
   expect(failures, failures.join("\n")).toEqual([]);
+});
+
+test("header controls never cover each other, and the title and menu name the page", async ({ page }) => {
+  await signInWithCreateSession(defaultServer, page.context());
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${defaultServer.url}/holdings`);
+  await waitLoaded(page, "/holdings");
+  await expect(page).toHaveTitle("Holdings · Chavanni");
+  await choose(page.getByRole("combobox", { name: "PAN scope" }), 1);
+  const failures: string[] = [];
+  for (const width of [320, 360, 640, 700, 800, 1023, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const covered = await page.evaluate(() => {
+      const boxes = [...document.querySelectorAll("header button")]
+        .map((el) => ({ name: el.getAttribute("aria-label") || el.textContent, box: el.getBoundingClientRect() }))
+        .filter(({ box }) => box.width > 0);
+      return boxes.flatMap((a, i) =>
+        boxes
+          .slice(i + 1)
+          .filter(
+            (b) =>
+              Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left) > 1 &&
+              Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top) > 1
+          )
+          .map((b) => `${a.name} and ${b.name}`)
+      );
+    });
+    if (covered.length > 0) failures.push(`${width}px: ${covered.join(", ")}`);
+    await expect(page.getByRole("button", { name: "Fixed/Gold" })).toBeVisible();
+  }
+  expect(failures).toEqual([]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const bar = page.getByRole("navigation", { name: "Mobile navigation" });
+  await expect(bar.locator("[aria-current=page]")).toHaveText("Holdings");
+  await bar.getByRole("button", { name: /^Tax/ }).click();
+  await expect(page).toHaveTitle("Tax · Chavanni");
+  await expect(bar.locator("[aria-current=page]")).toHaveText("Tax");
 });
 
 test("axe: every page and tab in light and dark has no serious or critical finding", async ({

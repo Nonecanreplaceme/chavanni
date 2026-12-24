@@ -39,7 +39,7 @@ export const SgbDetailsPanel: React.FC<{
   return (
     <div className="p-2.5 rounded-box border border-rule bg-surface space-y-2 text-sm">
       <div className="flex items-center justify-between gap-2">
-        <h4 className="font-semibold text-base">SGB details</h4>
+        <h3 className="font-semibold text-base">SGB details</h3>
         <Badge tone={details.from_builtin_table ? "neutral" : "warning"}>
           {details.from_builtin_table
             ? "From built-in table"

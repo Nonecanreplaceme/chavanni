@@ -86,7 +86,7 @@ export const NpsSummary: React.FC<NpsSummaryProps> = ({
             <tr>
               <th>Scheme</th>
               <th className="hidden sm:table-cell">Tier</th>
-              <th className="num">Units</th>
+              <th className="num hidden sm:table-cell">Units</th>
               <th className="num hidden sm:table-cell">Cost</th>
               <th className="num hidden sm:table-cell">NAV</th>
               <th className="num">Value</th>
@@ -122,6 +122,7 @@ export const NpsSummary: React.FC<NpsSummaryProps> = ({
                         </Badge>
                       )}
                     </div>
+                    <div>{formatUnits(h.units, 3)} units</div>
                     <div>
                       Cost{" "}
                       <Money value={h.cost_basis} privacy={privacy} decimals={2} />
@@ -153,7 +154,7 @@ export const NpsSummary: React.FC<NpsSummaryProps> = ({
                     )}
                   </span>
                 </td>
-                <td className="num whitespace-nowrap">{formatUnits(h.units, 3)}</td>
+                <td className="num whitespace-nowrap hidden sm:table-cell">{formatUnits(h.units, 3)}</td>
                 <td className="num whitespace-nowrap hidden sm:table-cell">
                   <Money value={h.cost_basis} privacy={privacy} decimals={2} />
                 </td>

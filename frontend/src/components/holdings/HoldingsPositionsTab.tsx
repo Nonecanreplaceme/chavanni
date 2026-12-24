@@ -287,6 +287,7 @@ export const HoldingsPositionsTab: React.FC<{
 
   return (
     <>
+      <h2 className="sr-only">Positions</h2>
       {holdings.length > 0 && (
         <Card className="px-4 py-3 space-y-2 text-base">
           <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">

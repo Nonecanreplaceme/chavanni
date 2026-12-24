@@ -221,6 +221,7 @@ export const TaxRealizedTab: React.FC<{
   const incompleteRows = gains?.incomplete_rows ?? [];
   return (
     <>
+        <h2 className="sr-only">Realized gains</h2>
         <LedgerTable
           data={gains.rows}
           columns={realizedColumns}

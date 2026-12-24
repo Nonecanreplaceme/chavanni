@@ -279,7 +279,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-[1.05fr_1fr] bg-surface text-ink">
+    <main className="min-h-screen grid grid-cols-1 lg:grid-cols-[1.05fr_1fr] bg-surface text-ink">
       {/* Left Brand Showcase Vault. On a phone it would push sign-in off the screen for someone who
           was using the app a moment ago. */}
       <section
@@ -718,6 +718,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           )}
         </Card>
       </section>
-    </div>
+    </main>
   );
 };

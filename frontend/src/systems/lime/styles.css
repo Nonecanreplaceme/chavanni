@@ -118,15 +118,15 @@
     .glow::before { display: none; }
     [data-slot="button"]:not([data-variant="link"]), [data-slot="copy-button"]:not([data-variant="link"]) { border: 1px solid ButtonText; }
     [data-slot="avatar"] { border: 1px solid CanvasText; }
-    [data-slot="switch"][data-checked], [data-slot="checkbox"][data-checked], [data-slot="checkbox"][data-indeterminate], [data-slot="radio"][data-checked], [data-slot="segmented-item"][data-checked], [data-slot="chip"][data-pressed] { background-color: Highlight; border-color: Highlight; color: HighlightText; }
+    [data-slot="switch"][data-checked], [data-slot="checkbox"][data-checked], [data-slot="checkbox"][data-indeterminate], [data-slot="radio"][data-checked], [data-slot="segmented-item"][data-checked], [data-slot="chip"][data-pressed] { background-color: Highlight; border-color: Highlight; color: HighlightText; forced-color-adjust: none; }
     [data-slot="switch-thumb"] { background-color: ButtonText; }
     [data-slot="switch"][data-checked] [data-slot="switch-thumb"] { background-color: HighlightText; }
     [data-slot="radio-indicator"] { background-color: HighlightText; }
     [data-slot="slider-track"] { background-color: GrayText; }
     [data-slot="slider-range"] { background-color: Highlight; }
     [data-slot="dropzone"][data-over] { outline: 2px solid Highlight; outline-offset: 2px; }
-    [data-highlighted] { background-color: Highlight; color: HighlightText; }
-    [data-slot="toolbar-toggle"][data-pressed] { background-color: Highlight; color: HighlightText; }
+    [data-highlighted] { background-color: Highlight; color: HighlightText; forced-color-adjust: none; }
+    [data-slot="toolbar-toggle"][data-pressed] { background-color: Highlight; color: HighlightText; forced-color-adjust: none; }
     [data-slot="tabs-indicator"] { background-color: Highlight; }
     [data-slot="chat-input"]:focus-within { outline: 2px solid Highlight; outline-offset: 2px; }
     [data-slot="select-trigger"][data-popup-open] { outline: 2px solid Highlight; outline-offset: 2px; }

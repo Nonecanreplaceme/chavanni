@@ -107,6 +107,11 @@ const NAV_GROUPS: Array<{
 
 const FLAT_NAV = NAV_GROUPS.flatMap((g) => g.items);
 
+/** The name of a page, as the menu shows it. */
+export function pageName(tab: NavTab): string {
+  return FLAT_NAV.find((n) => n.id === tab)?.label ?? "Chavanni";
+}
+
 const SCOPE_TABS = new Set<NavTab>(["overview", "holdings", "health", "tax", "reconcile", "overlap"]);
 
 export const AppShell: React.FC<AppShellProps> = ({
@@ -301,7 +306,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="cv-nav-mark absolute left-0 top-1.5 bottom-1.5 w-[2px] bg-indicator"
+                    className="cv-nav-mark forced-colors:hidden absolute left-0 top-1.5 bottom-1.5 w-[2px] bg-indicator"
                   />
                 )}
                 <span className="flex items-center gap-2.5 min-w-0">
@@ -415,12 +420,12 @@ export const AppShell: React.FC<AppShellProps> = ({
                     { value: "", label: "Family (All PANs)" },
                     ...pans.map((p) => ({ value: p.pan_id, label: panOptionLabel(p) })),
                   ]}
-                  className="max-w-44 sm:max-w-none"
+                  className="max-w-full"
                 />
                 </span>
 
                 <div
-                  className="hidden sm:block shrink-0"
+                  className="hidden lg:block shrink-0"
                   aria-busy={loading && showScopeBar ? true : undefined}
                   {...bucketIntentProps}
                 >
@@ -436,7 +441,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             ) : (
               <div className="flex items-center gap-2 text-base font-semibold text-ink">
                 <span>
-                  {FLAT_NAV.find((n) => n.id === activeTab)?.label || "Chavanni"}
+                  {pageName(activeTab)}
                 </span>
                 <span className="hidden sm:inline text-sm font-normal text-ink-muted">
                   · Household-wide
@@ -462,7 +467,10 @@ export const AppShell: React.FC<AppShellProps> = ({
               icon={<Search />}
             >
               <span className="hidden xl:inline">Search…</span>
-              <kbd className="cv-kbd hidden lg:inline-flex">⌘K</kbd>
+              {/* Some themes set how a kbd is laid out, so the wrapper is what hides it. */}
+              <span className="hidden lg:inline-flex">
+                <kbd className="cv-kbd">⌘K</kbd>
+              </span>
             </Button>
 
             <Button
@@ -517,12 +525,13 @@ export const AppShell: React.FC<AppShellProps> = ({
         )}
         </header>
 
-        {/* Mobile Asset Bucket Strip (<640px) when in portfolio scope */}
+        {/* Asset filter below the header, where the header has no room for it (<1024px) */}
         {showScopeBar && (
           <section
             aria-label="Asset type filter"
             aria-busy={loading ? true : undefined}
-            className="sm:hidden px-3 py-1.5 border-b border-rule bg-surface overflow-x-auto"
+            className="lg:hidden px-3 sm:px-6 py-1.5 border-b border-rule bg-surface overflow-x-auto"
+            {...bucketIntentProps}
           >
             <SegmentedControl
               label="Asset type filter"
@@ -565,6 +574,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 onSelectTab(item.id);
                 setMoreOpen(false);
               }}
+              aria-current={active ? "page" : undefined}
               className={`relative flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 px-1 py-1 text-xs ${
                 active ? "text-accent font-semibold" : "text-ink-muted"
               }`}
@@ -598,6 +608,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             type="button"
             aria-haspopup="menu"
             aria-expanded={moreOpen}
+            aria-current={mobileMoreTabs.includes(activeTab) ? "true" : undefined}
             onClick={() => setMoreOpen((v) => !v)}
             className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-xs ${
               mobileMoreTabs.includes(activeTab)
@@ -624,6 +635,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                     key={item.id}
                     type="button"
                     role="menuitem"
+                    aria-current={active ? "page" : undefined}
                     onClick={() => {
                       onSelectTab(item.id);
                       setMoreOpen(false);

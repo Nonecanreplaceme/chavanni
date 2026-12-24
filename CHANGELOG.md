@@ -64,6 +64,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - **Tax pack:** the printable page writes amounts as ₹6,27,150.00, uses plain words instead of internal names, and prints a year with a few sales on about 4 pages instead of 13.
 - Units and amounts have Indian commas everywhere, and transactions, accounts and kinds of holding are named in plain words, such as "Opening lot" instead of `OPENING_LOT`. Files you export keep the codes.
 - **Asset Mix** and the **Dividends & Interest** chart no longer give two parts the same colour, removing a broker recipe asks first, and the browser tab has an icon.
+- **Accessibility:** the browser tab and screen readers name the page you are on, the chosen tab and switches stay visible with Windows high contrast, and controls in the header no longer cover each other on phones and tablets.
 - **Quick jump** (Cmd/Ctrl+K) finds imports, alerts, the phone webhook, plugins, recipes, tokens and each part of **Settings**.
 - **Enter cost & date** opens the form itself, from **Quality** and from the note beside a figure. "Price not from today" has a link to enter a newer value.
 - **Add transaction** finds shares by company name, and shares that were listed only by ticker get their name at the next price sync.

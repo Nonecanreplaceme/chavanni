@@ -61,6 +61,7 @@ function OwnSegmentedControl<V extends string>({
             "motion-colors hover:text-ink",
             "data-pressed:bg-surface-raised data-pressed:text-ink data-pressed:font-semibold",
             "data-pressed:shadow-ring",
+            "forced-colors:data-pressed:[forced-color-adjust:none] forced-colors:data-pressed:bg-[Highlight] forced-colors:data-pressed:text-[HighlightText]",
             "data-disabled:cursor-not-allowed data-disabled:opacity-50",
           )}
         >
