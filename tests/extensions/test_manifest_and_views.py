@@ -6,6 +6,7 @@ import io
 import json
 import stat
 import zipfile
+from collections import Counter
 from dataclasses import fields
 from datetime import date
 from pathlib import Path
@@ -24,6 +25,7 @@ from chavanni.core.extensions.manifest import (
 from chavanni.core.extensions.views import build_plugin_views, build_sample_plugin_views
 from chavanni.core.extensions.wasm_runner import WASM_MAGIC
 from chavanni.core.ledger.models import Instrument, classify_asset_label
+from chavanni.core.tax.fund_class import automatic_class
 
 VALID_MANIFEST = """
 schema_version = 1
@@ -123,7 +125,8 @@ def test_zip_upload_hardening() -> None:
 
 
 def test_a_zip_made_on_a_mac_installs() -> None:
-    hidden = [(f"__MACOSX/._{n}", b"x", None) for n in range(9)] + [(".DS_Store", b"x", None)]
+    hidden = [(f"__MACOSX/._{n}", b"x", None) for n in range(9)]
+    hidden += [(".DS_Store", b"x", None), ("._manifest.toml", b"x", None)]
     files = [("manifest.toml", VALID_MANIFEST.encode(), None), ("plugin.wasm", WASM_MAGIC, None)]
     assert parse_plugin_zip(_make_zip(hidden + files), bundled_ids=set()).manifest.id == "custom_demo"
 
@@ -171,10 +174,15 @@ def test_sample_holdings_use_the_values_of_real_ones() -> None:
         unset = dict.fromkeys(f.name for f in fields(Instrument))
         real = Instrument(**{**unset, "name": item["name"], "kind": item["kind"], "metadata": {}})
         assert item["bucket"] == real.bucket
-        if item["kind"] != "mutual_fund":  # a fund's label also depends on its tax class
-            assert item["allocation_label"] == classify_asset_label(item["kind"], "")
-    labels = {item["allocation_label"] for item in sample["holdings"]["items"]}
-    assert labels == {row["label"] for row in sample["overview"]["allocation_rows"]}
+        about = {key: item[key] for key in ("name", "kind", "category", "sub_category")}
+        tax_class = automatic_class(**about)
+        assert item["allocation_label"] == classify_asset_label(
+            item["kind"], tax_class.from_fy2025, guessed=tax_class.from_fy2025_source == "guess"
+        )
+        if item["kind"] == "mutual_fund":
+            assert tax_class.from_fy2025_source != "guess"
+    counts = Counter(item["allocation_label"] for item in sample["holdings"]["items"])
+    assert counts == {row["label"]: row["count"] for row in sample["overview"]["allocation_rows"]}
 
 
 def test_scientific_notation_rejected_in_manifest_and_settings() -> None:

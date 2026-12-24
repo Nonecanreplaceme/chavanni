@@ -535,7 +535,9 @@ def parse_plugin_zip(
         infos = [
             info
             for info in zf.infolist()
-            if info.filename.split("/")[0] != "__MACOSX" and info.filename.split("/")[-1] != ".DS_Store"
+            if info.filename.split("/")[0] != "__MACOSX"
+            and info.filename.split("/")[-1] != ".DS_Store"
+            and not info.filename.split("/")[-1].startswith("._")
         ]
         if not infos:
             raise ManifestError("Plugin archive is empty.")

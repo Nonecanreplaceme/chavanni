@@ -115,7 +115,7 @@ def discover_bundled_plugins() -> dict[str, InstalledPlugin]:
 
 
 def plugin_names(conn: sqlite3.Connection) -> dict[str, str]:
-    """Name by id of every installed plugin, without reading the plugins themselves."""
+    """Name by id of every installed plugin, without checking each user plugin's module."""
     names = {p.manifest.id: p.manifest.name for p in discover_bundled_plugins().values()}
     for row in conn.execute("SELECT id, manifest_toml FROM user_plugins").fetchall():
         with contextlib.suppress(ManifestError):

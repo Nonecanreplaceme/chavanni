@@ -112,7 +112,7 @@ Both views have these fields. An amount is a decimal string in rupees, or `null`
 
 | Field | Meaning |
 | --- | --- |
-| `total_market_value` | Value of the holdings with a price. `null` when none has one. |
+| `total_market_value` | Value of the holdings with a price. `null` when there are holdings but none has one. |
 | `cost_unknown_value` | Value of the holdings with an unknown cost |
 | `allocation_rows` | List of `label` (such as `Direct Stocks`), `count`, `priced_count`, `unpriced_count` and `market_value` |
 
@@ -127,7 +127,7 @@ Both views have these fields. An amount is a decimal string in rupees, or `null`
 | `allocation_label` | Its row in `allocation_rows` |
 | `asset_class` | `equity`, `debt`, `gold`, `hybrid`, `international`, `other` or `unknown` |
 | `asset_class_source` | How the class was found, such as `kind`, `amfi_category` or `guess` |
-| `category`, `sub_category` | AMFI's scheme category, or `null` |
+| `category`, `sub_category` | AMFI's scheme category, such as `Equity Scheme` and `Large Cap Fund`, or `null` |
 | `units` | Units held |
 | `cost_basis`, `cost_known` | Cost of the units held, and whether it is known |
 | `market_value`, `is_priced` | Value, and whether there is a price |
