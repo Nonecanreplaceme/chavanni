@@ -103,7 +103,7 @@ export const TaxHarvestTab: React.FC<{
               )}
               {harvest.quality.state !== "exact" && (
                 <p className="mt-1.5 text-warning whitespace-pre-line">
-                  {qualityBrief(harvest.quality, privacy)}
+                  {qualityBrief(harvest.quality, privacy).join("\n")}
                 </p>
               )}
               {harvest.option_note && (

@@ -290,10 +290,9 @@ export const TaxPage: React.FC<TaxPageProps> = ({
       {selectedPan && tab !== "income" && gains && gains.tax_quality.state !== "exact" && (
         <div role="status">
           <Callout tone="warning">
-            {qualityBrief(gains.tax_quality, privacy)}{" "}
-            {gains.tax_quality.state === "estimated"
-              ? "Estimated from unverified inputs."
-              : "Left out of this estimate until fixed."}
+            {qualityBrief(gains.tax_quality, privacy).map((line) => (
+              <p key={line}>{line}</p>
+            ))}
           </Callout>
         </div>
       )}

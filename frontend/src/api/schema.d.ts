@@ -7755,6 +7755,34 @@ export interface components {
             link_label?: string | null;
             /** Reasons */
             reasons?: components["schemas"]["QualityReasonDto"][];
+            /**
+             * Groups
+             * @description For tax and income totals: what is left out and what is counted but not verified. Use it to add up items; `reasons` lists an item once for each of its reasons.
+             */
+            groups?: components["schemas"]["QualityGroupDto"][];
+        };
+        /**
+         * QualityGroupDto
+         * @description Sales or entries that a total treats alike, each counted once whatever its reasons.
+         */
+        QualityGroupDto: {
+            /**
+             * Left Out
+             * @description True when the total leaves them out; false when it counts them unverified.
+             */
+            left_out: boolean;
+            /** Count */
+            count: number;
+            /**
+             * Value
+             * @description Their rupee value (2 decimals), or null when not known.
+             */
+            value: string | null;
+            /**
+             * Labels
+             * @description Why, in short plain-language labels.
+             */
+            labels: string[];
         };
         /**
          * QualityReasonDto

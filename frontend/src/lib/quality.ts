@@ -18,6 +18,7 @@ export interface QualityLike {
   link_path?: string | null;
   link_label?: string | null;
   reasons?: QualityReasonLike[] | null;
+  groups?: { left_out: boolean; count: number; value: string | null; labels: string[] }[] | null;
 }
 
 /** Hide every rupee amount in a quality sentence, including from screen readers. */
@@ -43,29 +44,20 @@ function compactInr(value: number): string {
 }
 
 /**
- * One short line for a banner: how many inputs are affected, their total value where every
- * reason has one, and the reason labels. Full explanations stay in the badge tooltip.
+ * Short lines for a banner: what the figure leaves out, and what it counts without being
+ * verified. The backend counts each sale or entry once, whatever its reasons. Full
+ * explanations stay in the badge tooltip.
  */
-export function qualityBrief(quality: QualityLike, privacy: boolean): string {
-  const reasons = quality.reasons ?? [];
-  if (reasons.length === 0) return maskQualityText(quality.note || "", privacy);
-  let count = 0;
-  let allKnown = true;
-  let total = 0;
-  const labels: string[] = [];
-  for (const r of reasons) {
-    count += r.count ?? 1;
-    if (r.value === undefined || r.value === null || r.value === "" || r.value_unknown) {
-      allKnown = false;
-    } else {
-      total += Number(r.value) || 0;
-    }
-    const label = (r.label || "").trim().toLowerCase();
-    if (label && !labels.includes(label)) labels.push(label);
-  }
-  const value = allKnown && total > 0 ? ` · ${privacy ? "₹••••" : compactInr(total)}` : "";
-  const noun = count === 1 ? "item" : "items";
-  return `${count} ${noun}${value}: ${labels.join(", ")}.`;
+export function qualityBrief(quality: QualityLike, privacy: boolean, noun = { one: "sale", many: "sales" }): string[] {
+  const groups = quality.groups ?? [];
+  if (groups.length === 0) return [maskQualityText(quality.note || "", privacy)];
+  return groups.map((g) => {
+    const items = `${g.count} ${g.count === 1 ? noun.one : noun.many}`;
+    const value = g.value == null ? "" : ` · ${privacy ? "₹••••" : compactInr(Number(g.value))}`;
+    const treated = g.left_out ? "left out of this estimate" : "counted, but the figure may change";
+    const why = [...new Set(g.labels.map((label) => label.trim().toLowerCase()))].join(", ");
+    return `${items}${value} ${treated}: ${why}.`;
+  });
 }
 
 /** The model's summary sentences, masked in privacy mode. */

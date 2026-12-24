@@ -14,6 +14,8 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 
 ### Fixed
 - A PAN column in a mapped CSV or Excel file is no longer suggested as the account number.
+- Selling or moving every share after a consolidation such as 1:3 no longer leaves a sale of "0.0000" units without a cost.
+- The Tax page says which sales the estimate leaves out and which it counts unverified, and counts each sale once.
 
 ## [0.5.0] - 2026-12-24
 

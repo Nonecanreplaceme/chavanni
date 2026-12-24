@@ -18,7 +18,7 @@ Reason codes follow the names planned for the app-wide data-quality model (#17).
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
@@ -1104,6 +1104,16 @@ class QualityReason:
 
 
 @dataclass(frozen=True, slots=True)
+class QualityGroup:
+    """Sales or entries that a total treats alike, each counted once whatever its reasons."""
+
+    left_out: bool
+    count: int
+    value: Decimal | None
+    codes: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Quality:
     state: str
     reasons: tuple[QualityReason, ...] = ()
@@ -1111,6 +1121,8 @@ class Quality:
     note: str | None = None
     link_path: str | None = None
     link_label: str | None = None
+    # What the total leaves out and what it counts without being verified, where it knows both.
+    groups: tuple[QualityGroup, ...] = ()
 
     @property
     def exact(self) -> bool:
@@ -1136,6 +1148,30 @@ def _reason_link_for(r: QualityReason) -> tuple[str | None, str | None]:
         spec = _REASON_SPECS[r.code]
         return r.link_path, r.link_label or spec.link_label
     return _reason_link(r.code)
+
+
+def group_items(
+    items: Iterable[tuple[bool, object, Decimal | None, Collection[str]]],
+) -> tuple[QualityGroup, ...]:
+    """Groups from (left out, sale or entry, value, reason codes), what is left out first."""
+    out: list[QualityGroup] = []
+    listed = [item for item in items if item[3]]
+    for left_out in (True, False):
+        mine = [item for item in listed if item[0] is left_out]
+        if not mine:
+            continue
+        values = [value for _left, _key, value, _codes in mine]
+        out.append(
+            QualityGroup(
+                left_out=left_out,
+                count=len({key for _left, key, _value, _codes in mine}),
+                value=None if None in values else sum(values, _ZERO),  # type: ignore[arg-type]
+                codes=tuple(
+                    sorted({code for *_rest, codes in mine for code in codes}, key=_reason_sort)
+                ),
+            )
+        )
+    return tuple(out)
 
 
 def _reason_sort(code: str) -> tuple[int, int, str]:
@@ -1242,6 +1278,10 @@ def _reason_sentence(r: QualityReason) -> str:
     )
 
 
+def _sales(count: int) -> str:
+    return "1 sale is" if count == 1 else f"{count} sales are"
+
+
 def _figure_note(
     figure: str | None,
     state: str,
@@ -1250,6 +1290,7 @@ def _figure_note(
     empty: bool,
     empty_note: str | None,
     figure_known: bool,
+    groups: Sequence[QualityGroup] = (),
 ) -> str:
     if empty:
         return empty_note or "No holdings yet — there is nothing to judge."
@@ -1271,6 +1312,16 @@ def _figure_note(
                 else "Realized gains count sales whose broker's demat is not known; "
                 "sales whose cost, date or price is unknown are left out."
             )
+        if groups:
+            left_out = next((g.count for g in groups if g.left_out), 0)
+            counted = next((g.count for g in groups if not g.left_out), 0)
+            if left_out and counted:
+                sentence = (
+                    f"{_sales(left_out)} left out of the totals. {_sales(counted)} counted, "
+                    "but not verified."
+                )
+            elif counted:
+                sentence = "Counted in the totals, but not verified."
         body = f"{body} {sentence}" if body else sentence
     if state == UNKNOWN:
         return f"Not known. {body}".strip()
@@ -1400,6 +1451,27 @@ def mismatch_reasons(
     ]
 
 
+def _merge_groups(parts: Collection[object]) -> tuple[QualityGroup, ...]:
+    """The groups of several people's totals added up, when every doubtful part has them."""
+    if any(not isinstance(p, Quality) or (p.reasons and not p.groups) for p in parts):
+        return ()
+    found = [p for p in parts if isinstance(p, Quality)]
+    out: list[QualityGroup] = []
+    for left_out in (True, False):
+        mine = [g for p in found for g in p.groups if g.left_out is left_out]
+        if mine:
+            values = [g.value for g in mine]
+            out.append(
+                QualityGroup(
+                    left_out=left_out,
+                    count=sum(g.count for g in mine),
+                    value=None if None in values else sum(values, _ZERO),  # type: ignore[arg-type]
+                    codes=tuple(sorted({c for g in mine for c in g.codes}, key=_reason_sort)),
+                )
+            )
+    return tuple(out)
+
+
 def _collect_reasons(parts) -> list[QualityReason]:
     out: list[QualityReason] = []
     for part in parts:
@@ -1423,7 +1495,9 @@ def figure_quality(
     instrument_id: int | None = None,
 ) -> Quality:
     """Quality of one figure: filter with the mapping table, then apply the state rules."""
+    parts = list(parts)
     raw = _collect_reasons(parts)
+    groups = _merge_groups(parts)
     filtered = reasons_for_figure(figure, raw)
     if empty:
         return empty_quality(empty_note)
@@ -1443,6 +1517,7 @@ def figure_quality(
         empty=False,
         empty_note=empty_note,
         figure_known=figure_known,
+        groups=groups,
     )
     if not figure_known and not merged and empty_note:
         note = empty_note
@@ -1453,6 +1528,7 @@ def figure_quality(
         note=note,
         link_path=link_path,
         link_label=link_label,
+        groups=groups,
     )
 
 
@@ -1523,6 +1599,15 @@ def quality_payload(
                 "link_label": _reason_link_for(r)[1],
             }
             for r in q.reasons
+        ],
+        "groups": [
+            {
+                "left_out": g.left_out,
+                "count": g.count,
+                "value": f"{g.value:.2f}" if g.value is not None else None,
+                "labels": [_REASON_SPECS[code].label for code in g.codes],
+            }
+            for g in q.groups
         ],
     }
 
@@ -2835,12 +2920,13 @@ def incomplete_row_quality(row, *, pan_id: str | None = None) -> Quality:
 
 def _sale_reason_rollup(
     ledger, report, *, pan_id: str | None, tax: bool, figure: str | None = None
-) -> list[QualityReason]:
-    """Aggregate tax-row reasons by reason, counting each sale once and summing its affected slices."""
+) -> tuple[list[QualityReason], tuple[QualityGroup, ...]]:
+    """Tax-row reasons, and the sales left out or counted unverified. Each counts a sale once."""
     if figure is None:
         figure = "tax_totals" if tax else "realized_gains"
     allowed = FIGURE_REASON_CODES[figure]
     grouped: dict[str, dict[str, object]] = {}
+    items: list[tuple[bool, object, Decimal | None, list[str]]] = []
 
     def add(
         code: str,
@@ -2878,6 +2964,9 @@ def _sale_reason_rollup(
     for row in report.rows:
         qrow = realized_row_quality(ledger, row, pan_id=pan_id)
         sale_id = int(getattr(row, "sell_event_id", id(row)))
+        items.append(
+            (False, sale_id, row.sale_consideration, [r.code for r in qrow.reasons if r.code in allowed])
+        )
         for r in qrow.reasons:
             add(
                 r.code,
@@ -2890,6 +2979,10 @@ def _sale_reason_rollup(
     for ir in report.incomplete_rows:
         qir = incomplete_row_quality(ir, pan_id=pan_id)
         sale_id = int(getattr(ir, "sell_event_id", id(ir)))
+        if NPS_TAX_UNSUPPORTED not in ir.reasons:  # as in the report's excluded_sales_count
+            items.append(
+                (True, sale_id, ir.sale_consideration, [r.code for r in qir.reasons if r.code in allowed])
+            )
         for r in qir.reasons:
             add(
                 r.code,
@@ -2916,7 +3009,7 @@ def _sale_reason_rollup(
                 link_label=link_label,
             )
         )
-    return out
+    return out, group_items(items)
 
 
 def gains_report_quality(
@@ -2929,10 +3022,8 @@ def gains_report_quality(
 ) -> Quality:
     """Quality of the realized gains totals (or the tax estimate built on them)."""
     figure = figure or ("tax_totals" if tax else "realized_gains")
-    reasons = sorted(
-        _sale_reason_rollup(ledger, report, pan_id=pan_id, tax=tax, figure=figure),
-        key=lambda r: _reason_sort(r.code),
-    )
+    rollup, groups = _sale_reason_rollup(ledger, report, pan_id=pan_id, tax=tax, figure=figure)
+    reasons = sorted(rollup, key=lambda r: _reason_sort(r.code))
     if tax and getattr(report, "estimate_note", None):
         # One explanation, not two (#21/#117): the model's tax note carries the report's
         # estimate_note instead of the UI adding a second banner.
@@ -2977,6 +3068,7 @@ def gains_report_quality(
         empty=False,
         empty_note=None,
         figure_known=figure_known,
+        groups=groups,
     )
     return Quality(
         state=state,
@@ -2985,6 +3077,7 @@ def gains_report_quality(
         note=note,
         link_path=link_path,
         link_label=link_label,
+        groups=groups,
     )
 
 

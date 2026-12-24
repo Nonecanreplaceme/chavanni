@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 import io
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal, localcontext
 
@@ -19,6 +19,7 @@ from chavanni.core.ledger.quality import (
     QualityReason,
     build_quality,
     exact_quality,
+    group_items,
     make_reason,
 )
 from chavanni.core.tax.gains import _csv_safe
@@ -325,6 +326,7 @@ def _compute_income(
     )
     daily_dividends: dict[date, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
     report_reasons: list[QualityReason] = []
+    doubtful: list[tuple[bool, object, Decimal | None, list[str]]] = []
 
     tot_div = ZERO
     tot_ex_div = ZERO
@@ -593,6 +595,7 @@ def _compute_income(
             entry["unknown"] = True
             entry["unknown_amt"] = Decimal(entry["unknown_amt"]) + amt
         if event_reasons:
+            doubtful.append((tax_amt is None, ev.id, amt, [r.code for r in event_reasons]))
             entry["reasons"] = list(entry["reasons"]) + event_reasons
 
     events_out.sort(key=lambda e: (e.trade_date, e.event_id), reverse=True)
@@ -809,11 +812,14 @@ def _compute_income(
     report_quality = (
         exact_quality(note="No dividend or interest payouts in this FY.")
         if not events_out and not report_reasons
-        else build_quality(
-            report_reasons,
-            figure="income",
-            figure_known=True,
-            cap_unknown=True,
+        else replace(
+            build_quality(
+                report_reasons,
+                figure="income",
+                figure_known=True,
+                cap_unknown=True,
+            ),
+            groups=group_items(doubtful),
         )
     )
     return IncomeReport(
