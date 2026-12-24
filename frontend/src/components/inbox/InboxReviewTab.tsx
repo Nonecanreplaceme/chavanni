@@ -21,7 +21,7 @@ import { sourceKindLabel } from "../../lib/sourceLabels";
 import { Money } from "../money/Money";
 import { PanText } from "../common/PanText";
 import { ResultMessage } from "../common/ResultMessage";
-import { Badge, Button, Card, Checkbox, Input, NativeSelect } from "../ui";
+import { Badge, Button, Callout, Card, Checkbox, Input, NativeSelect } from "../ui";
 import type { Tone } from "../ui";
 
 type PanDto = components["schemas"]["PanDto"];
@@ -144,6 +144,7 @@ export const InboxReviewTab: React.FC<{
 }) => {
   const [items, setItems] = useState<ReviewItemSummaryDto[]>([]);
   const [loadingList, setLoadingList] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [detail, setDetail] = useState<ReviewItemDetailDto | null>(null);
   const [preview, setPreview] = useState<ReviewPreviewResponse | null>(null);
@@ -157,37 +158,48 @@ export const InboxReviewTab: React.FC<{
   const [passwordRequired, setPasswordRequired] = useState(false);
   const [columnsMessage, setColumnsMessage] = useState<string | null>(null);
   const detailReqSeqRef = useRef(0);
+  const listReqSeqRef = useRef(0);
+  const onQueueStatusRef = useRef(onQueueStatus);
+  onQueueStatusRef.current = onQueueStatus;
   const listRef = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLDivElement>(null);
   const showDetailWhenLoaded = useRef(false);
 
   const loadList = useCallback(async () => {
+    const reqId = ++listReqSeqRef.current;
     setLoadingList(true);
     try {
       const res = await apiJson<ReviewItemListResponse>("/api/review-items?state=all");
+      if (listReqSeqRef.current !== reqId) return;
+      setListError(null);
       setItems(res.items);
-      onQueueStatus?.(res.pending_count, res.review_queue_version);
+      onQueueStatusRef.current?.(res.pending_count, res.review_queue_version);
       setSelectedId((prev) => {
         if (prev !== null && res.items.some((it) => it.id === prev)) return prev;
         const firstPending = res.items.find((it) => it.state === "pending");
         return firstPending ? firstPending.id : res.items[0]?.id ?? null;
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load review queue.");
+      if (listReqSeqRef.current !== reqId) return;
+      setListError(err instanceof Error ? err.message : "The server did not answer.");
     } finally {
-      setLoadingList(false);
+      if (listReqSeqRef.current === reqId) setLoadingList(false);
     }
-  }, [onQueueStatus]);
+  }, []);
 
   useEffect(() => {
     void loadList();
   }, [loadList, reviewQueueVersion]);
 
   const loadDetailAndPreview = useCallback(
-    async (itemId: number, choicesOverride?: Record<string, unknown>) => {
+    async (
+      itemId: number,
+      choicesOverride?: Record<string, unknown>,
+      { keepError = false }: { keepError?: boolean } = {}
+    ) => {
       const reqId = ++detailReqSeqRef.current;
       setLoadingDetail(true);
-      setError(null);
+      if (!keepError) setError(null);
       setStaleMessage(null);
       setPasswordRequired(false);
       setColumnsMessage(null);
@@ -237,6 +249,21 @@ export const InboxReviewTab: React.FC<{
       setPreview(null);
     }
   }, [selectedId, loadDetailAndPreview]);
+
+  // The open item was approved, rejected or undone somewhere else: show what it is now.
+  useEffect(() => {
+    if (busyAction !== null || detail === null || detail.id !== selectedId) return;
+    const listed = items.find((it) => it.id === detail.id);
+    if (listed && listed.state !== detail.state && listed.updated_at > detail.updated_at) {
+      void loadDetailAndPreview(detail.id, undefined, { keepError: true });
+    }
+  }, [items, detail, selectedId, busyAction, loadDetailAndPreview]);
+
+  /** Say why an action failed. A refusal can mean that the item has changed, so reload the list. */
+  const actionFailed = async (err: unknown, fallback: string) => {
+    setError(err instanceof Error ? err.message : fallback);
+    if (err instanceof ApiError && err.status === 409) await loadList();
+  };
 
   // On a phone the detail is below the whole list, so go to it after a tap on an item.
   const showDetail = () => {
@@ -303,7 +330,7 @@ export const InboxReviewTab: React.FC<{
       if (needsColumnsMatched(err)) {
         setPreview(null);
         setColumnsMessage(msg);
-      } else setError(msg);
+      } else await actionFailed(err, msg);
     } finally {
       if (detailReqSeqRef.current === reqId) {
         setBusyAction(null);
@@ -343,7 +370,7 @@ export const InboxReviewTab: React.FC<{
             : "This preview is out of date. Refresh preview to review the latest impact."
         );
       } else {
-        setError(err instanceof Error ? err.message : "Failed to approve item.");
+        await actionFailed(err, "Failed to approve item.");
       }
     } finally {
       setBusyAction(null);
@@ -367,7 +394,7 @@ export const InboxReviewTab: React.FC<{
       await loadList();
       await onMutated?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reject item.");
+      await actionFailed(err, "Failed to reject item.");
     } finally {
       setBusyAction(null);
     }
@@ -388,7 +415,7 @@ export const InboxReviewTab: React.FC<{
       await loadDetailAndPreview(updated.id);
       await onMutated?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reopen item.");
+      await actionFailed(err, "Failed to reopen item.");
     } finally {
       setBusyAction(null);
     }
@@ -408,7 +435,7 @@ export const InboxReviewTab: React.FC<{
       await loadList();
       await onMutated?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to undo item.");
+      await actionFailed(err, "Failed to undo item.");
     } finally {
       setBusyAction(null);
     }
@@ -540,11 +567,29 @@ export const InboxReviewTab: React.FC<{
         </ResultMessage>
       )}
 
+      {listError && !(loadingList && items.length === 0) && (
+        <Callout
+          tone="error"
+          title={
+            items.length === 0
+              ? "The review queue couldn't be loaded"
+              : "This list couldn't be refreshed, so it may be out of date"
+          }
+          action={
+            <Button size="sm" icon={<RefreshCw />} onClick={() => void loadList()} loading={loadingList}>
+              Try again
+            </Button>
+          }
+        >
+          {listError}
+        </Callout>
+      )}
+
       {loadingList && items.length === 0 ? (
         <Card className="p-6 text-base text-ink-muted">
           Loading review queue…
         </Card>
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && listError ? null : items.length === 0 ? (
         <Card className="p-6 text-center space-y-2">
           <p className="text-md font-semibold">Nothing waiting for review</p>
           <p className="text-sm text-ink-muted max-w-lg mx-auto">
@@ -888,9 +933,9 @@ export const InboxReviewTab: React.FC<{
                             }}
                             className="mt-0.5 accent-accent"
                           />
-                          <div className="text-sm">
+                          <div className="min-w-0 text-sm">
                             <div className="flex flex-wrap items-center gap-1.5 font-semibold">
-                              <span>{appText(opt.label, detail.change_set_kind, privacy)}</span>
+                              <span className="min-w-0 wrap-anywhere">{appText(opt.label, detail.change_set_kind, privacy)}</span>
                               {opt.inferred_from_prices && (
                                 <Badge tone="warning">
                                   Inferred from prices
@@ -920,7 +965,7 @@ export const InboxReviewTab: React.FC<{
                         className="p-3 rounded-box border-l-2 border-accent bg-surface text-sm space-y-1"
                       >
                         <div className="flex flex-wrap items-center gap-2 font-semibold">
-                          <span>{appText(ev.source, detail.change_set_kind, privacy)}</span>
+                          <span className="min-w-0 wrap-anywhere">{appText(ev.source, detail.change_set_kind, privacy)}</span>
                           {ev.url && (
                             <a
                               href={ev.url}
@@ -934,7 +979,7 @@ export const InboxReviewTab: React.FC<{
                           )}
                         </div>
                         {ev.quote && (
-                          <p className="text-ink-muted italic">
+                          <p className="text-ink-muted italic wrap-anywhere">
                             &ldquo;{appText(ev.quote, detail.change_set_kind, privacy)}&rdquo;
                           </p>
                         )}
@@ -1379,26 +1424,35 @@ export const InboxReviewTab: React.FC<{
                           <table className="cv-ledger-table text-sm">
                             <thead>
                               <tr>
-                                <th>Account</th>
-                                <th>Owner</th>
-                                <th>Instrument</th>
-                                <th className="num">Before units / bal</th>
-                                <th className="num">After units / bal</th>
+                                <th rowSpan={2}>Account</th>
+                                <th rowSpan={2}>Instrument</th>
+                                <th colSpan={3} scope="colgroup" className="num">
+                                  Units / balance
+                                </th>
+                                <th colSpan={2} scope="colgroup" className="num">
+                                  Cost
+                                </th>
+                              </tr>
+                              <tr>
+                                <th className="num">Before</th>
+                                <th className="num">After</th>
                                 <th className="num">Change</th>
-                                <th className="num">Before cost</th>
-                                <th className="num">After cost</th>
+                                <th className="num">Before</th>
+                                <th className="num">After</th>
                               </tr>
                             </thead>
                             <tbody>
                               {(csPrev.account_impacts ?? []).map((imp) => (
                                 <tr key={`${imp.account_id}-${imp.instrument_id}`}>
-                                  <td className="font-medium">{imp.account_label}</td>
                                   <td>
-                                    {imp.owner_pan_masked ? (
-                                      <PanText pan={imp.owner_pan_masked} privacy={privacy} />
-                                    ) : (
-                                      <span className="text-ink-muted">Unassigned</span>
-                                    )}
+                                    <div className="font-medium">{imp.account_label}</div>
+                                    <div className="text-xs text-ink-muted">
+                                      {imp.owner_pan_masked ? (
+                                        <PanText pan={imp.owner_pan_masked} privacy={privacy} />
+                                      ) : (
+                                        "Unassigned"
+                                      )}
+                                    </div>
                                   </td>
                                   <td>
                                     <div className="font-medium">{imp.instrument_name}</div>
