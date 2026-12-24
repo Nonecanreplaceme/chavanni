@@ -72,7 +72,8 @@ check_browser() {
 check_docs() {
   check_privacy
   echo "==> Running the tax tests..."
-  uv run pytest -n auto --dist loadfile tests/tax
+  # Not the speed tests: a docs change can't slow the code, and beside other tests they time out.
+  uv run pytest -n auto --dist loadfile -m "not speed" tests/tax
 }
 
 PART="${1:-all}"
