@@ -13,6 +13,7 @@ import { HoldingDetailLots } from "./HoldingDetailLots";
 import { HoldingDetailPriceChart } from "./HoldingDetailPriceChart";
 import { HoldingDetailSummary } from "./HoldingDetailSummary";
 import { HoldingDetailTransactions } from "./HoldingDetailTransactions";
+import { instrumentKindLabel } from "../../lib/labels";
 import { holdingFixIn, needsCostOrDate, type HoldingFix } from "../../lib/holdingsPanel";
 
 type HoldingDetailResponse = components["schemas"]["HoldingDetailResponse"];
@@ -295,7 +296,7 @@ export const HoldingDetailPanel: React.FC<HoldingDetailPanelProps> = ({
       title={detail?.holding.name || ""}
       subtitle={
         detail
-          ? `${detail.holding.kind.toUpperCase()} · ${
+          ? `${instrumentKindLabel(detail.holding.kind)} · ${
               detail.holding.isin || detail.holding.ticker || "Manual"
             }`
           : undefined

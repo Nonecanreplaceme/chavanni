@@ -179,6 +179,7 @@ test("bundled recipe drop-in import, manual override + contribute modal, Setting
 
   // Remove user recipe
   await page.getByRole("button", { name: /Remove E2E Broker/i }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByText("E2E Broker — Custom CSV", { exact: true })).toBeHidden();
 
   expect(axeFailures).toEqual([]);

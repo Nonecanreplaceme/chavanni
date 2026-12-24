@@ -16,6 +16,8 @@ import { Money } from "../money/Money";
 import { accountNameWithOwner } from "../../lib/pan";
 import { HoldingEventEditForm } from "./HoldingEventEditForm";
 import { Button, Callout, IconButton } from "../ui";
+import { formatUnits } from "../../lib/units";
+import { eventTypeLabel } from "../../lib/labels";
 
 type HoldingDetailResponse = components["schemas"]["HoldingDetailResponse"];
 
@@ -144,7 +146,7 @@ export const HoldingDetailTransactions: React.FC<{
                           {ev.trade_date}
                         </td>
                         <td className="text-xs sm:text-xs">
-                          <span className="break-words">{isFdSnapshot(ev) ? "Bank balance" : ev.event_type}</span>
+                          <span className="break-words">{isFdSnapshot(ev) ? "Bank balance" : eventTypeLabel(ev.event_type)}</span>
                           <span className="block text-2xs text-ink-muted [overflow-wrap:anywhere]">
                             {accountNameWithOwner(ev.account_label, ev.owner_pan)}
                           </span>
@@ -157,9 +159,7 @@ export const HoldingDetailTransactions: React.FC<{
                                 event_type: ev.event_type,
                               })
                                 ? "—"
-                                : Number.isFinite(Number(ev.quantity))
-                                  ? Number(ev.quantity).toFixed(3)
-                                  : ev.quantity}
+                                : formatUnits(ev.quantity, 3)}
                             </span>
                             {ev.statement_note && (
                               <span className="text-2xs text-ink-muted text-right max-w-[180px] whitespace-normal leading-tight">
@@ -177,7 +177,7 @@ export const HoldingDetailTransactions: React.FC<{
                             )}
                             <QualityBadge
                               quality={ev.quality}
-                              subject={`${ev.event_type} on ${ev.trade_date}`}
+                              subject={`${eventTypeLabel(ev.event_type)} on ${ev.trade_date}`}
                               compact
                             />
                           </span>

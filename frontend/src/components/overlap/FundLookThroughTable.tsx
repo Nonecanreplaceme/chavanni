@@ -4,6 +4,7 @@ import type { components } from "../../api/schema";
 import { LedgerTable } from "../common/LedgerTable";
 import { Money } from "../money/Money";
 import { Badge, type Tone } from "../ui";
+import { instrumentKindLabel } from "../../lib/labels";
 
 type LookThroughResponse = components["schemas"]["LookThroughResponse"];
 type FundLookThroughDto = components["schemas"]["FundLookThroughDto"];
@@ -29,7 +30,7 @@ export const FundLookThroughTable: React.FC<{ data: LookThroughResponse; privacy
           <div>
             <div className="font-semibold">{row.original.name}</div>
             <div className="font-mono-figure text-xs text-ink-muted">
-              <span className="font-mono-code">{row.original.isin ?? "No ISIN"}</span> · {row.original.kind}
+              <span className="font-mono-code">{row.original.isin ?? "No ISIN"}</span> · {instrumentKindLabel(row.original.kind)}
             </div>
           </div>
         ),

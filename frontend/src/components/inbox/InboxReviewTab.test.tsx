@@ -439,10 +439,10 @@ describe("InboxReviewTab", () => {
     // Privacy mode hides the stored and proposed amounts of each row, but not the units.
     await screen.findByText("Proposed edits (2)");
     expect(container.textContent).toContain("Qty: 2");
-    expect(container.textContent).not.toMatch(/1500|1502|3000/);
+    expect(container.textContent).not.toMatch(/1,?50[02]|3,?000/);
     rerender(<InboxReviewTab pans={PANS} privacy={false} />);
-    expect(container.textContent).toContain("Amount: 3000");
-    expect(container.textContent).toContain("1502.5");
+    expect(container.textContent).toContain("Amount: 3,000");
+    expect(container.textContent).toContain("1,502.5");
 
     expect(screen.getByText("Proposed deletions (1)")).toBeTruthy();
     expect(screen.getByText("(derived)")).toBeTruthy();

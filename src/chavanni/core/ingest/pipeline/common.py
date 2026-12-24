@@ -22,7 +22,6 @@ from chavanni.core.ingest.depository import (
     DEPOSITORY_EVENT_TYPES,
     CapturedState,
     StoredSettlement,
-    qty_text,
 )
 from chavanni.core.ingest.models import (
     GroupSnapshot,
@@ -42,6 +41,7 @@ from chavanni.core.ledger.settlement import (
     KIND_UNKNOWN,
     classify_narration,
 )
+from chavanni.core.number_format import format_units
 from chavanni.core.secrets import mask_pan
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
@@ -403,7 +403,7 @@ def _rows_text(conn: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> str:
             (int(row["id"]),),
         ).fetchone()
         said.append(
-            f"{qty_text(Decimal(row['quantity']))} units of {name} on {row['trade_date']}"
+            f"{format_units(Decimal(row['quantity']))} units of {name} on {row['trade_date']}"
             + (f" (from {filename})" if filename else "")
         )
     if len(rows) > len(said):

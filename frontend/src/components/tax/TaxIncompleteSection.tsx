@@ -6,6 +6,8 @@ import { Money } from "../money/Money";
 import { Badge, Button, Card } from "../ui";
 import { RuleDetails } from "./RuleDetails";
 import type { EventEditPayload } from "../../lib/eventEdit";
+import { formatUnits } from "../../lib/units";
+import { plainTaxNote } from "../../lib/tax";
 
 type IncompleteGainRowDto = components["schemas"]["IncompleteGainRowDto"];
 
@@ -54,7 +56,7 @@ export const TaxIncompleteSection: React.FC<{
 
                     </div>
                     <div className="text-base tabular-nums text-right">
-                      <div>{Number(r.units).toFixed(3)} units</div>
+                      <div>{formatUnits(r.units, 3)} units</div>
                       <div className="text-ink-muted">
                         Proceeds{" "}
                         {r.sale_consideration == null ? (
@@ -135,7 +137,7 @@ export const TaxIncompleteSection: React.FC<{
                     )}
                   </div>
                   {r.quality_note && (
-                    <p className="text-sm leading-snug text-ink">{r.quality_note}</p>
+                    <p className="text-sm leading-snug text-ink">{plainTaxNote(r.quality_note)}</p>
                   )}
                   {open && r.lot_event && (
                     <CostEntryForm

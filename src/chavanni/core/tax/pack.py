@@ -33,6 +33,12 @@ from chavanni.core.analytics.income import (
     IncomeReport,
 )
 from chavanni.core.clock import IST, now_ist
+from chavanni.core.labels import (
+    account_kind_label,
+    event_type_label,
+    instrument_kind_label,
+    without_rule_refs,
+)
 from chavanni.core.ledger.models import ZERO, Ledger
 from chavanni.core.ledger.quality import (
     FMV_2018_MISSING,
@@ -46,6 +52,7 @@ from chavanni.core.log_redaction import (
     mask_pans_in_text,
     masking_known_pans,
 )
+from chavanni.core.number_format import format_inr, format_units
 from chavanni.core.rounding import to_paisa
 from chavanni.core.secrets import mask_pan
 from chavanni.core.tax.gains import (
@@ -1669,7 +1676,40 @@ def _build_tax_totals_csv(
 
 
 def _html_money(value: Decimal | None) -> str:
-    return _money(value)
+    return "unknown" if value is None else format_inr(to_paisa(value), 2)
+
+
+def _html_units(value: Decimal | None) -> str:
+    return "unknown" if value is None else format_units(value, 4)
+
+
+_ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_EVIDENCE_LABELS = {
+    "verified": "Verified",
+    "supported": "Based on secondary sources",
+    "unverified": "Not verified",
+    "not_verified": "Not verified",
+}
+_TAX_BUCKET_LABELS = {
+    "taxable_ifos": "Taxable",
+    "exempt_s10_34": "Exempt company dividend",
+    "exempt_s10_35": "Exempt fund income",
+    "not_verified_115bbda": "Taxable above ₹10 lakh, not verified",
+    "epf_split": "Taxable in part",
+    "exempt": "Exempt",
+    "unknown": "Unknown",
+}
+
+
+def _evidence_text(level: str | None) -> str:
+    return _EVIDENCE_LABELS.get(level or "", level or "")
+
+
+def _tax_rules_part(anchor: str) -> str:
+    """The part of docs/tax-rules.md behind a rule, in words. The page has no links on purpose."""
+    part = anchor.partition("#")[2].replace("-", " ")
+    part = re.sub(r"\b(\d+[a-z]+|sgb|epf|nps|ltcg|stcg)\b", lambda m: m.group().upper(), part)
+    return part[:1].upper() + part[1:].replace(" jan ", " Jan ")
 
 
 def _html_esc(value: object) -> str:
@@ -1687,12 +1727,12 @@ def _html_table(
     numeric = numeric or set()
     wide = len(headers) >= 5
     out = [
-        '<div class="table-wrap">',
+        f'<div class="table-wrap{" short" if len(rows) <= 20 else ""}">',
         f'<table class="{"wide" if wide else "plain"}">',
         "<thead><tr>",
     ]
-    for h in headers:
-        out.append(f"<th>{_html_esc(h)}</th>")
+    for idx, h in enumerate(headers):
+        out.append(f"<th{' class="num"' if idx in numeric else ''}>{_html_esc(h)}</th>")
     out.append("</tr></thead><tbody>")
     if not rows:
         out.append(f'<tr><td colspan="{len(headers)}">None.</td></tr>')
@@ -1700,6 +1740,8 @@ def _html_table(
         out.append("<tr>")
         for idx, cell in enumerate(row):
             cls = ' class="num"' if idx in numeric else ""
+            if _ISO_DATE_RE.fullmatch(str(cell)):
+                cls = ' class="date"'
             out.append(f"<td{cls}>{_html_esc(cell)}</td>")
         out.append("</tr>")
     out.append("</tbody></table></div>")
@@ -1709,20 +1751,18 @@ def _html_table(
 def _html_unverified_rules(rule_ids: Iterable[str], fy: str) -> str:
     entries = _unverified_entries(rule_ids, fy)
     if not entries:
-        return '<p class="muted">No unverified rules relied on in this section.</p>'
+        return ""
     items = []
     for rule in entries:
         section = rule.get("section_label") or ""
         items.append(
             "<li>"
-            f"<strong>{_html_esc(rule['id'])}</strong> "
-            f"<span class=\"pill\">{_html_esc(rule['evidence_label'])}</span>"
-            + (f" <span class=\"muted\">{_html_esc(section)}</span>" if section else "")
+            + (f"<strong>{_html_esc(section)}</strong> " if section else "")
+            + f"<span class=\"pill\">{_html_esc(rule['evidence_label'])}</span>"
             + f"<br>{_html_esc(rule['sentence'])}"
-            + f"<br><span class=\"muted\">{_html_esc(rule.get('anchor') or '')}</span>"
             "</li>"
         )
-    return "<ul>" + "".join(items) + "</ul>"
+    return "<h2>Rules that aren't verified</h2><ul>" + "".join(items) + "</ul>"
 
 
 def _html_missing_list(missing: tuple[TaxPackMissing, ...]) -> str:
@@ -1737,10 +1777,10 @@ def _html_missing_list(missing: tuple[TaxPackMissing, ...]) -> str:
                 f"{_html_esc(m.sell_date.isoformat())}"
             )
         if m.units is not None:
-            bits.append(f"{_html_esc(_units(m.units))} units")
+            bits.append(f"{_html_esc(_html_units(m.units))} units")
         if m.amount is not None:
-            bits.append(f"₹{_html_esc(_money(m.amount))}")
-        detail = f" <span class=\"muted\">({_html_esc(m.detail)})</span>" if m.detail else ""
+            bits.append(f"{_html_esc(_html_money(m.amount))}")
+        detail = f" <span class=\"muted\">({_html_esc(without_rule_refs(m.detail))})</span>" if m.detail else ""
         items.append(
             "<li>"
             + " — ".join(bits)
@@ -1776,23 +1816,40 @@ def _summary_html(
     statement_rows = _statement_rows(ledger, gains.pan)
     esc = _html_esc
 
-    def section(title: str, body: str, rule_ids: Iterable[str]) -> str:
+    nothing_in: list[str] = []
+
+    def section(
+        title: str, body: str, rule_ids: Iterable[str], *, rows: int | None = None, empty: bool = False
+    ) -> str:
+        if empty:
+            nothing_in.append(title)
+            return ""
+        unverified = _unverified_entries(rule_ids, gains.fy)
+        names = "; ".join(
+            dict.fromkeys(str(r.get("section_label") or r["sentence"]).rstrip(".") for r in unverified)
+        )
+        keep = " short" if rows is not None and rows <= 12 else ""
         return (
-            '<section class="sheet">'
+            f'<section class="sheet{keep}">'
             '<div class="section-head">'
             f"<h2>{esc(title)}</h2>"
             f'<span class="status {"status-incomplete" if not complete else "status-complete"}">{esc(status_word)}</span>'
             "</div>"
             f"{body}"
-            f"<h3>Unverified rules this section relies on</h3>{_html_unverified_rules(rule_ids, gains.fy)}"
-            "</section>"
+            + (
+                f'<p class="note">Relies on rules that aren\'t verified: {esc(names)}. '
+                "The first page explains them.</p>"
+                if names
+                else ""
+            )
+            + "</section>"
         )
 
     def account_rows() -> list[list[object]]:
         return [
             [
                 r["account_label"],
-                r["account_kind"],
+                account_kind_label(str(r["account_kind"])),
                 r["source_label"],
                 _date(r["coverage_start"]),  # type: ignore[arg-type]
                 _date(r["coverage_end"]),  # type: ignore[arg-type]
@@ -1841,7 +1898,6 @@ def _summary_html(
             ],
             account_rows(),
         ),
-        "<h3>Unverified rules this section relies on</h3>",
         _html_unverified_rules(all_rule_ids, gains.fy),
         "</section>",
     ]
@@ -1869,10 +1925,10 @@ def _summary_html(
             t.section_label,
             t.rate_label,
             t.rows_count,
-            _money(t.sale_consideration),
-            _money(t.cost_of_acquisition),
-            _money(t.transfer_expenses),
-            _money(t.gain),
+            _html_money(t.sale_consideration),
+            _html_money(t.cost_of_acquisition),
+            _html_money(t.transfer_expenses),
+            _html_money(t.gain),
         ]
         for t in section_totals
     ]
@@ -1880,20 +1936,19 @@ def _summary_html(
         [
             r.sell_date.isoformat(),
             r.instrument_name,
-            _units(r.units),
-            _money(r.cost_of_acquisition),
-            _money(r.sale_consideration),
-            _money(r.transfer_expenses),
-            _money(r.gain),
+            _html_units(r.units),
+            _html_money(r.cost_of_acquisition),
+            _html_money(r.sale_consideration),
+            _html_money(r.transfer_expenses),
+            _html_money(r.gain),
             r.section_label or r.section,
             r.term,
-            _rate_text(r.tax_rate_pct, complete=True, section=r.section),
-            _fmv_text(r.fmv_2018_total, r.acq_date, r.split_date, complete=True),
-            {
-                "verified": "Verified",
-                "supported": "Based on secondary sources",
-                "unverified": "Not verified",
-            }.get(r.rule_evidence or "", r.rule_evidence or ""),
+            _rate_text(r.tax_rate_pct, complete=True, section=r.section)
+            + ("" if r.tax_rate_pct is None else "%"),
+            _html_money(r.fmv_2018_total)
+            if r.fmv_2018_total is not None
+            else _fmv_text(None, r.acq_date, r.split_date, complete=True),
+            _evidence_text(r.rule_evidence),
         ]
         for r in gains.rows
     ]
@@ -1902,12 +1957,12 @@ def _summary_html(
         "Rows with gaps are left out and listed under Sales left out.</p>"
         + _html_table(["Total", "Amount"], [[a, _html_money(b)] for a, b in section_rows], numeric={1})
         + (
-            f'<p class="note"><strong>Estimate note:</strong> {esc(gains.estimate_note)}</p>'
+            f'<p class="note"><strong>Estimate note:</strong> {esc(without_rule_refs(gains.estimate_note))}</p>'
             if gains.estimate_note
             else ""
         )
         + (
-            f'<p class="note"><strong>Exemption-order reading:</strong> {esc(gains.exemption_order_note)}</p>'
+            f'<p class="note"><strong>Exemption-order reading:</strong> {esc(without_rule_refs(gains.exemption_order_note))}</p>'
             if gains.exemption_order_note
             else ""
         )
@@ -1918,7 +1973,7 @@ def _summary_html(
             if gains.estimate_leaves_out
             else ""
         )
-        + f'<p class="note">{esc(loss_set_off_note(gains.fy))}</p>'
+        + f'<p class="note">{esc(without_rule_refs(loss_set_off_note(gains.fy)))}</p>'
         + "<h3>Section totals by rate</h3>"
         + _html_table(
             ["Section", "Rate", "Rows", "Sale value", "Cost", "Expenses", "Gain"],
@@ -1965,10 +2020,10 @@ def _summary_html(
             r.sell_date.isoformat(),
             r.instrument_name,
             r.isin or "",
-            _units(r.units),
-            _money(r.gain),
-            r.rule_evidence or "",
-            r.rule_note or "",
+            _html_units(r.units),
+            _html_money(r.gain),
+            _evidence_text(r.rule_evidence),
+            without_rule_refs(r.rule_note or ""),
         ]
         for r in gains.rows
         if r.section == "112A"
@@ -1977,7 +2032,7 @@ def _summary_html(
         [
             r.sell_date.isoformat(),
             r.instrument_name,
-            _units(r.units),
+            _html_units(r.units),
             _status_label_for_row(r),
             _what_to_enter_for_row(r),
         ]
@@ -2008,6 +2063,8 @@ def _summary_html(
                 numeric={2},
             ),
             schedule_ids,
+            rows=len(schedule_rows) + len(incomplete_112a),
+            empty=not schedule_rows and not incomplete_112a,
         )
     )
 
@@ -2016,11 +2073,11 @@ def _summary_html(
         [
             r.sell_date.isoformat(),
             r.instrument_name,
-            _units(r.units),
-            _money(r.buy_amount),
-            _money(r.sale_amount),
-            _money(r.gain),
-            r.rule_evidence or "",
+            _html_units(r.units),
+            _html_money(r.buy_amount),
+            _html_money(r.sale_amount),
+            _html_money(r.gain),
+            _evidence_text(r.rule_evidence),
         ]
         for r in gains.speculative_rows
     ]
@@ -2028,14 +2085,16 @@ def _summary_html(
     sections.append(
         section(
             "Same-day trades",
-            f"<p>Net same-day speculative gain: {esc(_money(gains.speculative_gain))}. "
-            f"Matches: {gains.speculative_rows_count}. {esc(SPECULATIVE_NOTE)}</p>"
+            f"<p>Net same-day speculative gain: {esc(_html_money(gains.speculative_gain))}. "
+            f"Matches: {gains.speculative_rows_count}. {esc(without_rule_refs(SPECULATIVE_NOTE))}</p>"
             + _html_table(
                 ["Date", "Instrument", "Units", "Buy amount", "Sale amount", "Gain", "Evidence"],
                 spec_rows,
                 numeric={2, 3, 4, 5},
             ),
             spec_ids,
+            rows=len(spec_rows),
+            empty=not gains.speculative_rows_count and gains.speculative_gain == ZERO,
         )
     )
 
@@ -2045,9 +2104,9 @@ def _summary_html(
             q.label,
             q.start_date.isoformat(),
             q.end_date.isoformat(),
-            _money(q.taxable_dividend),
-            _money(q.exempt_dividend),
-            _money(q.total_dividend),
+            _html_money(q.taxable_dividend),
+            _html_money(q.exempt_dividend),
+            _html_money(q.total_dividend),
         ]
         for q in income.dividend_quarters
     ]
@@ -2070,16 +2129,18 @@ def _summary_html(
     sections.append(
         section(
             "Dividends by period",
-            f"<p class=\"note\">{esc(income.dividend_quarter_basis)}</p>"
-            f"<p>Total dividends: taxable {esc(_money(income.taxable_dividend))}, "
-            f"exempt {esc(_money(income.exempt_dividend))}, "
-            f"total {esc(_money(income.total_dividend))}.</p>"
+            f"<p class=\"note\">{esc(without_rule_refs(income.dividend_quarter_basis))}</p>"
+            f"<p>Total dividends: taxable {esc(_html_money(income.taxable_dividend))}, "
+            f"exempt {esc(_html_money(income.exempt_dividend))}, "
+            f"total {esc(_html_money(income.total_dividend))}.</p>"
             + _html_table(
                 ["Period", "From", "To", "Taxable", "Exempt", "Total"],
                 period_rows,
                 numeric={3, 4, 5},
             ),
             period_ids,
+            rows=len(period_rows),
+            empty=income.total_dividend == ZERO,
         )
     )
 
@@ -2088,13 +2149,13 @@ def _summary_html(
         [
             e.trade_date.isoformat(),
             e.instrument_name,
-            e.kind,
-            e.event_type,
-            _money(e.amount),
-            _money(e.taxable_amount),
-            _money(e.exempt_amount),
-            e.tax_bucket,
-            e.rule_status or "",
+            instrument_kind_label(e.kind),
+            event_type_label(e.event_type),
+            _html_money(e.amount),
+            _html_money(e.taxable_amount),
+            _html_money(e.exempt_amount),
+            _TAX_BUCKET_LABELS.get(e.tax_bucket, e.tax_bucket),
+            _evidence_text(e.rule_status),
         ]
         for e in income.events
     ]
@@ -2104,14 +2165,16 @@ def _summary_html(
     sections.append(
         section(
             "Dividends, SGB coupons and other income",
-            f"<p>Total income: {esc(_money(income.total_income))}. "
-            f"Unknown interest left out: {esc(_money(income.unknown_interest))}.</p>"
+            f"<p>Total income: {esc(_html_money(income.total_income))}. "
+            f"Unknown interest left out: {esc(_html_money(income.unknown_interest))}.</p>"
             + _html_table(
                 ["Date", "Instrument", "Kind", "Type", "Amount", "Taxable", "Exempt", "Classification", "Rule status"],
                 income_rows,
                 numeric={4, 5, 6},
             ),
             income_ids,
+            rows=len(income_rows),
+            empty=not income_rows and income.total_income == ZERO,
         )
     )
 
@@ -2120,11 +2183,11 @@ def _summary_html(
         [
             e.trade_date.isoformat(),
             e.instrument_name,
-            e.kind,
-            _money(e.amount),
-            _money(e.taxable_amount),
-            _money(e.exempt_amount),
-            e.rule_status or "",
+            instrument_kind_label(e.kind),
+            _html_money(e.amount),
+            _html_money(e.taxable_amount),
+            _html_money(e.exempt_amount),
+            _evidence_text(e.rule_status),
         ]
         for e in income.events
         if e.event_type == "INTEREST"
@@ -2140,16 +2203,18 @@ def _summary_html(
     sections.append(
         section(
             "Interest",
-            f"<p>Gross interest {esc(_money(income.gross_interest))}; "
-            f"taxable {esc(_money(income.taxable_interest))}; "
-            f"exempt {esc(_money(income.exempt_interest))}; "
-            f"unknown {esc(_money(income.unknown_interest))}.</p>"
+            f"<p>Gross interest {esc(_html_money(income.gross_interest))}; "
+            f"taxable {esc(_html_money(income.taxable_interest))}; "
+            f"exempt {esc(_html_money(income.exempt_interest))}; "
+            f"unknown {esc(_html_money(income.unknown_interest))}.</p>"
             + _html_table(
                 ["Date", "Instrument", "Kind", "Amount", "Taxable", "Exempt", "Rule status"],
                 interest_rows,
                 numeric={3, 4, 5},
             ),
             interest_ids,
+            rows=len(interest_rows),
+            empty=not interest_rows and income.gross_interest == ZERO,
         )
     )
 
@@ -2159,9 +2224,9 @@ def _summary_html(
             e.trade_date.isoformat(),
             e.instrument_name,
             e.isin or "",
-            _money(e.amount),
-            _money(e.taxable_amount),
-            e.rule_status or "",
+            _html_money(e.amount),
+            _html_money(e.taxable_amount),
+            _evidence_text(e.rule_status),
         ]
         for e in income.events
         if e.event_type == "INTEREST" and e.kind == "sgb"
@@ -2177,13 +2242,15 @@ def _summary_html(
     sections.append(
         section(
             "SGB coupons",
-            f"<p>Total SGB coupon interest: {esc(_money(income.sgb_interest))}. SGB interest is taxable.</p>"
+            f"<p>Total SGB coupon interest: {esc(_html_money(income.sgb_interest))}. SGB interest is taxable.</p>"
             + _html_table(
                 ["Date", "Instrument", "ISIN", "Amount", "Taxable", "Rule status"],
                 sgb_rows,
                 numeric={3, 4},
             ),
             sgb_ids,
+            rows=len(sgb_rows),
+            empty=not sgb_rows and income.sgb_interest == ZERO,
         )
     )
 
@@ -2192,12 +2259,12 @@ def _summary_html(
         [
             e.trade_date.isoformat(),
             e.instrument_name,
-            _money(e.amount),
-            _money(e.taxable_amount),
-            _money(e.exempt_amount),
-            e.tax_bucket,
-            e.quality.state,
-            e.rule_status or "",
+            _html_money(e.amount),
+            _html_money(e.taxable_amount),
+            _html_money(e.exempt_amount),
+            _TAX_BUCKET_LABELS.get(e.tax_bucket, e.tax_bucket),
+            e.quality.label,
+            _evidence_text(e.rule_status),
         ]
         for e in income.events
         if e.event_type == "INTEREST" and e.kind == "epf"
@@ -2205,15 +2272,17 @@ def _summary_html(
     sections.append(
         section(
             "EPF taxable and exempt interest",
-            f"<p>EPF taxable interest: {esc(_money(income.epf_taxable_interest))}; "
-            f"EPF exempt interest: {esc(_money(income.epf_exempt_interest))}; "
-            f"unknown split: {esc(_money(income.epf_unknown_interest))}.</p>"
+            f"<p>EPF taxable interest: {esc(_html_money(income.epf_taxable_interest))}; "
+            f"EPF exempt interest: {esc(_html_money(income.epf_exempt_interest))}; "
+            f"unknown split: {esc(_html_money(income.epf_unknown_interest))}.</p>"
             + _html_table(
                 ["Date", "Instrument", "Amount", "Taxable", "Exempt", "Classification", "Quality", "Rule status"],
                 epf_rows,
                 numeric={2, 3, 4},
             ),
-            _unique_ids([*income_ids, "loss_set_off_order"]),
+            income_ids,
+            rows=len(epf_rows),
+            empty=not epf_rows,
         )
     )
 
@@ -2223,12 +2292,12 @@ def _summary_html(
             r.sell_date.isoformat(),
             r.instrument_name,
             r.isin or "",
-            _units(r.units),
-            _money(r.sale_consideration),
-            _money(r.actual_cost),
+            _html_units(r.units),
+            _html_money(r.sale_consideration),
+            _html_money(r.actual_cost),
             _status_label_for_row(r),
             _what_to_enter_for_row(r),
-            r.note or "",
+            without_rule_refs(r.note or ""),
         ]
         for r in gains.incomplete_rows
     ]
@@ -2242,36 +2311,17 @@ def _summary_html(
                 numeric={3, 4, 5},
             ),
             _rule_ids_gains(gains, include_incomplete=True),
-        )
-    )
-
-    # Accounts and statement dates
-    sections.append(
-        section(
-            "Accounts and statement dates covered",
-            _html_table(
-                [
-                    "Account",
-                    "Kind",
-                    "Statement source",
-                    "Coverage start",
-                    "Coverage end",
-                    "Statement date",
-                    "Imported",
-                ],
-                account_rows(),
-            ),
-            [],
+            rows=len(left_out_rows),
+            empty=not left_out_rows,
         )
     )
 
     # Rules used
     all_rule_rows = [
         [
-            rule["id"],
             rule.get("section_label") or "",
             rule.get("evidence_label") or "",
-            rule.get("anchor") or "",
+            _tax_rules_part(str(rule["anchor"])),
             rule.get("sentence") or "",
         ]
         for rule in _rules_entries(all_rule_ids, gains.fy)
@@ -2280,14 +2330,23 @@ def _summary_html(
         section(
             "Rules used",
             f"<p>Rule version: <code>{esc(RULE_VERSION)}</code>. "
-            "Every rule this pack relies on is listed in <code>rules.csv</code>.</p>"
+            "<code>rules.csv</code> lists the same rules with their names.</p>"
             + _html_table(
-                ["Rule", "Section", "Evidence", "Reference", "Explanation"],
+                ["Section", "Evidence", "Part of the tax rules", "Explanation"],
                 all_rule_rows,
             ),
-            all_rule_ids,
+            [],
         )
     )
+    if nothing_in:
+        sections.append(
+            section(
+                "Nothing this year",
+                f"<p>There is nothing for FY {esc(gains.fy)} under: {esc('; '.join(nothing_in))}.</p>",
+                [],
+                rows=1,
+            )
+        )
 
     css = f"""
     :root {{ color-scheme: light; }}
@@ -2320,7 +2379,8 @@ def _summary_html(
     table.wide {{ min-width: 700px; }}
     th, td {{ border-bottom: 1px solid #e4dfd4; padding: 4px 6px; text-align: left; vertical-align: top; overflow-wrap: break-word; word-break: normal; }}
     th {{ background: #f1eee7; font-weight: 700; }}
-    td.num, th.num {{ text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }}
+    td.num, th.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
+    td.num, td.date {{ white-space: nowrap; }}
     ul {{ margin: 5px 0 10px 18px; padding: 0; }}
     li {{ margin: 0 0 5px; }}
     .pill {{ display: inline-block; border: 1px solid #cbc4b6; padding: 0 5px; font-size: 8.5pt; }}
@@ -2346,7 +2406,10 @@ def _summary_html(
       body {{ font-size: 9pt; }}
       main {{ max-width: none; padding: 0; }}
       .sheet {{ border: 0; margin: 0; padding: 0; }}
-      .sheet + .sheet {{ break-before: page; }}
+      .sheet + .sheet {{ margin-top: 16pt; }}
+      .short {{ break-inside: avoid; }}
+      .section-head, .section-head + p {{ break-after: avoid; }}
+      .note {{ font-size: 8.5pt; }}
       .table-wrap {{ overflow: visible; max-width: none; }}
       table, table.wide {{ min-width: 0; width: 100%; font-size: 7.6pt; }}
       th, td {{ padding: 2px 3px; overflow-wrap: break-word; word-break: normal; }}

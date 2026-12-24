@@ -5,6 +5,7 @@ import { EmptyState } from "../components/common/EmptyState";
 import { Money } from "../components/money/Money";
 import { Badge, Button, buttonClass, Callout, Card, SegmentedControl } from "../components/ui";
 import { sourceKindLabel } from "../lib/sourceLabels";
+import { formatUnits } from "../lib/units";
 
 type ReconcileRowDto = components["schemas"]["ReconcileRowDto"];
 type PossibleDoubleCountDto = components["schemas"]["PossibleDoubleCountDto"];
@@ -168,7 +169,7 @@ export const ReconcilePage: React.FC<ReconcilePageProps> = ({
                 {doubleCounts.map((d) => (
                   <li key={`${d.instrument_id}-${d.depository_event_ids.join("-")}`}>
                     <span className="font-semibold">{d.instrument_name}</span>:{" "}
-                    {Number(d.units).toFixed(4)} units · depository import
+                    {formatUnits(d.units, 4)} units · depository import
                     {d.depository_import_ids.length === 1 ? "" : "s"}{" "}
                     {d.depository_import_ids.map((i) => `#${i}`).join(", ") || "—"} ·{" "}
                     {d.depository_accounts.join(", ")} vs {d.broker_accounts.join(", ")}
@@ -282,9 +283,9 @@ export const ReconcilePage: React.FC<ReconcilePageProps> = ({
                                       (b) =>
                                         `${b.account_label}${b.as_of ? ` (${b.as_of})` : ""}: ${
                                           b.reported_units != null
-                                            ? `${Number(b.reported_units).toFixed(4)} statement, `
+                                            ? `${formatUnits(b.reported_units, 4)} statement, `
                                             : ""
-                                        }${Number(b.computed_units).toFixed(4)} ledger`
+                                        }${formatUnits(b.computed_units, 4)} ledger`
                                     )
                                     .join(" · ")}
                                 </div>
@@ -294,8 +295,8 @@ export const ReconcilePage: React.FC<ReconcilePageProps> = ({
                           )}
                         </td>
                         <td className="font-mono-figure text-sm whitespace-nowrap">{r.as_of}</td>
-                        <td className="num">{Number(r.reported_units).toFixed(4)}</td>
-                        <td className="num">{Number(r.computed_units).toFixed(4)}</td>
+                        <td className="num">{formatUnits(r.reported_units, 4)}</td>
+                        <td className="num">{formatUnits(r.computed_units, 4)}</td>
                         <td
                           className={`num font-semibold whitespace-nowrap ${
                             isMismatch ? "text-loss" : "text-ink-muted"
@@ -304,7 +305,7 @@ export const ReconcilePage: React.FC<ReconcilePageProps> = ({
                           {isCompare
                             ? "—"
                             : isMismatch
-                            ? `${diff > 0 ? "▲ +" : "▼ −"}${Math.abs(diff).toFixed(4)}`
+                            ? `${diff > 0 ? "▲ +" : "▼ −"}${formatUnits(Math.abs(diff), 4)}`
                             : "0.0000"}
                         </td>
                         <td className="num">

@@ -28,6 +28,7 @@ import { setTheme, setThemeMode, useTheme } from "../../theme/store";
 import { MODES, THEMES } from "../../theme/themes";
 import { IconButton } from "../ui";
 import { cx } from "../ui/cx";
+import { instrumentKindLabel } from "../../lib/labels";
 
 type HoldingDto = components["schemas"]["HoldingDto"];
 type InstrumentSearchDto = components["schemas"]["InstrumentSearchDto"];
@@ -358,7 +359,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       id: `hold-${h.instrument_id}`,
       section: "Holdings",
       label: h.name,
-      sub: `${h.isin || h.ticker || h.kind.toUpperCase()} · Click to inspect lots`,
+      sub: `${h.isin || h.ticker || instrumentKindLabel(h.kind)} · Click to inspect lots`,
       keywords: h.ticker || "",
       icon: Layers,
       onSelect: () => onNavigate(`/holdings?instrument=${h.instrument_id}`),
@@ -372,7 +373,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: `cat-${r.id}`,
         section: "Catalog",
         label: r.name,
-        sub: `${r.kind.toUpperCase()} · ${r.isin || r.ticker || "Catalog"} (open Holdings)`,
+        sub: `${instrumentKindLabel(r.kind)} · ${r.isin || r.ticker || "Catalog"} (open Holdings)`,
         icon: Search,
         onSelect: () => onNavigate(`/holdings?instrument=${r.id}`),
       }));

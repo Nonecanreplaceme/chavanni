@@ -26,6 +26,7 @@ from decimal import Decimal
 from chavanni.core.config import DEFAULT_STALENESS_DAYS
 from chavanni.core.ledger.cash import CASH_LEDGER_KINDS, FIXED_DEPOSIT_KIND
 from chavanni.core.ledger.fmv_2018 import unverified_rule_note
+from chavanni.core.number_format import format_inr, format_units
 
 COST_UNKNOWN = "cost_unknown"
 PURCHASE_DATE_UNKNOWN = "purchase_date_unknown"
@@ -256,14 +257,13 @@ def statement_balance_note(statement_units: Decimal, explained: Decimal) -> str 
     if explained <= Decimal("0"):
         return None
     return (
-        f"Statement says {plain_units(statement_units)} units, "
-        f"{plain_units(explained)} already in your records."
+        f"Statement says {format_units(statement_units)} units, "
+        f"{format_units(explained)} already in your records."
     )
 
 
 def _inr_text(value: Decimal) -> str:
-    text = f"{abs(value):,.2f}"
-    return text[:-3] if text.endswith(".00") else text
+    return format_inr(abs(value), 2).removesuffix(".00")
 
 
 def entered_units_mismatch_note(
@@ -271,17 +271,17 @@ def entered_units_mismatch_note(
 ) -> str:
     """Plain note when a user-entered cost was for a different number of units than the balance adds."""
     money = _inr_text(amount)
-    entered = plain_units(entered_units)
-    added = plain_units(added_units)
+    entered = format_units(entered_units)
+    added = format_units(added_units)
     if added_units < entered_units:
-        gone = plain_units(entered_units - added_units)
+        gone = format_units(entered_units - added_units)
         return (
-            f"You entered ₹{money} for {entered} units, and {gone} of them are now in your "
+            f"You entered {money} for {entered} units, and {gone} of them are now in your "
             f"other records. Enter the cost of the other {added}."
         )
-    more = plain_units(added_units - entered_units)
+    more = format_units(added_units - entered_units)
     return (
-        f"You entered ₹{money} for {entered} units, and the balance now adds {added} units "
+        f"You entered {money} for {entered} units, and the balance now adds {added} units "
         f"({more} more). Enter the cost of the {added} units."
     )
 TRANSFER_NOTE = "Units transferred in: the statement does not say what they cost or when they were bought."
@@ -1295,13 +1295,16 @@ def _label_for(state: str, reasons: Collection[QualityReason]) -> str:
         return "Cost & date unknown"
     if len(codes) == 1:
         return _REASON_SPECS[next(iter(codes))].label
+    if state == UNKNOWN and PRICE_MISSING in codes:
+        # A holding without a price says so, whatever else is missing.
+        return _REASON_SPECS[PRICE_MISSING].label
     return STATE_LABELS[state]
 
 
 def _fmt_value(value: Decimal | None) -> str:
     if value is None:
         return "affected value not known"
-    return f"affected value ₹{value:,.2f}"
+    return f"affected value {format_inr(value, 2)}"
 
 
 def _reason_sentence(r: QualityReason) -> str:
@@ -1952,9 +1955,9 @@ def _nps_change_cause_reason(ledger, ev, mv, replay=None) -> QualityReason | Non
     if covered < out_units:
         missing = out_units - covered
         detail = (
-            f"The NPS scheme change moved {plain_units(out_units)} units out of {old_name}, "
-            f"but only {plain_units(covered)} units have a matching purchase on record. "
-            f"Add the missing {plain_units(missing)} units as a contribution in {old_name} "
+            f"The NPS scheme change moved {format_units(out_units)} units out of {old_name}, "
+            f"but only {format_units(covered)} units have a matching purchase on record. "
+            f"Add the missing {format_units(missing)} units as a contribution in {old_name} "
             "(or delete the scheme change)."
         )
         label = "Add the missing contribution"

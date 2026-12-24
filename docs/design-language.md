@@ -25,7 +25,7 @@ Chavanni has seven built-in themes ([Design system](design-system.md#themes)). T
 | `--cv-gain` / `--cv-loss` | `#1f5d43` / `#a83424` | `#64c99a` / `#e0836c` | Positive/negative deltas (always with `▲`/`▼`) |
 | `--cv-warning` / `--cv-error` | `#94600c` / `#a83424` | `#e0aa50` / `#f08d7f` | Stale labels, conflicts, validation errors |
 
-- **Chart palette:** `--cv-chart-1` … `--cv-chart-6` and `--cv-chart-area-from`/`--cv-chart-area-to` in each theme's file, tuned for both surfaces.
+- **Chart palette:** `--cv-chart-1` … `--cv-chart-6` (7 to 10 are lighter versions, made in `styles/theme.css`) and `--cv-chart-area-from`/`--cv-chart-area-to` in each theme's file, tuned for both surfaces.
 - **Fonts (self-hosted, no CDN):** `@fontsource/inter` (labels/body), `@fontsource/source-serif-4` (figures, headings, `¼` mark), and `@fontsource/ibm-plex-mono` (metadata, ISINs, folios, PANs, keys), weights 400 and 600 only.
 - **Corners and motion:** `.cv-card` uses a 2 px radius, 1 px rule, no shadow. Transitions are 110–200 ms ease-out and disabled under `prefers-reduced-motion`; numbers never animate.
 

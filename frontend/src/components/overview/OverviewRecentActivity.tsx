@@ -4,14 +4,10 @@ import { Money } from "../money/Money";
 import { hidesEventUnitsAndPrice, showsEventAmount } from "../../lib/holdingsPanel";
 import type { OverviewNavigate } from "../../lib/overview";
 import { Badge, Button, Card, type Tone } from "../ui";
+import { formatUnits } from "../../lib/units";
+import { eventTypeLabel } from "../../lib/labels";
 
 /** The same colours the ledger has always used for event types: buys gain, sells loss, income gold. */
-/** "SWITCH_IN" as a person would write it. A theme that sets labels in capitals does so itself. */
-function eventTypeLabel(eventType: string): string {
-  const words = eventType.replace(/_/g, " ").toLowerCase().replace(/\b(sgb|rsu|nps)\b/g, (w) => w.toUpperCase());
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
 function eventTypeTone(eventType: string): Tone {
   const t = eventType.toUpperCase();
   if (t === "BUY" || t === "SWITCH_IN" || t === "OPENING_LOT" || t === "SGB_ISSUE" || t === "RSU_VEST") return "gain";
@@ -68,7 +64,7 @@ export const OverviewRecentActivity: React.FC<{
                       <td className="num">
                         <span className="inline-flex flex-col items-end">
                           <span>
-                            {hidesEventUnitsAndPrice(ev) ? "—" : Number(ev.quantity).toFixed(3)}
+                            {hidesEventUnitsAndPrice(ev) ? "—" : formatUnits(ev.quantity, 3)}
                           </span>
                           {ev.statement_note && (
                             <span className="text-2xs text-ink-muted text-right max-w-[180px] whitespace-normal leading-tight">

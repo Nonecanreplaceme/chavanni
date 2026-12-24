@@ -3,6 +3,7 @@ import type { components } from "../../api/schema";
 import { PanText } from "../common/PanText";
 import { Badge, Button, Card, Checkbox, Field, Input, NativeSelect } from "../ui";
 import { accountNameWithOwner, maskPan, maskPanText } from "../../lib/pan";
+import { accountKindLabel } from "../../lib/labels";
 
 type PanDto = components["schemas"]["PanDto"];
 type AccountDto = components["schemas"]["AccountDto"];
@@ -187,7 +188,7 @@ export const SettingsFamilyTab: React.FC<{
                           : undefined
                       }
                     >
-                      <td>{a.kind}</td>
+                      <td>{accountKindLabel(a.kind)}</td>
                       <td className="font-semibold">{a.institution}</td>
                       <td className="font-mono-code text-sm">
                         {accountNameWithOwner(a.external_id, a.owner_pan)}

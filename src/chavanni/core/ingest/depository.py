@@ -47,6 +47,7 @@ from chavanni.core.ledger.settlement import (
     match_live_events,
     match_settlements,
 )
+from chavanni.core.number_format import format_units
 
 BROKER_EVENT_TYPES = frozenset({"BUY", "SELL"})
 DEPOSITORY_EVENT_TYPES = frozenset({"TRANSFER_IN", "TRANSFER_OUT"})
@@ -125,7 +126,7 @@ def trade_text(
             }
         )
         where = f" ({', '.join(where_labels)})" if where_labels else ""
-        parts.append(f"net {a.side} of {a.quantity:f} on {a.trade_date.isoformat()}{where}")
+        parts.append(f"net {a.side} of {format_units(a.quantity)} on {a.trade_date.isoformat()}{where}")
     return "; ".join(parts)
 
 
@@ -170,7 +171,7 @@ def group_reason(
     instrument_name: str, question_kind: str, added: Decimal, *, cost_from: str | None = None
 ) -> str:
     """`cost_from` names the own demat whose recorded transfer out gives the credit its cost."""
-    amount = qty_text(abs(added))
+    amount = format_units(abs(added))
     if added > ZERO:
         head = f"This file adds {amount} units of {instrument_name} that no broker trade explains"
     elif added < ZERO:
@@ -298,9 +299,9 @@ def own_demat_question_reason(
     instrument_name: str, added: Decimal, source_label: str
 ) -> str:
     if added >= ZERO:
-        head = f"This file adds {qty_text(abs(added))} units of {instrument_name} from your demat {source_label}."
+        head = f"This file adds {format_units(abs(added))} units of {instrument_name} from your demat {source_label}."
     else:
-        head = f"This file removes {qty_text(abs(added))} units of {instrument_name} from your demat {source_label}."
+        head = f"This file removes {format_units(abs(added))} units of {instrument_name} from your demat {source_label}."
     return (
         f"{head} Skip keeps the units with their cost; Add would count them twice "
         "if they are already in the records."

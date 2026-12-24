@@ -38,7 +38,6 @@ from chavanni.core.ingest.depository import (
     own_demat_credit_sources,
     own_demat_held_units,
     own_demat_question_reason,
-    qty_text,
     snapshot_without_rows,
     trade_text,
 )
@@ -121,9 +120,9 @@ from chavanni.core.ledger_export import (
     parse_ledger_export,
 )
 from chavanni.core.log_redaction import redact_text
+from chavanni.core.number_format import format_inr, format_units
 from chavanni.core.secrets import get_secret, list_secret_names
 from chavanni.core.tax.bonus_stripping import statement_bonus_preview_messages
-from chavanni.core.tax.rules import format_inr as format_inr_text
 
 
 def _with_corporate_action_counterparts(conn: sqlite3.Connection, ids: set[int]) -> set[int]:
@@ -1289,17 +1288,17 @@ def preview_statement(
                 )
             )
             if from_own_account and inst.kind == FIXED_DEPOSIT_KIND:
-                reason = f"Same-day {ev.event_type} exists for this deposit (#{named['id']}: ₹{named['amount']})."
+                reason = f"Same-day {ev.event_type} exists for this deposit (#{named['id']}: {format_inr(Decimal(str(named['amount'])), 2)})."
             elif from_own_account:
                 reason = (
                     f"Same-day {ev.event_type} exists (#{named['id']}: "
-                    f"{named['quantity']} units, ₹{named['amount']})"
+                    f"{format_units(Decimal(str(named['quantity'])))} units, {format_inr(Decimal(str(named['amount'])), 2)})"
                 )
             else:
                 other_lbl = redact_text(f"{named['institution']} · {named['external_id']}")
                 reason = (
                     f"Cross-source match in {other_lbl} (#{named['id']} on {named['trade_date']}: "
-                    f"{named['quantity']} units, ₹{named['amount']})"
+                    f"{format_units(Decimal(str(named['quantity'])))} units, {format_inr(Decimal(str(named['amount'])), 2)})"
                 )
 
         if status == "conflict" and clashing:
@@ -1548,7 +1547,7 @@ def _delta_words(change: Decimal, kind: str | None = None) -> str:
     if kind in CASH_LEDGER_KINDS:
         def money(v: Decimal) -> str:
             places = 0 if v == v.to_integral_value() else 2
-            return format_inr_text(v, places)
+            return format_inr(v, places)
 
         if change > Decimal("0"):
             return f"adds {money(change)}"
@@ -1556,9 +1555,9 @@ def _delta_words(change: Decimal, kind: str | None = None) -> str:
             return f"removes {money(abs(change))}"
         return "leaves the balance unchanged"
     if change > Decimal("0"):
-        return f"adds {qty_text(change)} units"
+        return f"adds {format_units(change)} units"
     if change < Decimal("0"):
-        return f"removes {qty_text(abs(change))} units"
+        return f"removes {format_units(abs(change))} units"
     return "leaves holdings unchanged"
 
 
@@ -1577,7 +1576,7 @@ def _statement_note(units: Decimal, explained: Decimal) -> str:
     # The records are compared on the last settled day, before any later debit on the statement, so
     # they can hold more than the statement. No more than the statement's own units are explained.
     known = min(units, explained)
-    return f"Statement says {qty_text(units)} units, {qty_text(known)} already in your records."
+    return f"Statement says {format_units(units)} units, {format_units(known)} already in your records."
 
 
 def _outcome_row_state(
@@ -2016,15 +2015,15 @@ def _preview_depository_groups(
                             if removed > 0:
                                 line = (
                                     f"Opening balance in {label} for {name} on {ev.trade_date.isoformat()}: "
-                                    f"removes {qty_text(removed)} units it added before, because your "
-                                    f"other records now explain them ({_statement_note(q, explained)} It now adds {qty_text(added)} units.)"
+                                    f"removes {format_units(removed)} units it added before, because your "
+                                    f"other records now explain them ({_statement_note(q, explained)} It now adds {format_units(added)} units.)"
                                 )
                                 lines.append((None, line, "lowered", removed))
                             else:
                                 line = (
                                     f"Opening balance in {label} for {name} on {ev.trade_date.isoformat()}: "
-                                    f"adds {qty_text(-removed)} more units ({_statement_note(q, explained)} "
-                                    f"It now adds {qty_text(added)} units.)"
+                                    f"adds {format_units(-removed)} more units ({_statement_note(q, explained)} "
+                                    f"It now adds {format_units(added)} units.)"
                                 )
                                 lines.append((None, line, "raised", -removed))
                     else:
@@ -2043,12 +2042,12 @@ def _preview_depository_groups(
                         elif explained > 0:
                             line = (
                                 f"Opening balance in {label} for {name} on {ev.trade_date.isoformat()}: "
-                                f"{_statement_note(q, explained)} Adds {qty_text(added)} units."
+                                f"{_statement_note(q, explained)} Adds {format_units(added)} units."
                             )
                         else:
                             line = (
                                 f"Opening balance in {label} for {name} on {ev.trade_date.isoformat()}: "
-                                f"adds {qty_text(added)} units."
+                                f"adds {format_units(added)} units."
                             )
                         lines.append((row_index, line, "added" if added > ZERO_DEC else "unchanged", added))
                 return lines

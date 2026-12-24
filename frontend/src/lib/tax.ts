@@ -1,3 +1,5 @@
+import { formatUnits } from "./units.ts";
+
 const EVIDENCE_TEXT: Record<string, string> = {
   verified: "Verified",
   supported: "Based on secondary sources",
@@ -95,17 +97,16 @@ export function fmtCompactInrAxis(val: number, privacy: boolean): string {
   return `₹${abs.toFixed(0)}`;
 }
 
+/** A note without its `docs/tax-rules.md#…` references, which only help an app or a developer. */
 export function plainTaxNote(note: string): string {
-  return note.replace(/\s*\(docs\/[^)]+\)/g, "").trim();
-}
-
-export function trimUnits(val: string): string {
-  if (!val.includes(".")) return val;
-  const trimmed = val.replace(/0+$/, "").replace(/\.$/, "");
-  return trimmed === "" || trimmed === "-0" ? "0" : trimmed;
+  return note
+    .replace(/\s*\(docs\/[^)]+\)/g, "")
+    .replace(/(?:;| —) docs\/[^)]+(?=\))/g, "")
+    .replace(/\s*See docs\/\S+?\.(?=\s|$)/g, "")
+    .trim();
 }
 
 export function unitsLabel(val: string): string {
-  const trimmed = trimUnits(val);
-  return trimmed === "1" ? "1 unit" : `${trimmed} units`;
+  const units = formatUnits(val);
+  return units === "1" ? "1 unit" : `${units} units`;
 }

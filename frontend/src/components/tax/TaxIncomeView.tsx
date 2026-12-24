@@ -14,6 +14,8 @@ import {
   rowEvidence,
   fmtCompactInrAxis,
 } from "../../lib/tax";
+import { eventTypeLabel } from "../../lib/labels";
+import { plainTaxNote } from "../../lib/tax";
 
 type IncomeResponse = components["schemas"]["IncomeResponse"];
 
@@ -64,7 +66,7 @@ export const TaxIncomeView: React.FC<{
             type: "bar" as const,
             stack: "inc",
             barMaxWidth: 20,
-            itemStyle: { color: tokens.main, borderRadius: [2, 2, 0, 0] },
+            itemStyle: { color: tokens.palette[1], borderRadius: [2, 2, 0, 0] },
             data: pts.map((m) => Number(m.taxable_dividend)),
           },
           {
@@ -72,7 +74,7 @@ export const TaxIncomeView: React.FC<{
             type: "bar" as const,
             stack: "inc",
             barMaxWidth: 20,
-            itemStyle: { color: tokens.palette[2] ?? tokens.main },
+            itemStyle: { color: tokens.palette[4] },
             data: pts.map((m) => Number(m.exempt_dividend)),
           },
           {
@@ -80,7 +82,7 @@ export const TaxIncomeView: React.FC<{
             type: "bar" as const,
             stack: "inc",
             barMaxWidth: 20,
-            itemStyle: { color: tokens.compare },
+            itemStyle: { color: tokens.palette[0] },
             data: pts.map((m) => (m.taxable_interest === null ? null : Number(m.taxable_interest))),
           },
           {
@@ -88,7 +90,7 @@ export const TaxIncomeView: React.FC<{
             type: "bar" as const,
             stack: "inc",
             barMaxWidth: 20,
-            itemStyle: { color: tokens.gain },
+            itemStyle: { color: tokens.palette[3] },
             data: pts.map((m) => (m.exempt_interest === null ? null : Number(m.exempt_interest))),
           },
         ],
@@ -317,7 +319,7 @@ export const TaxIncomeView: React.FC<{
                     {r.status === "not_verified" && (
                       <strong>{formatSectionRef(r.section)}: </strong>
                     )}
-                    {r.note}
+                    {plainTaxNote(r.note)}
                   </span>
                 </li>
               ))}
@@ -460,7 +462,7 @@ export const TaxIncomeView: React.FC<{
                               {e.trade_date}
                             </td>
                             <td className="font-semibold">{e.instrument_name}</td>
-                            <td className="text-sm">{e.event_type}</td>
+                            <td className="text-sm">{eventTypeLabel(e.event_type)}</td>
                             <td className="num">
                               <Money value={e.amount} privacy={privacy} decimals={2} />
                             </td>

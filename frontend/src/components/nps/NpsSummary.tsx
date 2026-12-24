@@ -5,6 +5,8 @@ import { showsEventAmount } from "../../lib/holdingsPanel";
 import { Money, ReturnBadge } from "../money/Money";
 import { Badge, Switch } from "../ui";
 import type { NpsAccount, NpsEvent, NpsHolding } from "./npsShared";
+import { formatUnits } from "../../lib/units";
+import { eventTypeLabel } from "../../lib/labels";
 
 export interface NpsSummaryProps {
   accounts: NpsAccount[];
@@ -151,7 +153,7 @@ export const NpsSummary: React.FC<NpsSummaryProps> = ({
                     )}
                   </span>
                 </td>
-                <td className="num whitespace-nowrap">{Number(h.units).toFixed(3)}</td>
+                <td className="num whitespace-nowrap">{formatUnits(h.units, 3)}</td>
                 <td className="num whitespace-nowrap hidden sm:table-cell">
                   <Money value={h.cost_basis} privacy={privacy} decimals={2} />
                 </td>
@@ -210,8 +212,8 @@ export const NpsSummary: React.FC<NpsSummaryProps> = ({
         <span className="font-semibold text-ink">Recent NPS activity: </span>
         {events.slice(0, 5).map((ev) => (
           <span key={ev.id} className="inline-block mr-3">
-            {ev.trade_date} · {ev.event_type} · {ev.instrument_name} ·{" "}
-            {Number(ev.quantity).toLocaleString("en-IN", { maximumFractionDigits: 3 })} units ·{" "}
+            {ev.trade_date} · {eventTypeLabel(ev.event_type)} · {ev.instrument_name} ·{" "}
+            {formatUnits(ev.quantity)} units ·{" "}
             {showsEventAmount(ev) ? (
               <Money value={ev.amount} privacy={privacy} decimals={2} />
             ) : (

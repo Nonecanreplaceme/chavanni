@@ -24,6 +24,11 @@
  * See docs/design-system.md.
  */
 :root {
+  /* A mix has up to ten parts and a theme has six colours: the rest are lighter versions of four. */
+  --cv-chart-7: color-mix(in oklab, var(--cv-chart-3) 55%, var(--cv-surface-raised));
+  --cv-chart-8: color-mix(in oklab, var(--cv-chart-4) 55%, var(--cv-surface-raised));
+  --cv-chart-9: color-mix(in oklab, var(--cv-chart-5) 55%, var(--cv-surface-raised));
+  --cv-chart-10: color-mix(in oklab, var(--cv-chart-6) 55%, var(--cv-surface-raised));
   /* Motion durations: hover and press, small reveals, panels. */
   --cv-duration-fast: 120ms;
   --cv-duration-base: 160ms;

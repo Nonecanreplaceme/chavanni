@@ -14,9 +14,10 @@ from chavanni.core.ledger.engine import compute_holdings, compute_reconcile, ind
 from chavanni.core.ledger.models import HUNDRED, ZERO, HoldingSummary, Ledger, ReplayResult
 from chavanni.core.ledger.settlement import find_possible_double_counts
 from chavanni.core.log_redaction import redact_text
+from chavanni.core.number_format import format_inr
 from chavanni.core.settings import source_staleness_limit
 from chavanni.core.tax.gains import has_approaching_ltcg_lot, realized_gains
-from chavanni.core.tax.rules import format_inr, section_label
+from chavanni.core.tax.rules import section_label
 
 
 @dataclass(frozen=True, slots=True)

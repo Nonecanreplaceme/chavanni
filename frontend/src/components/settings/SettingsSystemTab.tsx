@@ -13,6 +13,7 @@ import { StatementFilesCard } from "./StatementFilesCard";
 import { SettingsThemeCard } from "./SettingsThemeCard";
 import { CRON_PRESETS } from "../../lib/cron";
 import { formatDayMonth, formatIst, formatIstDate } from "../../lib/istDate";
+import { instrumentKindLabel } from "../../lib/labels";
 
 type SettingsSummaryResponse = components["schemas"]["SettingsSummaryResponse"];
 type PreferencesUpdateResponse = components["schemas"]["PreferencesUpdateResponse"];
@@ -86,9 +87,8 @@ export const SettingsSystemTab: React.FC<{
                 </h2>
                 <p className="text-sm text-ink-muted mt-0.5">
                   Toggle automated jobs or customize their 5-field cron schedules (Asia/Kolkata).
-                  Changes apply live to <span className="font-mono-code">chavanni scheduler</span>{" "}
-                  (Docker or systemd) with no restart. A run missed while it was stopped is made up
-                  once when it starts again.
+                  Changes apply at once. A job missed while Chavanni wasn't running runs once when it
+                  starts again.
                   {sampleMode && (
                     <span className="block mt-1 text-ink">
                       Feeds and scheduled jobs do not run with sample data; only the backup job is
@@ -541,7 +541,7 @@ export const SettingsSystemTab: React.FC<{
                         <td className="font-mono-code text-sm">
                           {inst.isin || inst.ticker || inst.amfi_code || "—"}
                         </td>
-                        <td>{inst.kind}</td>
+                        <td>{instrumentKindLabel(inst.kind)}</td>
                         <td className="font-mono-figure text-sm">
                           {inst.ignored_at ? formatIstDate(inst.ignored_at) : "—"}
                         </td>

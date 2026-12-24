@@ -15,6 +15,7 @@ import { editEventTypesForKind } from "../../lib/manualAccounts";
 import { manualFieldPlan } from "../../lib/manualEntry";
 import { hasQualityBadge } from "../../lib/quality";
 import { Button, Card, Field, Input, Select } from "../ui";
+import { eventTypeLabel } from "../../lib/labels";
 
 
 export const HoldingsEventEditForm: React.FC<{
@@ -109,7 +110,7 @@ export const HoldingsEventEditForm: React.FC<{
                       editingEv.event_type,
                       undefined,
                       editingEv.event_type === "OPENING_LOT" && editingEv.statement_units != null
-                    ).map((t) => ({ value: t, label: t }))}
+                    ).map((t) => ({ value: t, label: eventTypeLabel(t) }))}
                   />
                 </Field>
                 <Field label="Trade date">

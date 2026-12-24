@@ -13,6 +13,7 @@ import {
 } from "../../lib/manualEntry";
 import { panOptionLabel } from "../../lib/pan";
 import { Button, Field, Input, NativeSelect } from "../ui";
+import { eventTypeLabel } from "../../lib/labels";
 
 type PanDto = components["schemas"]["PanDto"];
 type AccountDto = components["schemas"]["AccountDto"];
@@ -115,7 +116,7 @@ export const ManualEventFields: React.FC<{
             >
               {eventTypesForKind(mForm.kind).map((t) => (
                 <option key={t} value={t}>
-                  {t}
+                  {eventTypeLabel(t)}
                 </option>
               ))}
             </NativeSelect>

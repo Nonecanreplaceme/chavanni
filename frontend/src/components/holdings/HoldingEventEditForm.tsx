@@ -14,6 +14,7 @@ import { editEventTypesForKind } from "../../lib/manualAccounts";
 import { manualFieldPlan } from "../../lib/manualEntry";
 import { makeSaveKey } from "../../lib/saveKey";
 import { Button, Field, Input, Select } from "../ui";
+import { eventTypeLabel } from "../../lib/labels";
 
 
 type HoldingDetailResponse = components["schemas"]["HoldingDetailResponse"];
@@ -123,7 +124,7 @@ export const HoldingEventEditForm: React.FC<{
                                 original.event_type === "OPENING_LOT" &&
                                 original.statement_units != null
                             )
-                          ).map((t) => ({ value: t, label: t }))}
+                          ).map((t) => ({ value: t, label: eventTypeLabel(t) }))}
                         />
                       </Field>
                       <Field label="Trade date">

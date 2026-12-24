@@ -237,7 +237,7 @@ test("events without traded units show a dash everywhere and edit without unit f
     { name: SGB, type: "INTEREST", amount: "125", amountLabel: "Interest amount (₹)" },
   ];
   const eventRow = (scope: Page | Locator, name: string, type: string) =>
-    scope.getByRole("row").filter({ hasText: name }).filter({ hasText: type });
+    scope.getByRole("row").filter({ hasText: name }).filter({ hasText: type.replace("_", " ") });
   const notKnownNotice = page.getByText(/does not mark it as known/);
 
   await openSignedIn(server, page);
