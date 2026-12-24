@@ -18,6 +18,7 @@ import { maskInrText } from "../../lib/privacy";
 import { sourceKindLabel } from "../../lib/sourceLabels";
 import { Money } from "../money/Money";
 import { PanText } from "../common/PanText";
+import { ResultMessage } from "../common/ResultMessage";
 
 type PanDto = components["schemas"]["PanDto"];
 type ReviewItemSummaryDto = components["schemas"]["ReviewItemSummaryDto"];
@@ -141,6 +142,9 @@ export const InboxReviewTab: React.FC<{
   const [pdfPassword, setPdfPassword] = useState("");
   const [passwordRequired, setPasswordRequired] = useState(false);
   const detailReqSeqRef = useRef(0);
+  const listRef = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const showDetailWhenLoaded = useRef(false);
 
   const loadList = useCallback(async () => {
     setLoadingList(true);
@@ -215,6 +219,36 @@ export const InboxReviewTab: React.FC<{
       setPreview(null);
     }
   }, [selectedId, loadDetailAndPreview]);
+
+  // On a phone the detail is below the whole list, so go to it after a tap on an item.
+  const showDetail = () => {
+    const pane = detailRef.current;
+    if (!pane || !listRef.current || pane.offsetTop <= listRef.current.offsetTop) return;
+    pane.scrollIntoView({ block: "start" });
+    pane.focus({ preventScroll: true });
+  };
+
+  const selectItem = (id: number) => {
+    if (detail?.id === id) {
+      showDetail();
+      return;
+    }
+    showDetailWhenLoaded.current = true;
+    setSelectedId(id);
+  };
+
+  useEffect(() => {
+    if (!showDetailWhenLoaded.current || detail?.id !== selectedId) return;
+    showDetailWhenLoaded.current = false;
+    showDetail();
+  }, [detail, selectedId]);
+
+  // The pressed button is gone once the item changes state; keep the keyboard where it was.
+  useEffect(() => {
+    if (done && document.activeElement === document.body) {
+      detailRef.current?.focus({ preventScroll: true });
+    }
+  }, [done]);
 
   const refreshPreview = async (
     nextChoices?: Record<string, unknown>,
@@ -458,20 +492,14 @@ export const InboxReviewTab: React.FC<{
   return (
     <div className="space-y-4">
       {error && (
-        <div
-          role="alert"
-          className="p-3 rounded-[2px] border border-[var(--cv-loss)] bg-[var(--cv-loss-soft)] text-[var(--cv-loss)] text-[13px]"
-        >
+        <ResultMessage tone="error" onDismiss={() => setError(null)}>
           {error}
-        </div>
+        </ResultMessage>
       )}
       {done && (
-        <div
-          role="status"
-          className="p-3 rounded-[2px] border border-[var(--cv-gain)]/40 bg-[var(--cv-gain-soft)] text-[var(--cv-gain)] text-[13px]"
-        >
+        <ResultMessage tone="success" onDismiss={() => setDone(null)}>
           {done.verb} &quot;{appText(done.item.title, done.item.change_set_kind, privacy)}&quot;.
-        </div>
+        </ResultMessage>
       )}
 
       {loadingList && items.length === 0 ? (
@@ -490,7 +518,7 @@ export const InboxReviewTab: React.FC<{
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           {/* Queue list */}
-          <div className="lg:col-span-4 space-y-4">
+          <div ref={listRef} className="lg:col-span-4 space-y-4">
             <section aria-label="Pending review items" className="cv-card p-3 space-y-2">
               <h2 className="text-[12px] font-semibold uppercase tracking-wider text-[var(--cv-ink-muted)]">
                 Pending ({pendingItems.length})
@@ -505,7 +533,7 @@ export const InboxReviewTab: React.FC<{
                     <li key={it.id}>
                       <button
                         type="button"
-                        onClick={() => setSelectedId(it.id)}
+                        onClick={() => selectItem(it.id)}
                         className={`w-full text-left p-2.5 rounded-[2px] border transition-colors ${
                           selectedId === it.id
                             ? "border-[var(--cv-accent)] bg-[var(--cv-accent)]/5"
@@ -556,7 +584,7 @@ export const InboxReviewTab: React.FC<{
                     <li key={it.id}>
                       <button
                         type="button"
-                        onClick={() => setSelectedId(it.id)}
+                        onClick={() => selectItem(it.id)}
                         className={`w-full text-left p-2.5 rounded-[2px] border transition-colors ${
                           selectedId === it.id
                             ? "border-[var(--cv-accent)] bg-[var(--cv-accent)]/5"
@@ -585,7 +613,7 @@ export const InboxReviewTab: React.FC<{
           </div>
 
           {/* Detail & Preview pane */}
-          <div className="lg:col-span-8">
+          <div ref={detailRef} tabIndex={-1} className="cv-scroll-below-top-bar lg:col-span-8">
             {!detail ? (
               <div className="cv-card p-6 text-[13px] text-[var(--cv-ink-muted)]">
                 Select an item to review its preview.

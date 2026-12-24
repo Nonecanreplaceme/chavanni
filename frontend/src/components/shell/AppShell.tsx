@@ -247,6 +247,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     <div
       aria-hidden={ariaHidden || undefined}
       className="min-h-screen flex bg-[var(--cv-surface)] text-[var(--cv-ink)]"
+      style={{ "--cv-top-bar": sampleMode ? "88px" : "53px" } as React.CSSProperties}
     >
       {/* Desktop & Tablet Left Rail: contents spine at xl, 60px at md */}
       <aside aria-label="Left navigation rail" className="hidden md:flex md:flex-col md:w-[60px] xl:w-[188px] shrink-0 border-r border-[var(--cv-rule)] bg-[var(--cv-rail)] sticky top-0 h-screen">

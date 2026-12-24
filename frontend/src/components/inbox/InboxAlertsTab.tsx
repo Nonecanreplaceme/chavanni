@@ -2,6 +2,7 @@ import React, { useCallback, useContext, useEffect, useState } from "react";
 import { apiJson } from "../../lib/api";
 import type { components } from "../../api/schema";
 import { QualityUiContext } from "../common/QualityBadge";
+import { ResultMessage } from "../common/ResultMessage";
 
 type AlertDto = components["schemas"]["AlertDto"];
 type AlertsListResponse = components["schemas"]["AlertsListResponse"];
@@ -485,18 +486,15 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
       )}
 
       {error && (
-        <div
-          role="alert"
-          className="cv-card p-3 border-[var(--cv-danger)] bg-[var(--cv-surface-raised)] text-[13px] text-[var(--cv-danger)]"
-        >
+        <ResultMessage tone="error" onDismiss={() => setError(null)}>
           {error}
-        </div>
+        </ResultMessage>
       )}
 
       {statusMessage && (
-        <div className="cv-card p-3 border-[var(--cv-accent)] bg-[var(--cv-surface-raised)] text-[13px] text-[var(--cv-ink)]">
+        <ResultMessage tone="success" onDismiss={() => setStatusMessage(null)}>
           {statusMessage}
-        </div>
+        </ResultMessage>
       )}
 
       {/* Rules Panel */}

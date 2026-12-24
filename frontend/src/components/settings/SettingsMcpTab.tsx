@@ -1,5 +1,5 @@
 import { Check, Copy, Pause, Play, Plus, ShieldCheck, Trash2 } from "lucide-react";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
 import { ToggleSwitch } from "../common/ToggleSwitch";
 import { formatIst, formatIstDate } from "../../lib/istDate";
@@ -127,6 +127,15 @@ export const SettingsMcpTab: React.FC<{
   const [tokenPreset, setTokenPreset] = useState<McpPreset>("read_only");
   const [autoApplyCas, setAutoApplyCas] = useState(false);
   const [busyTokenId, setBusyTokenId] = useState<number | null>(null);
+  const newTokenRef = useRef<HTMLDivElement>(null);
+  const shownToken = useRef(createdToken?.token);
+  useEffect(() => {
+    if (!createdToken || createdToken.token === shownToken.current) return;
+    shownToken.current = createdToken.token;
+    // It is shown only once, and the form above can push it off the screen.
+    newTokenRef.current?.scrollIntoView({ block: "center" });
+    newTokenRef.current?.focus({ preventScroll: true });
+  }, [createdToken]);
   const presetHasSubmit = tokenPreset === "submit_only" || tokenPreset === "ai_agent";
 
   return (
@@ -383,7 +392,13 @@ export const SettingsMcpTab: React.FC<{
         </form>
 
         {createdToken && (
-          <div className="p-3.5 rounded-[2px] border border-[var(--cv-gain)] bg-[var(--cv-gain-soft)] space-y-2">
+          <div
+            ref={newTokenRef}
+            role="group"
+            aria-label="Your new token, shown once"
+            tabIndex={-1}
+            className="p-3.5 rounded-[2px] border border-[var(--cv-gain)] bg-[var(--cv-gain-soft)] space-y-2"
+          >
             <div className="flex items-center justify-between gap-2 text-[12px] font-semibold text-[var(--cv-gain)]">
               <span className="flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4" />
