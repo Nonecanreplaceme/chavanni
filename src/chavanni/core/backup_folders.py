@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from chavanni.core.install_kind import restore_command
+from chavanni.core.install_kind import is_in_docker, restore_command
 from chavanni.core.installation import installation_id
 from chavanni.core.permissions import PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, open_private_lock_file
 
@@ -135,16 +135,46 @@ def write_marker(folder: Path, install_id: str, *, encryption_id: str | None = N
     fsync_dir(folder)
 
 
+_MOUNT_IN_BOTH = (
+    "In docker-compose.override.yml, mount the drive in both the web and the scheduler service, run "
+    "`docker compose up -d`, then save this setting again."
+)
+
+
+def _device(path: Path) -> int:
+    return path.stat().st_dev
+
+
+def _only_in_container_problem(folder: Path, config: Config) -> str | None:
+    """Why a folder in the container's own files, not on a mounted drive, can't hold backups."""
+    if not is_in_docker():
+        return None
+    try:
+        own_files = _device(Path("/"))
+        if _device(folder) != own_files or _device(config.data_dir) == own_files:
+            return None
+    except OSError:
+        return None
+    return (
+        f"{folder} is only inside the container, so copies there are lost when Chavanni is "
+        f"updated. {_MOUNT_IN_BOTH}"
+    )
+
+
 def marker_problem(folder: Path, config: Config) -> str | None:
     """Why the folder is not ready for this installation, or None when its marker matches."""
     try:
         st = folder.stat()
     except FileNotFoundError:
-        return f"The second backup folder {folder} does not exist."
+        hint = f" {_MOUNT_IN_BOTH}" if is_in_docker() else ""
+        return f"The second backup folder {folder} does not exist.{hint}"
     except OSError as exc:
         return f"The second backup folder {folder} cannot be read ({exc.strerror or exc})."
     if not stat.S_ISDIR(st.st_mode):
         return f"The second backup location {folder} is not a folder."
+    problem = _only_in_container_problem(folder, config)
+    if problem is not None:
+        return problem
     marker = marker_path(folder)
     if not marker.exists() and not marker.is_symlink():
         return (
@@ -173,7 +203,7 @@ def ensure_second_folder_ready(folder: Path, config: Config) -> None:
 
 def _folder_on_same_drive(folder: Path, config: Config) -> bool:
     try:
-        return folder.stat().st_dev == config.data_dir.stat().st_dev
+        return _device(folder) == _device(config.data_dir)
     except OSError:
         return False
 
@@ -219,12 +249,18 @@ def configure_second_backup_folder(
     warning: str | None = None
     if not path.exists():
         warning = (
-            f"The folder {path} does not exist yet. It is saved, but backups will warn until it is "
+            f"The folder {path} does not exist in the container yet. It is saved, but nothing is "
+            f"copied there yet. {_MOUNT_IN_BOTH}"
+            if is_in_docker()
+            else f"The folder {path} does not exist yet. It is saved, but backups will warn until it is "
             "mounted/created and you save this setting again to mark it."
         )
         return str(path), warning
     if not path.is_dir():
         raise SecondBackupError(f"The second backup location {path} is not a folder.")
+    problem = _only_in_container_problem(path, config)
+    if problem is not None:
+        raise SecondBackupError(problem)
     now_id = installation_id(config)
     marker = marker_path(path)
     info = read_marker(path)

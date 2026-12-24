@@ -55,6 +55,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/sign-in-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Auth Sign In Link
+         * @description Sign in with the one-time code from a link that `chavanni auth create-session` printed.
+         */
+        post: operations["auth_sign_in_link_api_auth_sign_in_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/register/options": {
         parameters: {
             query?: never;
@@ -4769,6 +4789,11 @@ export interface components {
             log_source_label: string;
             /** Lines */
             lines: string[];
+            /**
+             * Scheduler Lines
+             * @default []
+             */
+            scheduler_lines: string[];
             /** Total Available */
             total_available: number;
             /** Truncated */
@@ -9561,6 +9586,11 @@ export interface components {
              */
             coupon_pct?: string | null;
         };
+        /** SignInLinkRequest */
+        SignInLinkRequest: {
+            /** Code */
+            code: string;
+        };
         /** SignOutOthersResponse */
         SignOutOthersResponse: {
             /** Signed Out */
@@ -10377,6 +10407,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    auth_sign_in_link_api_auth_sign_in_link_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

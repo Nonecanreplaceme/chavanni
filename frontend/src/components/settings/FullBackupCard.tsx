@@ -290,7 +290,12 @@ export const FullBackupCard: React.FC<FullBackupCardProps> = ({
             <span className="font-mono-code text-ink">
               uv run chavanni auth create-session
             </span>{" "}
-            and register a new passkey; old passkeys for the old address stay unusable.
+            (in Docker:{" "}
+            <span className="font-mono-code text-ink">
+              docker compose exec web chavanni auth create-session
+            </span>
+            ), open the link it prints and register a new passkey; old passkeys for the old address
+            stay unusable.
           </p>
         </div>
       )}

@@ -655,11 +655,12 @@ _FILTER_NAME = "chavanni_pan_redact"
 
 
 class _LocalhostStartupFilter(logging.Filter):
-    """Show a loopback or wildcard bind address as a friendly host in uvicorn's startup URL."""
+    """Show the address people open, not the loopback or wildcard bind, in uvicorn's startup URL."""
 
-    def __init__(self, host: str = "localhost") -> None:
+    def __init__(self, host: str = "localhost", url: str | None = None) -> None:
         super().__init__()
         self._host = host
+        self._url = url
 
     def filter(self, record: logging.LogRecord) -> bool:
         if (
@@ -669,7 +670,14 @@ class _LocalhostStartupFilter(logging.Filter):
             and len(record.args) == 3
         ):
             scheme, host, port = record.args
-            if host in ("127.0.0.1", "0.0.0.0", "::1", "::"):
+            if self._url is not None:
+                record.args = (self._url,)
+                for shape in ("%s://[%s]:%d", "%s://%s:%d"):
+                    record.msg = record.msg.replace(shape, "%s")
+                    color = getattr(record, "color_message", None)
+                    if isinstance(color, str):
+                        record.color_message = color.replace(shape, "%s")
+            elif host in ("127.0.0.1", "0.0.0.0", "::1", "::"):
                 record.args = (scheme, self._host, port)
                 # uvicorn brackets IPv6 hosts ("%s://[%s]:%d"); hostnames need no brackets.
                 record.msg = record.msg.replace("[%s]", "%s")
@@ -681,16 +689,18 @@ class _LocalhostStartupFilter(logging.Filter):
 
 def uvicorn_log_config(
     *,
-    localhost_startup_url: bool = False,
+    startup_url: str | None = None,
     startup_url_host: str | None = None,
     log_file: Path | None = None,
+    log_file_max_bytes: int = 0,
 ) -> dict[str, Any]:
     """uvicorn's default log config with the PAN filter on every handler, plus a root handler.
 
-    With `localhost_startup_url` or `startup_url_host`, uvicorn's startup line displays the
-    configured host (default `"localhost"`) instead of the loopback or wildcard bind address.
+    With `startup_url`, uvicorn's startup line shows that address. With `startup_url_host`, it
+    shows that host instead of the loopback or wildcard bind address.
     When `log_file` is provided, a UTF-8 `FileHandler` with private 0600 permissions and the
-    redaction filter is attached to uvicorn loggers, `root`, and `chavanni.scheduler`.
+    redaction filter is attached to uvicorn loggers, `root`, and `chavanni.scheduler`. With
+    `log_file_max_bytes`, its lines have a time and a full file is replaced, keeping the one before.
     """
     from uvicorn.config import LOGGING_CONFIG
 
@@ -706,15 +716,12 @@ def uvicorn_log_config(
     handlers["chavanni_ring"] = {
         "()": "chavanni.core.diagnostics.get_diagnostics_ring_handler",
     }
-    display_host = (
-        startup_url_host
-        if startup_url_host is not None
-        else ("localhost" if localhost_startup_url else None)
-    )
-    if display_host is not None:
+    show_address = startup_url is not None or startup_url_host is not None
+    if show_address:
         config["filters"]["chavanni_localhost_startup"] = {
             "()": "chavanni.core.log_redaction._LocalhostStartupFilter",
-            "host": display_host,
+            "host": startup_url_host or "localhost",
+            "url": startup_url,
         }
     if log_file is not None:
         from chavanni.core.permissions import PRIVATE_FILE_MODE
@@ -731,12 +738,25 @@ def uvicorn_log_config(
             "filename": str(log_file),
             "encoding": "utf-8",
         }
+        if log_file_max_bytes:
+            config["formatters"]["chavanni_timed"] = {
+                "format": "%(asctime)s %(levelname)s [%(name)s] %(message)s",
+                "datefmt": "%Y-%m-%dT%H:%M:%S",
+            }
+            handlers["chavanni_file"].update(
+                {
+                    "formatter": "chavanni_timed",
+                    "class": "logging.handlers.RotatingFileHandler",
+                    "maxBytes": log_file_max_bytes,
+                    "backupCount": 1,
+                }
+            )
 
     for handler in handlers.values():
         names = list(handler.get("filters", []))
         if _FILTER_NAME not in names:
             names.append(_FILTER_NAME)
-        if display_host is not None and "chavanni_localhost_startup" not in names:
+        if show_address and "chavanni_localhost_startup" not in names:
             names.append("chavanni_localhost_startup")
         handler["filters"] = names
 

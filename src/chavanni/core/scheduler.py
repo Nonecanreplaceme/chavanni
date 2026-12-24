@@ -7,7 +7,6 @@ import json
 import logging
 import signal
 import sqlite3
-import sys
 import threading
 import time
 from collections.abc import Callable
@@ -390,36 +389,26 @@ def update_job_schedule(
     raise RuntimeError(f"Schedule missing after update for '{job_name}'.")
 
 
-def _emit(msg: str, *, emit_stdout: bool, is_error: bool = False) -> None:
-    if is_error:
-        log.warning("%s", msg)
-        if emit_stdout:
-            print(msg, file=sys.stderr, flush=True)
-    else:
-        log.info("%s", msg)
-        if emit_stdout:
-            print(msg, file=sys.stdout, flush=True)
+def _emit(msg: str, *, is_error: bool = False) -> None:
+    log.log(logging.WARNING if is_error else logging.INFO, "%s", msg)
 
 
 def _run_one(
     config: Config,
     job_name: str,
     runner: Callable[[Config, str], object],
-    *,
-    emit_stdout: bool = True,
 ) -> Literal["ok", "failed", "busy"]:
     try:
         res = runner(config, job_name)
         status = getattr(res, "status", "?")
-        _emit(f"[scheduler] job={job_name} status={status}", emit_stdout=emit_stdout)
+        _emit(f"[scheduler] job={job_name} status={status}")
         return "ok"
     except JobAlreadyRunning as exc:
-        _emit(f"[scheduler] {exc}", emit_stdout=emit_stdout)
+        _emit(f"[scheduler] {exc}")
         return "busy"
     except Exception as exc:
         _emit(
             f"[scheduler] job={job_name} error={type(exc).__name__}: {exc}",
-            emit_stdout=emit_stdout,
             is_error=True,
         )
         return "failed"
@@ -489,7 +478,6 @@ class SchedulerLoop:
         runner: Callable[[Config, str], object] | None = None,
         spawn: Callable[[str, Callable[[], None]], None] | None = None,
         stop_event: threading.Event | None = None,
-        emit_stdout: bool = True,
         retry: bool = True,
     ) -> None:
         self.config = config
@@ -497,7 +485,6 @@ class SchedulerLoop:
         self._runner = runner or run_job
         self._custom_spawn = spawn
         self._stop_event = stop_event
-        self._emit_stdout = emit_stdout
         self._threads_lock = threading.Lock()
         self._threads: set[threading.Thread] = set()
         self._last_tick: datetime | None = None
@@ -553,7 +540,6 @@ class SchedulerLoop:
             except ValueError as exc:
                 _emit(
                     f"[scheduler] invalid cron for {spec.job_name} ({cron_expr!r}): {exc}",
-                    emit_stdout=self._emit_stdout,
                     is_error=True,
                 )
                 continue
@@ -590,7 +576,7 @@ class SchedulerLoop:
 
     def _run_due(self, job_name: str, scheduled: datetime) -> None:
         """Run a due job, and note when to try again if a feed sync fails."""
-        outcome = _run_one(self.config, job_name, self._runner, emit_stdout=self._emit_stdout)
+        outcome = _run_one(self.config, job_name, self._runner)
         previous = self._retries.pop(job_name, None)
         if outcome == "ok" or not self._retry or not job_name.startswith("sync-"):
             return
@@ -605,7 +591,6 @@ class SchedulerLoop:
         self._retries[job_name] = _Retry(scheduled=scheduled, failures=failures, at=at)
         _emit(
             f"[scheduler] job={job_name} will be tried again at {at:%H:%M}",
-            emit_stdout=self._emit_stdout,
         )
 
     def tick(self, now: datetime | None = None) -> list[str]:
@@ -640,7 +625,6 @@ class SchedulerLoop:
                 except Exception:
                     _emit(
                         "[scheduler] alert delivery sweep failed.",
-                        emit_stdout=self._emit_stdout,
                         is_error=True,
                     )
                 finally:
@@ -656,7 +640,6 @@ class SchedulerLoop:
         if first and names:
             _emit(
                 f"[scheduler] catching up missed runs: {', '.join(names)}",
-                emit_stdout=self._emit_stdout,
             )
             self._run_in_order("sched-catch-up", due, now_ist)
         else:
@@ -806,13 +789,11 @@ class ManagedScheduler:
         *,
         poll_seconds: float = 20.0,
         shutdown_timeout: float = 15.0,
-        emit_stdout: bool = False,
         runner: Callable[[Config, str], object] | None = None,
     ) -> None:
         self._config_getter = config_getter
         self._poll_seconds = poll_seconds
         self._shutdown_timeout = shutdown_timeout
-        self._emit_stdout = emit_stdout
         self._runner = runner
         self._cond = threading.Condition()
         self._stop_requested = False
@@ -858,13 +839,11 @@ class ManagedScheduler:
             cfg,
             runner=self._runner,
             stop_event=stop_proxy,
-            emit_stdout=self._emit_stdout,
         )
         with self._cond:
             self._loop = loop
         _emit(
             f"[scheduler] started (poll={self._poll_seconds:.1f}s, tz=Asia/Kolkata)",
-            emit_stdout=self._emit_stdout,
         )
 
         try:
@@ -889,7 +868,6 @@ class ManagedScheduler:
                 except Exception as exc:
                     _emit(
                         f"[scheduler] tick error: {type(exc).__name__}: {exc}",
-                        emit_stdout=self._emit_stdout,
                         is_error=True,
                     )
                 finally:
@@ -973,7 +951,6 @@ def run_scheduler_loop(
     poll_seconds: float = 20.0,
     stop_event: threading.Event | None = None,
     shutdown_timeout: float = 15.0,
-    emit_stdout: bool = True,
 ) -> None:
     """Poll DB schedules in IST and execute due jobs until stopped."""
     from chavanni.core.config import Config
@@ -996,10 +973,9 @@ def run_scheduler_loop(
         clear_interrupted_job_runs(cleanup_conn, config)
     finally:
         cleanup_conn.close()
-    loop = SchedulerLoop(config, stop_event=ev, emit_stdout=emit_stdout)
+    loop = SchedulerLoop(config, stop_event=ev)
     _emit(
         f"[scheduler] started (poll={poll_seconds:.1f}s, tz=Asia/Kolkata)",
-        emit_stdout=emit_stdout,
     )
 
     while not ev.is_set():
@@ -1008,7 +984,6 @@ def run_scheduler_loop(
         except Exception as exc:
             _emit(
                 f"[scheduler] tick error: {type(exc).__name__}: {exc}",
-                emit_stdout=emit_stdout,
                 is_error=True,
             )
 

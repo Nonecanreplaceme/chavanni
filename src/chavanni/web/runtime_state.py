@@ -271,7 +271,7 @@ def remove_runtime_record(cfg: Config, instance_id: str) -> bool:
         return False
 
 
-def _probe_local_health(port: int, *, timeout: float = 1.0) -> bool:
+def probe_local_health(port: int, *, timeout: float = 1.0) -> bool:
     if port <= 0 or port > 65535:
         return False
     conn: http.client.HTTPConnection | None = None
@@ -300,6 +300,11 @@ def detect_live_cross_host_owner(cfg: Config, record: RuntimeRecord) -> bool:
     """
     if record.hostname == socket.gethostname():
         return False
+    return record_is_live(record)
+
+
+def record_is_live(record: RuntimeRecord) -> bool:
+    """Whether the server wrote its record lately or answers on this computer."""
     try:
         updated = datetime.fromisoformat(record.updated_at)
         if updated.tzinfo is None:
@@ -309,7 +314,7 @@ def detect_live_cross_host_owner(cfg: Config, record: RuntimeRecord) -> bool:
             return True
     except ValueError:
         pass
-    return _probe_local_health(record.port)
+    return probe_local_health(record.port)
 
 
 class RuntimeHeartbeat:

@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from chavanni.core.db.connect import write_tx
 from chavanni.core.install_kind import install_kind
 from chavanni.web.auth import (
+    SIGNIN_LINK_INSTANCE,
     begin_authentication,
     begin_registration,
     check_origin,
@@ -44,6 +45,7 @@ from chavanni.web.schemas import (
     RecoveryLoginRequest,
     RegisterOptionsRequest,
     RegisterVerifyRequest,
+    SignInLinkRequest,
 )
 
 log = logging.getLogger(__name__)
@@ -175,6 +177,37 @@ async def auth_start_signin(request: Request, conn: RealDbDep) -> Response:
         ),
         status_code=403,
     )
+
+
+@router.post("/api/auth/sign-in-link", tags=["auth"])
+def auth_sign_in_link(
+    body: SignInLinkRequest, request: Request, response: Response, conn: RealDbDep
+) -> dict:
+    """Sign in with the one-time code from a link that `chavanni auth create-session` printed."""
+    cfg = get_real_config(request)
+    check_origin(request, cfg)
+    sess = redeem_start_signin_code(
+        conn,
+        body.code,
+        instance_id=SIGNIN_LINK_INSTANCE,
+        user_agent=request.headers.get("user-agent"),
+    )
+    if sess is None:
+        reserve_attempt(request, AuthRateLimits.START_SIGNIN)
+        command = {
+            "docker": "docker compose exec web chavanni auth create-session",
+            "source": "uv run chavanni auth create-session",
+            "app": "chavanni auth create-session",
+        }[install_kind()]
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "This sign-in link has expired or was already used. For a new one, run "
+                f"`{command}` on the computer that runs Chavanni."
+            ),
+        )
+    set_session_cookie(response, cfg, sess)
+    return {"authenticated": True}
 
 
 @router.post("/api/auth/register/options", tags=["auth"])

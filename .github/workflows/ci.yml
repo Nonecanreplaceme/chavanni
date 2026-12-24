@@ -166,7 +166,7 @@ jobs:
           export CHAVANNI_DATA_DIR="$RUNNER_TEMP/chavanni-data"
           export CHAVANNI_CONFIG_DIR="$RUNNER_TEMP/chavanni-config"
           uv run chavanni migrate --yes
-          SESSION="$(uv run chavanni auth create-session | tail -n 1)"
+          SESSION="$(uv run chavanni auth create-session --id | tail -n 1)"
           CHAVANNI_COOKIE_SECURE=0 uv run chavanni web --host 127.0.0.1 --port 8765 >"$RUNNER_TEMP/web.log" 2>&1 &
           WEB_PID=$!
           trap 'kill "$WEB_PID" 2>/dev/null || true' EXIT
@@ -242,7 +242,7 @@ jobs:
             sleep 1
           done
           curl -sf http://localhost:8765/api/health >/dev/null
-          SESSION="$(docker compose exec -T web chavanni auth create-session | tail -n 1)"
+          SESSION="$(docker compose exec -T web chavanni auth create-session --id | tail -n 1)"
           python3 scripts/check_fresh_install.py http://localhost:8765 "$SESSION"
 
           # The scheduler container writes the copy; a new machine has only the folder and passphrase.
