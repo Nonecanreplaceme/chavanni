@@ -432,6 +432,8 @@ const AppRoot: React.FC = () => {
   const sessionEndedRef = useRef(false);
   sessionEndedRef.current = sessionEnded !== null;
   const focusBeforeEndRef = useRef<HTMLElement | null>(null);
+  // The sign-in screen shows a new recovery key once; it closes only when the person goes on.
+  const recoveryKeyShownRef = useRef(false);
   const checkSession = useCallback(
     async (linkError: string | null = null) => {
       let status: AuthStatusResponse;
@@ -447,7 +449,8 @@ const AppRoot: React.FC = () => {
         }
         setPaletteOpen(false);
         setShortcutsOpen(false);
-        setSessionEnded({ status, linkError });
+        // A later check must not take away why the link failed.
+        setSessionEnded((prev) => ({ status, linkError: linkError ?? prev?.linkError ?? null }));
         return;
       }
       if (!sessionEndedRef.current) return;
@@ -550,7 +553,9 @@ const AppRoot: React.FC = () => {
           plugins_version?: string;
         }>("/api/data-mode");
         // Signed in again from another tab.
-        if (!stopped && sessionEndedRef.current) void checkSessionRef.current();
+        if (!stopped && sessionEndedRef.current && !recoveryKeyShownRef.current) {
+          void checkSessionRef.current();
+        }
         if (!stopped && res.data_mode !== dataMode) {
           reloadApp();
           return;
@@ -674,7 +679,11 @@ const AppRoot: React.FC = () => {
       const synced = syncedRef.current;
       if (sessionEndedRef.current) {
         // The pages wait behind the sign-in screen and must not change.
-        if (synced) window.history.replaceState(null, "", synced.url);
+        if (synced) {
+          // A sign-in code must not stay in the history; the page that Back left must.
+          if (code) window.history.replaceState(null, "", synced.url);
+          else window.history.pushState(null, "", synced.url);
+        }
         if (code) void signInWithCode(code).then((error) => checkSessionRef.current(error));
         return;
       }
@@ -1269,7 +1278,13 @@ const AppRoot: React.FC = () => {
           launchMode={sessionEnded.status.launch_mode ?? "web"}
           isDesktopApp={Boolean(sessionEnded.status.is_desktop_app)}
           hasLegacyPasskeys={Boolean(sessionEnded.status.has_legacy_passkeys)}
-          onAuthenticated={() => void checkSession()}
+          onRecoveryKeyShown={() => {
+            recoveryKeyShownRef.current = true;
+          }}
+          onAuthenticated={() => {
+            recoveryKeyShownRef.current = false;
+            void checkSession();
+          }}
         />
       </React.Suspense>
     </PageLoadErrorBoundary>

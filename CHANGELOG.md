@@ -59,7 +59,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - `chavanni backup-encrypted --overwrite` replaces only an earlier encrypted backup, never the database or another file.
 - Partial copies left by a backup, upgrade or restore that was stopped are deleted.
 - **Holdings:** **Ledger events** lists every transaction instead of the newest 1,000, and its filter searches all of them. On a laptop screen the names, **P&L** and **XIRR** fit without scrolling. With sample data on, the ✕ of a holding is no longer hidden under **Leave**.
-- When your session ends, the page and what you typed are still there after you sign in again. The browser's Back button closes a panel or returns to the page you came from.
+- When your session ends, the page and what you typed are still there after you sign in again. The browser's Back button returns to the page you came from.
 - When Chavanni has stopped, pages say that it can't be reached instead of asking you to update.
 - Buttons, tabs and switches show the hand cursor in every theme, by [Karan Sharma](https://github.com/mr-karan) (#295).
 

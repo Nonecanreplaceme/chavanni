@@ -54,26 +54,31 @@ export const HoldingsEventsTab: React.FC<{
   return (
     <div className="space-y-3">
       <HoldingsEventEditForm ev={ev} onEditEvent={onEditEvent} />
-      {loaded < total &&
-        (loadError ? (
-          <Callout
-            tone="error"
-            title={`Only the newest ${loaded.toLocaleString("en-IN")} of ${total.toLocaleString("en-IN")} transactions are shown`}
-            action={
-              <Button size="sm" onClick={onRetryLoad}>
-                Try again
-              </Button>
-            }
-          >
-            {loadError}
-          </Callout>
-        ) : (
+      {loadError ? (
+        <Callout
+          tone="error"
+          title={
+            loaded < total
+              ? `Only the newest ${loaded.toLocaleString("en-IN")} of ${total.toLocaleString("en-IN")} transactions are shown`
+              : "This list may be out of date"
+          }
+          action={
+            <Button size="sm" onClick={onRetryLoad}>
+              Try again
+            </Button>
+          }
+        >
+          {loadError}
+        </Callout>
+      ) : (
+        loaded < total && (
           <p role="status" className="text-sm text-ink-muted flex items-center gap-2">
             <Spinner className="size-3 text-accent" />
             Newest {loaded.toLocaleString("en-IN")} of {total.toLocaleString("en-IN")}{" "}
             transactions. Loading the rest…
           </p>
-        ))}
+        )
+      )}
           <LedgerTable
             data={filteredEvents}
             columns={eventColumns}

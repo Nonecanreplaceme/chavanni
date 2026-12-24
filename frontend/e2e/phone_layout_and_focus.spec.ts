@@ -306,8 +306,7 @@ test("opening a second row with the keyboard and pressing Esc returns focus to t
   const first = rows.nth(0);
   const second = rows.nth(1);
   const secondName =
-    (await second.locator("td").first().locator("span.truncate").first().textContent())?.trim() ||
-    "";
+    (await second.locator("td").first().locator("span").first().textContent())?.trim() || "";
   await first.focus();
   await page.keyboard.press("Enter");
   const panel = page.getByRole("complementary", { name: secondName });

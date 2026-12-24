@@ -26,6 +26,8 @@ export interface AuthScreenProps {
   isDesktopApp?: boolean;
   hasLegacyPasskeys?: boolean;
   onAuthenticated: () => void;
+  /** A new recovery key is on screen until `onAuthenticated`. */
+  onRecoveryKeyShown?: () => void;
   webauthnError?: string | null;
   /** Why a sign-in link didn't work. */
   signInError?: string | null;
@@ -72,6 +74,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   isDesktopApp = false,
   hasLegacyPasskeys = false,
   onAuthenticated,
+  onRecoveryKeyShown,
   webauthnError = null,
   signInError = null,
   sessionEnded = false,
@@ -243,6 +246,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       const data = await verRes.json();
       if (data.recovery_key) {
         setIssuedRecoveryKey(data.recovery_key);
+        onRecoveryKeyShown?.();
       } else {
         onAuthenticated();
       }
@@ -276,8 +280,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-[1.05fr_1fr] bg-surface text-ink">
-      {/* Left Brand Showcase Vault */}
-      <section className="relative overflow-hidden bg-brand text-brand-ink p-8 sm:p-12 lg:p-16 flex flex-col justify-between">
+      {/* Left Brand Showcase Vault. On a phone it would push sign-in off the screen for someone who
+          was using the app a moment ago. */}
+      <section
+        className={`relative overflow-hidden bg-brand text-brand-ink p-8 sm:p-12 lg:p-16 flex-col justify-between ${
+          sessionEnded ? "hidden lg:flex" : "flex"
+        }`}
+      >
         {/* Subtle guilloche radial coin motif */}
         <svg
           aria-hidden="true"

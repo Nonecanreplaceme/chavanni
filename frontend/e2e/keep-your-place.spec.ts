@@ -70,6 +70,37 @@ test("signing in again after the session ended keeps a typed transaction and an 
   await expect(fees).toHaveValue("7.77");
 });
 
+test("an open dialog doesn't cover the sign-in screen, and is still there afterwards", async ({
+  appServer,
+  browser,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await open(appServer, page, "#settings?tab=system");
+  const signedOut = page.getByText("You were signed out.", { exact: true });
+  const dialog = page.getByRole("alertdialog", { name: "Delete all saved statements?" });
+  // Each of these themes has its own kind of dialog.
+  for (const look of ["passbook", "quartz", "glaze", "lime", "sodium"]) {
+    await signInWithCreateSession(appServer, page.context());
+    await page.evaluate((id) => localStorage.setItem("chavanni_look", id), look);
+    await page.reload();
+    await page.getByRole("button", { name: "Delete saved statements" }).click();
+    await expect(dialog).toBeVisible();
+    await signOutOthers(appServer, browser);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(signedOut).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await page.getByRole("button", { name: /^Theme/ }).click();
+    await expect(page.getByRole("radio", { name: "High contrast" })).toBeInViewport();
+    await signInWithCreateSession(appServer, page.context());
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(signedOut).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Delete saved statements" })).toBeEnabled();
+  }
+});
+
 test("Back returns to the page before, asks about typed text and never gets stuck", async ({
   appServer,
   page,

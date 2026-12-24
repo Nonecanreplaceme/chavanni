@@ -1,4 +1,5 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useLayoutEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 
 /**
  * Hides the app when the session has ended and shows sign-in above it.
@@ -13,6 +14,28 @@ export const SessionEnded: React.FC<{
   children: React.ReactNode;
 }> = ({ signIn, children }) => {
   const ended = signIn !== null;
+  const screenRef = useRef<HTMLDivElement>(null);
+  // Open dialogs and menus sit beside the app in the body, and an open dialog makes the app inert.
+  // So the sign-in screen sits there too, and everything that was there before it is hidden. The
+  // theme menu of the sign-in screen comes later and stays usable.
+  useLayoutEffect(() => {
+    if (!ended) return;
+    const hidden = Array.from(document.body.children)
+      // Lime keeps one element for all its dialogs and menus.
+      .flatMap((el) => (el.matches("[data-lime-portal]") ? Array.from(el.children) : [el]))
+      .filter((el): el is HTMLElement => el instanceof HTMLElement && el !== screenRef.current)
+      .map((el) => ({ el, inert: el.inert, visibility: el.style.visibility }));
+    for (const { el } of hidden) {
+      el.inert = true;
+      el.style.visibility = "hidden";
+    }
+    return () => {
+      for (const { el, inert, visibility } of hidden) {
+        el.inert = inert;
+        el.style.visibility = visibility;
+      }
+    };
+  }, [ended]);
   useEffect(() => {
     if (!ended) return;
     // The hidden pages listen for keys on the window: Escape would close the panel with the draft.
@@ -22,12 +45,17 @@ export const SessionEnded: React.FC<{
   }, [ended]);
   return (
     <>
-      <div inert={ended} aria-hidden={ended || undefined} className={ended ? "invisible" : undefined}>
-        {children}
-      </div>
-      {ended && (
-        <div className="fixed inset-0 z-(--z-dialog) overflow-y-auto bg-surface">{signIn}</div>
-      )}
+      {children}
+      {ended &&
+        createPortal(
+          <div
+            ref={screenRef}
+            className="pointer-events-auto fixed inset-0 z-(--z-dialog) overflow-y-auto bg-surface"
+          >
+            {signIn}
+          </div>,
+          document.body
+        )}
     </>
   );
 };
