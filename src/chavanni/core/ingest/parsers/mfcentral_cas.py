@@ -728,6 +728,9 @@ def _classify_transaction(
         return TransactionType.SWITCH_IN
 
     if "segregat" in low or "side pocket" in low:
+        # Units of a segregated portfolio are allotted once and later paid out.
+        if (units is not None and units < Decimal("0")) or "redemption" in low:
+            return TransactionType.REDEMPTION
         return TransactionType.SEGREGATION
 
     if re.search(r"\bbonus\b", low):

@@ -579,10 +579,11 @@ class _Replay:
             full.source_kind in ("cas_cdsl", "cas_nsdl")
             and any(a.kind == "demat" for a in full.accounts)
         )
-        if not keep and not snapshots and not has_account_lists:
+        cancelled = [e for e in full.cancelled if ids[e.instrument_key] in self.scope]
+        if not keep and not snapshots and not has_account_lists and not cancelled:
             return
         parsed = dataclasses.replace(
-            full, events=[full.events[i] for i in keep], snapshots=snapshots,
+            full, events=[full.events[i] for i in keep], snapshots=snapshots, cancelled=cancelled,
             instruments={
                 key: dataclasses.replace(inst, fd_instrument_id=ids[key])
                 if inst.kind == "fixed_deposit" and ids[key] in self.scope else inst
@@ -636,10 +637,27 @@ class _Replay:
         # the replay it is about)
         pending: list[tuple[str, str, Callable[[Decimal], UndoDecision], tuple[int, ...], list[int]]] = []
         for n, diff in enumerate(preview.diff_events):
-            if diff.status != "conflict":
-                continue
             original = str(keep[diff.row_index])
             action = c.resolutions.get(original)
+            if (
+                diff.status == "duplicate"
+                and action in ("keep_both", "replace_existing")
+                and diff.held_event_id is not None
+                and self._answered_row(c.partners.get(original), (diff.held_event_id,)) is not None
+            ):
+                # Equal rows of a CAMS or KFintech CAS and an MFCentral one were asked about before
+                # they counted as one row (issue #264): the answer given then still holds.
+                diff = dataclasses.replace(
+                    diff,
+                    status="conflict",
+                    held_duplicate=False,
+                    held_event_id=None,
+                    conflicting_event_id=diff.held_event_id,
+                    clashing_event_ids=(diff.held_event_id,),
+                )
+                preview.diff_events[n] = diff
+            if diff.status != "conflict":
+                continue
             # An answer was about one row: it applies to that row (or one that is the same row), also
             # when another clashing row comes before it now, and to nothing else.
             about = self._answered_row(c.partners.get(original), diff.clashing_event_ids)

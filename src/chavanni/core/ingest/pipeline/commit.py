@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -65,6 +65,7 @@ from chavanni.core.ingest.pipeline.common import (
     _active_events_for_dedup_all_sources,
     _covering_folio_duplicates,
     _cross_source_conflicts,
+    _depository_copies,
     _find_existing_instrument,
     _GroupRunInfo,
     _is_depository_event,
@@ -72,9 +73,11 @@ from chavanni.core.ingest.pipeline.common import (
     _RunOutcome,
     _same_day_conflicts,
     _stored_dedup_keys,
-    _user_suppressed_count_for_dedup,
+    _suppressed_count_for_dedup,
     commit_blockers,
+    dedup_sources,
     number_repeated_rows,
+    rows_cancelled_by_statement,
 )
 from chavanni.core.ledger.fixed_deposits import create_deposit, deposit_identity, deposit_terms
 from chavanni.core.ledger.isin_history import link_resolution
@@ -604,7 +607,7 @@ def _import_transaction(
     }
     confirmations = pan_confirmations
     overrides = account_overrides
-    pins = account_pins or {}
+    pins = preview.account_pins if account_pins is None else account_pins
 
     existing_imp = conn.execute(
         "SELECT id, status, summary FROM import_files WHERE sha256 = ? AND parser_version = ?",
@@ -838,7 +841,7 @@ def _import_transaction(
         if ckey not in active_count_cache:
             active_count_cache[ckey] = len(
                 _active_events_for_dedup(conn, preview.source_kind, acc_id, ev.dedup_key)
-            ) + _user_suppressed_count_for_dedup(
+            ) + _suppressed_count_for_dedup(
                 conn, preview.source_kind, acc_id, ev.dedup_key
             )
         return active_count_cache[ckey]
@@ -1242,6 +1245,7 @@ def _import_transaction(
             row_group[ridx] = gkey
 
     inserted_event_ids: dict[int, int] = {}
+    replaced_here: set[int] = set()
     for diff in preview.diff_events:
         if diff.status == "problem":
             skipped_dups += 1
@@ -1258,7 +1262,7 @@ def _import_transaction(
             if action == "skip":
                 skipped_dups += 1
                 continue
-            if action == "keep_both" and diff.event.occurrence_index < _user_suppressed_count_for_dedup(
+            if action == "keep_both" and diff.event.occurrence_index < _suppressed_count_for_dedup(
                 conn, preview.source_kind, account_ids[diff.event.account_key], diff.event.dedup_key
             ):
                 # The user deleted or edited this row: keeping it beside another does not bring it back.
@@ -1270,6 +1274,21 @@ def _import_transaction(
                     raise IngestionError(
                         f"Conflict row #{diff.row_index} has no conflicting_event_id to replace."
                     )
+                # The row the user chose to replace must still be there. One that an earlier row of
+                # this file replaced is gone too, and that is no reason to refuse.
+                if (
+                    replace_target not in replaced_here
+                    and conn.execute(
+                        "SELECT 1 FROM ledger_events "
+                        "WHERE event_type = 'REVERSAL' AND related_event_id = ? LIMIT 1",
+                        (replace_target,),
+                    ).fetchone()
+                    is not None
+                ):
+                    raise PreviewOutdatedError(
+                        f"Commit refused: the {diff.instrument_name} row this file would replace was "
+                        "changed or deleted after the preview. Preview the file again."
+                    )
                 # A row this commit would skip (it is held, or the user deleted or edited it, in the
                 # account it is filed to; the preview may have seen another) replaces nothing.
                 replacing = diff.event
@@ -1280,7 +1299,7 @@ def _import_transaction(
                     )
                     if int(r["id"]) != int(replace_target)
                 ]
-                if replacing.occurrence_index < len(others) + _user_suppressed_count_for_dedup(
+                if replacing.occurrence_index < len(others) + _suppressed_count_for_dedup(
                     conn, preview.source_kind, account_ids[replacing.account_key], replacing.dedup_key
                 ):
                     skipped_dups += 1
@@ -1302,6 +1321,7 @@ def _import_transaction(
                         ),
                     },
                 ):
+                    replaced_here.add(int(replace_target))
                     active_count_cache.clear()
 
         ev = diff.event
@@ -1358,6 +1378,33 @@ def _import_transaction(
                     count_new = False
         if count_new:
             inserted_events += 1
+
+    cancelled = [e for e in preview.cancelled if e.account_key not in secondary_joint_keys]
+    taken_out = rows_cancelled_by_statement(
+        conn, preview.source_kind, [d.event for d in preview.diff_events], cancelled, account_ids
+    )
+    if not dry_run and any(
+        int(row["id"]) not in preview.cancelled_event_ids for row in taken_out
+    ):
+        # Another file of the same batch brought the purchase after this preview was made.
+        raise PreviewOutdatedError(
+            "Commit refused: this statement reverses a transaction that was just added. "
+            "Preview the file again."
+        )
+    for row in taken_out:
+        _append_reversal_for_event(
+            conn, int(row["id"]), import_file_id, now, {"reason": "cancelled_by_statement"}
+        )
+    if cancelled:
+        # Kept with the file, so that the statement which has the purchase without its reversal
+        # doesn't bring it back when it is imported after this one.
+        counts: dict[str, Counter[str]] = defaultdict(Counter)
+        for e in cancelled:
+            counts[str(account_ids[e.account_key])][e.dedup_key] += 1
+        conn.execute(
+            "UPDATE import_files SET summary = json_set(summary, '$.cancelled', json(?)) WHERE id = ?",
+            (json.dumps(counts), import_file_id),
+        )
 
     for snap in preview.snapshots:
         if snap.account_key in secondary_joint_keys:
@@ -1640,23 +1687,23 @@ def _check_new_rows_are_still_new(
     link_groups = link_resolution(conn)
     for diff in preview.diff_events:
         ev = diff.event
-        if (
-            diff.status != "new"
-            or _is_opening_only(ev.detail)
-            or ev.detail.get("cdsl_depository_txn")
-        ):
+        if diff.status != "new" or _is_opening_only(ev.detail):
             continue
         acc_id = account_ids[ev.account_key]
         inst_id = int(instrument_ids[ev.instrument_key])
         pan = account_pans[ev.account_key]
         group_ids = link_groups.group_of(inst_id)
-        found = [
-            row
-            for row in _active_events_for_dedup_all_sources(conn, acc_id, ev.dedup_key)
-            if row["source_kind"] != preview.source_kind
-        ]
-        found += _same_day_conflicts(conn, acc_id, inst_id, ev, group_ids=group_ids)
-        if pan:
+        if ev.detail.get("cdsl_depository_txn"):
+            # Against trades these are settled, not compared; the same row in CDSL's other format is.
+            found = [row for row, _ in _depository_copies(conn, acc_id, ev, group_ids)]
+        else:
+            found = [
+                row
+                for row in _active_events_for_dedup_all_sources(conn, acc_id, ev.dedup_key)
+                if row["source_kind"] not in dedup_sources(preview.source_kind)
+            ]
+            found += _same_day_conflicts(conn, acc_id, inst_id, ev, group_ids=group_ids)
+        if pan and not ev.detail.get("cdsl_depository_txn"):
             found += _cross_source_conflicts(conn, pan, inst_id, acc_id, ev, group_ids=group_ids)
             found += _covering_folio_duplicates(
                 conn, pan, inst_id, parsed_accounts[ev.account_key], ev, acc_id, group_ids=group_ids
@@ -1838,6 +1885,7 @@ def _store_commit(
             events,
             preview.snapshots,
             transcribed_by_agent=preview.transcribed_by_agent,
+            cancelled=preview.cancelled,
         ),
         "mapping": preview.column_mapping,
         "account_ids": dict(account_ids),
