@@ -2,7 +2,12 @@ import { RotateCcw } from "../ui/icons";
 import React, { useState } from "react";
 import { formatIst } from "../../lib/istDate";
 import { ApiError } from "../../lib/api";
-import type { ImportFileDto, UndoResult } from "../../lib/inbox";
+import {
+  hasUnfinishedPreview,
+  type ImportFileDto,
+  type LostEditDetail,
+  type UndoResult,
+} from "../../lib/inbox";
 import type { InboxImportState } from "../../hooks/useInboxImport";
 import { InboxErrorBanner } from "./InboxErrorBanner";
 import { sourceKindLabel } from "../../lib/sourceLabels";
@@ -20,14 +25,13 @@ function isPasswordRequired(err: unknown): boolean {
 export const InboxHistoryTab: React.FC<{
   s: InboxImportState;
   imports: ImportFileDto[];
+  onEditsLostByReverse: (importId: number) => Promise<LostEditDetail[]>;
   onReverseImport: (importId: number) => Promise<UndoResult>;
   onShowUpload?: () => void;
-}> = ({ s, imports, onReverseImport, onShowUpload }) => {
+}> = ({ s, imports, onEditsLostByReverse, onReverseImport, onShowUpload }) => {
   const {
     error,
     setError,
-    confirmReverseId,
-    setConfirmReverseId,
     undoResult,
     setUndoResult,
     startReread,
@@ -35,9 +39,27 @@ export const InboxHistoryTab: React.FC<{
   const [rereadPromptId, setRereadPromptId] = useState<number | null>(null);
   const [rereadPassword, setRereadPassword] = useState("");
   const [rereadBusy, setRereadBusy] = useState(false);
+  const [replaceWaitingFor, setReplaceWaitingFor] = useState<number | null>(null);
+  const [confirmReverseId, setConfirmReverseId] = useState<number | null>(null);
+  const [checkingId, setCheckingId] = useState<number | null>(null);
+  const [lostEdits, setLostEdits] = useState<LostEditDetail[]>([]);
+
+  const askToReverse = async (impId: number) => {
+    setError(null);
+    setCheckingId(impId);
+    try {
+      setLostEdits(await onEditsLostByReverse(impId));
+      setConfirmReverseId(impId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not check what reversing would change");
+    } finally {
+      setCheckingId(null);
+    }
+  };
 
   const doReread = async (impId: number, password?: string) => {
     setError(null);
+    setReplaceWaitingFor(null);
     setRereadBusy(true);
     try {
       await startReread(impId, password);
@@ -118,11 +140,12 @@ export const InboxHistoryTab: React.FC<{
             </thead>
             <tbody>
               {imports.map((imp) => (
-                <tr key={imp.id}>
+                <React.Fragment key={imp.id}>
+                <tr>
                   <td className="font-mono-figure">#{imp.id}</td>
                   <td className="font-semibold">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span>{maskPanText(imp.filename)}</span>
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-40 max-w-80 whitespace-normal">
+                      <span className="wrap-anywhere">{maskPanText(imp.filename)}</span>
                       {imp.auto_applied && (
                         <Badge tone="gain">
                           Auto-applied{imp.producer_label ? ` · ${imp.producer_label}` : ""}
@@ -179,20 +202,43 @@ export const InboxHistoryTab: React.FC<{
                               variant="ghost"
                               size="sm"
                               icon={<RotateCcw />}
-                              onClick={() => setConfirmReverseId(imp.id)}
+                              disabled={checkingId !== null}
+                              onClick={() => void askToReverse(imp.id)}
                             >
-                              Reverse
+                              {checkingId === imp.id ? "Checking…" : "Reverse"}
                             </Button>
                           ))}
                         <Button
                           variant="ghost"
                           size="sm"
                           disabled={rereadBusy}
-                          onClick={() => void doReread(imp.id)}
+                          onClick={() => {
+                            if (hasUnfinishedPreview(s.batchItems)) setReplaceWaitingFor(imp.id);
+                            else void doReread(imp.id);
+                          }}
                         >
                           Read this file again
                         </Button>
                       </div>
+                      {replaceWaitingFor === imp.id && (
+                        <div
+                          role="alert"
+                          className="p-2 rounded-box border border-warning bg-warning-soft text-xs space-y-1 whitespace-normal"
+                        >
+                          <div>
+                            The files you are reviewing in Import are not added yet. This file would
+                            replace them.
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Button size="sm" onClick={() => void doReread(imp.id)}>
+                              Replace them
+                            </Button>
+                            <Button size="sm" onClick={() => setReplaceWaitingFor(null)}>
+                              Cancel
+                            </Button>
+                          </div>
+                        </div>
+                      )}
                       {rereadPromptId === imp.id && (
                         <div className="p-2 rounded-box border border-warning bg-warning-soft text-xs space-y-1">
                           <div>This PDF is locked. Enter its password to read it again.</div>
@@ -230,6 +276,22 @@ export const InboxHistoryTab: React.FC<{
                     </div>
                   </td>
                 </tr>
+                {confirmReverseId === imp.id && lostEdits.length > 0 && (
+                  <tr>
+                    <td colSpan={7} className="whitespace-normal">
+                      <div role="alert">
+                        <Callout tone="warning" title="These changes you made by hand will be lost:">
+                          <ul className="list-disc pl-5 space-y-0.5">
+                            {lostEdits.map((edit, idx) => (
+                              <li key={idx}>{edit.message}</li>
+                            ))}
+                          </ul>
+                        </Callout>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+                </React.Fragment>
               ))}
             </tbody>
           </table>

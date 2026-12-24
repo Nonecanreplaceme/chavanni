@@ -622,6 +622,32 @@ def test_cli_import_include_conflicts_says_force_reparse(
     assert "Committed import" in capsys.readouterr().out
 
 
+def test_cli_import_names_each_skipped_row_and_says_how_to_add_it(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    _env(tmp_path, monkeypatch)
+    header = "account,pan,kind,isin,ticker,name,event_type,trade_date,quantity,price,amount,fees\n"
+    buy = f"ACC-1,{PAN},equity,INE002A01018,RELIANCE,Reliance,BUY,2025-04-10,10,"
+    first, second = tmp_path / "one.csv", tmp_path / "two.csv"
+    first.write_text(f"{header}{buy}100,1000,0\n")
+    second.write_text(f"{header}{buy}101,1010,0\n")
+    cli_main(["import", str(first), "--commit", "--pan", PAN])
+    assert "--include-conflicts" not in capsys.readouterr().out
+
+    cli_main(["import", str(second), "--commit", "--pan", PAN])
+    out = capsys.readouterr().out
+    (row,) = [line for line in out.splitlines() if line.startswith("  conflict row")]
+    assert "Reliance" in row and "2025-04-10" in row
+    assert "--include-conflicts --force-reparse" in out
+
+    # The command it names adds the row, and then there is nothing left to say.
+    cli_main(
+        ["import", str(second), "--commit", "--include-conflicts", "--force-reparse", "--pan", PAN]
+    )
+    out = capsys.readouterr().out
+    assert "inserted=1" in out and "not imported" not in out
+
+
 # ----------------------------------------------------------------------------------------------
 # Gift rule and clubbing note; own-account moves still cite the own-account rule
 # ----------------------------------------------------------------------------------------------

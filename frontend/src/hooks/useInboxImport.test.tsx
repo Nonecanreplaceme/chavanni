@@ -1262,7 +1262,7 @@ describe("a batch that meets an outdated preview", () => {
     expect(item.preview?.preview_token).toBe("b-2");
     expect(item.commitError).toBeNull();
     expect(item.previewNotice).toBe(
-      "Your records changed after this preview. Check the new one and press Commit again."
+      "The first preview was too old or your records changed, so the file was read again. Check it and press Commit again."
     );
     expect(hook.result.current.commitResult).toBeNull();
     expect(onCommit).toHaveBeenCalledTimes(1);

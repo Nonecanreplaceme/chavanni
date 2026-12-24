@@ -252,7 +252,6 @@ export function useInboxImport({
   const [error, setError] = useState<string | null>(null);
   const [runningJob, setRunningJob] = useState<string | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
-  const [confirmReverseId, setConfirmReverseId] = useState<number | null>(null);
   // What the last undo did: counts, what it decided where nobody was asked, and the note that
   // people/accounts/instruments it created stay.
   const [undoResult, setUndoResult] = useState<UndoResult | null>(null);
@@ -337,7 +336,8 @@ export function useInboxImport({
     job: Pick<RefreshJob, "panMap" | "accountOverrides" | "password" | "sourceKind">
   ): FormData => {
     const fd = new FormData();
-    if (item.rereadImportId == null) {
+    // A reread sends the file only when the person gave it; otherwise the saved copy is read.
+    if (item.rereadImportId == null || item.file.size > 0) {
       fd.append("file", item.file);
     }
     const pw = item.rereadImportId != null ? item.rereadPassword ?? job.password : job.password;
@@ -1505,7 +1505,8 @@ export function useInboxImport({
     }
   };
 
-  const startReread = async (importId: number, rereadPassword?: string) => {
+  /** `file` is the imported file itself, for when the app keeps no saved copy to read. */
+  const startReread = async (importId: number, rereadPassword?: string, file?: File) => {
     bumpPreviewState();
     const version = previewStateVersionRef.current;
     beginPreview();
@@ -1514,6 +1515,7 @@ export function useInboxImport({
     setAccountErrors({});
     try {
       const fd = new FormData();
+      if (file) fd.append("file", file);
       if (rereadPassword) fd.append("password", rereadPassword);
       const res = await onRereadImport(importId, fd);
       if (version !== previewStateVersionRef.current) return res;
@@ -1554,7 +1556,7 @@ export function useInboxImport({
       const rereadUsedRecipe = !!(res.recipe || rereadMapping?.used_recipe);
       const item: BatchItem = {
         id,
-        file: new File([], res.filename),
+        file: file ?? new File([], res.filename),
         fileName: res.filename,
         preview: res,
         previewVersion: version,
@@ -1734,7 +1736,7 @@ export function useInboxImport({
           const current = updated[i].preview;
           if (!current) continue;
           const fd = new FormData();
-          if (updated[i].rereadImportId == null) {
+          if (updated[i].rereadImportId == null || updated[i].file.size > 0) {
             fd.append("file", updated[i].file);
           }
           const pw =
@@ -1787,7 +1789,7 @@ export function useInboxImport({
             previewNotice:
               succeededFiles > 0
                 ? "A file you just imported changed what this one adds. Check it and press Commit again."
-                : "Your records changed after this preview. Check the new one and press Commit again.",
+                : "The first preview was too old or your records changed, so the file was read again. Check it and press Commit again.",
           };
           waitingIds.add(updated[i].id);
           waitingFiles += 1;
@@ -2027,8 +2029,6 @@ export function useInboxImport({
     setRunningJob,
     guideOpen,
     setGuideOpen,
-    confirmReverseId,
-    setConfirmReverseId,
     undoResult,
     setUndoResult,
     confirmLostEdits,

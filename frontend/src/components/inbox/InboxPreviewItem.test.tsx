@@ -364,3 +364,35 @@ describe("UnknownFileGuidance for a PDF", () => {
     expect(text).not.toContain("No column headings were found");
   });
 });
+
+describe("InboxPreviewItem for a file that is already imported", () => {
+  const imported = () => {
+    const item = batchItem("Similar row");
+    item.preview = { ...item.preview!, already_imported: true, existing_import_id: 7 };
+    return item;
+  };
+  const show = (props: Partial<React.ComponentProps<typeof InboxPreviewItem>>) =>
+    render(
+      <InboxPreviewItem
+        item={imported()}
+        privacy={false}
+        setAnswers={noop}
+        setDiffFilter={setDiffFilter}
+        diffFilter={{}}
+        {...props}
+      />
+    );
+
+  it("offers a reread instead of a choice that would do nothing", async () => {
+    const onReadAgain = vi.fn();
+    show({ onReadAgain });
+    expect(screen.queryByRole("combobox", { name: /Conflict resolution/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Read this file again" }));
+    expect(onReadAgain).toHaveBeenCalledWith(7);
+  });
+
+  it("does not offer a reread that would drop other waiting files", () => {
+    show({ onReadAgain: vi.fn(), otherFilesWait: true });
+    expect(screen.queryByRole("button", { name: "Read this file again" })).toBeNull();
+  });
+});
