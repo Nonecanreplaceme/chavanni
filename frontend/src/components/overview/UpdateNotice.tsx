@@ -9,6 +9,7 @@ type Update = components["schemas"]["UpdateDto"];
 
 const LATER_KEY = "chavanni_update_later";
 const ASK_AGAIN_MS = 10_000;
+const DOCKER_IMAGE_LINE = "CHAVANNI_IMAGE=ghcr.io/shantanugoel/chavanni:latest";
 
 function savedLater(): string | null {
   try {
@@ -63,16 +64,22 @@ function CommandSteps({ update }: { update: Update }) {
   };
   return (
     <div className="space-y-3">
-      <p>
-        {update.kind === "docker" ? (
-          <>
-            On the computer that runs Chavanni, open a terminal in the folder that has{" "}
-            <code className="font-mono-code">docker-compose.yml</code> and run:
-          </>
-        ) : (
-          <>Stop Chavanni, then run this in a terminal:</>
-        )}
-      </p>
+      {update.kind === "docker" ? (
+        <>
+          <p>
+            On the computer that runs Chavanni, go to the folder that has{" "}
+            <code className="font-mono-code">docker-compose.yml</code>.
+          </p>
+          <p>
+            <strong>First time only:</strong> make sure the <code className="font-mono-code">.env</code> file
+            there has this line, without a # in front:
+            <code className="mt-1 block break-all font-mono-code text-sm">{DOCKER_IMAGE_LINE}</code>
+          </p>
+          <p>Then run this in a terminal in that folder:</p>
+        </>
+      ) : (
+        <p>Stop Chavanni, then run this in a terminal:</p>
+      )}
       <pre
         tabIndex={0}
         aria-label="Update commands"
@@ -89,7 +96,7 @@ function CommandSteps({ update }: { update: Update }) {
         </span>
       </div>
       {update.kind === "docker" ? (
-        <p>If the version stays the same, see the full guide.</p>
+        <p>If you build the image yourself, see the full guide instead.</p>
       ) : (
         <p>Then start Chavanni the way you usually do.</p>
       )}

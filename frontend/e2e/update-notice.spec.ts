@@ -8,6 +8,7 @@ const LINKS = {
 };
 const INSTALLS = [
   { ...LINKS, kind: "mac", download_url: "https://example.com/Chavanni.dmg", commands: [] },
+  { ...LINKS, kind: "docker", download_url: null, commands: ["docker compose pull", "docker compose up -d"] },
   {
     ...LINKS,
     kind: "source",

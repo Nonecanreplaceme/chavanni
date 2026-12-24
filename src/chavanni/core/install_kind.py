@@ -96,16 +96,25 @@ def update_download_url(version: str) -> str | None:
     return f"{GITHUB_URL}/releases/download/v{version}/{name}" if name else None
 
 
+def _is_on_a_branch() -> bool:
+    """Whether the source folder follows a branch, such as `main`, instead of a release."""
+    try:
+        head = (SOURCE_ROOT / ".git" / "HEAD").read_text(encoding="utf-8")
+    except OSError:
+        return True
+    return head.startswith("ref:")
+
+
 def update_commands(version: str) -> list[str]:
     """The commands that update this copy, or none where a download does it."""
     kind = update_kind()
     if kind == "docker":
         return ["docker compose pull", "docker compose up -d"]
     if kind == "source":
+        get_code = ["git fetch", f"git checkout v{version}"]
         return [
             f"cd {shlex.quote(str(SOURCE_ROOT))}",
-            "git fetch",
-            f"git checkout v{version}",
+            *(["git pull --ff-only"] if _is_on_a_branch() else get_code),
             "uv sync --python 3.12",
             "pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend build",
         ]

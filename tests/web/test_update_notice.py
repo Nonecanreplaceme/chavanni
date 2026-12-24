@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import socket
 import sys
-from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from chavanni import __version__
 from chavanni.core import install_kind, updates
 from chavanni.core.config import Config
 from chavanni.core.data_mode import write_active_mode
@@ -18,6 +21,12 @@ from chavanni.core.db.connect import connect_rw
 from chavanni.core.db.migrate import migrate
 from chavanni.web.app import create_app
 from chavanni.web.auth import create_session, session_cookie_name
+from chavanni.web.runtime_state import (
+    RuntimeRecord,
+    WebProcessLock,
+    read_runtime_record,
+    write_runtime_record,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -139,17 +148,30 @@ def test_each_desktop_package_gets_its_own_file(
 
 
 @pytest.mark.parametrize(
-    ("kind", "has"),
+    ("kind", "git_head", "expected", "not_expected"),
     [
-        ("docker", lambda c: c == ["docker compose pull", "docker compose up -d"]),
-        ("source", lambda c: "git checkout v9.8.7" in c),
+        ("docker", None, "docker compose pull", "git"),
+        ("source", "ref: refs/heads/main\n", "git pull --ff-only", "git checkout"),
+        ("source", "0123456789abcdef0123456789abcdef01234567\n", "git checkout v9.8.7", "git pull"),
     ],
+    ids=["docker", "main", "release"],
 )
 def test_docker_and_source_get_commands(
-    kind: str, has: Callable[[list[str]], bool], monkeypatch: pytest.MonkeyPatch
+    kind: str,
+    git_head: str | None,
+    expected: str,
+    not_expected: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(install_kind, "install_kind", lambda: kind)
-    assert has(install_kind.update_commands("9.8.7"))
+    monkeypatch.setattr(install_kind, "SOURCE_ROOT", tmp_path)
+    if git_head:
+        (tmp_path / ".git").mkdir()
+        (tmp_path / ".git" / "HEAD").write_text(git_head, encoding="utf-8")
+    commands = install_kind.update_commands("9.8.7")
+    assert expected in commands
+    assert not any(command.startswith(not_expected) for command in commands)
     assert install_kind.update_download_url("9.8.7") is None
     guide = (ROOT / "docs" / "updating.md").read_text(encoding="utf-8")
     anchor = install_kind.update_guide_url().partition("#")[2]
@@ -157,3 +179,34 @@ def test_docker_and_source_get_commands(
         line[3:].lower().replace(" ", "-") for line in guide.splitlines() if line.startswith("## ")
     ]
     assert anchor in headings
+
+
+@pytest.mark.parametrize("runtime_port", [9321, None], ids=["web", "start"])
+def test_a_started_server_records_its_version(cfg: Config, runtime_port: int | None) -> None:
+    lock = WebProcessLock.acquire(cfg)
+    assert lock is not None
+    now = datetime.now(UTC).isoformat()
+    write_runtime_record(
+        cfg,
+        RuntimeRecord(
+            mode="web",
+            status="starting",
+            pid=os.getpid(),
+            host="localhost",
+            port=9321,
+            hostname=socket.gethostname(),
+            started_at=now,
+            updated_at=now,
+            instance_id="this-one",
+            version=__version__,
+        ),
+    )
+    app = create_app(cfg, held_web_lock=lock, instance_id="this-one", runtime_port=runtime_port)
+    try:
+        with TestClient(app, base_url="https://localhost"):
+            record = read_runtime_record(cfg)
+    finally:
+        lock.release()
+    assert record is not None
+    assert record.status == "ready"
+    assert record.version == __version__

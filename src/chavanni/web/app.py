@@ -305,6 +305,7 @@ def create_app(
                     started_at=started_at,
                     updated_at=now_iso,
                     instance_id=effective_instance_id,
+                    version=__version__,
                 )
                 write_runtime_record_if_owner(cur_cfg, runtime_record)
             elif held_web_lock is not None and effective_instance_id:
@@ -321,6 +322,7 @@ def create_app(
                         started_at=existing.started_at,
                         updated_at=now_iso,
                         instance_id=existing.instance_id,
+                        version=__version__,
                     )
                     write_runtime_record_if_owner(cur_cfg, runtime_record)
 
