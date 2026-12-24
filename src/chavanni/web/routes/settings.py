@@ -207,6 +207,9 @@ def get_settings_summary(request: Request, conn: DbDep) -> SettingsSummaryRespon
 
     scheme = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
     host = request.headers.get("host") or f"{cfg.hostname}:8765"
+    if expected_host := getattr(request.app.state, "expected_host", None):
+        # `chavanni start`: not every program can find chavanni.localhost.
+        host = f"127.0.0.1:{expected_host.rpartition(':')[2]}"
     mcp_url = f"{scheme}://{host}/mcp"
     stdio_argv = stdio_mcp_argv()
 

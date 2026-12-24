@@ -21,7 +21,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --output-dir)
-      OUTPUT_DIR="$2"
+      OUTPUT_DIR="${2:?--output-dir needs a folder}"
       shift 2
       ;;
     -h|--help)
@@ -154,6 +154,12 @@ find "$BUNDLED_PY_ROOT/bin" -mindepth 1 -maxdepth 1 \
 
 find "$BUNDLED_PY_ROOT" -type d -name "__pycache__" -prune -exec rm -rf {} +
 find "$BUNDLED_PY_ROOT" -type f \( -name "*.pyc" -o -name "*.pyo" \) -delete
+
+# The app folder may not be writable, so ship compiled files: without them every start compiles all
+# of Python again. "unchecked-hash" keeps them valid whatever dates unpacking gives the files.
+echo "==> Compiling Python files..."
+"$BUNDLED_PYTHON" -I -m compileall -q -j 0 --invalidation-mode unchecked-hash \
+  -s "$BUNDLED_PY_ROOT" "$BUNDLED_PY_ROOT/lib/python3.12"
 
 # 6. Compile native GTK3 launcher
 echo "==> Compiling desktop/linux/chavanni-desktop.c..."

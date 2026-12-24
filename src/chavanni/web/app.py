@@ -31,7 +31,7 @@ from chavanni.core.scheduler import ManagedScheduler
 from chavanni.mcp.server import create_http_mcp_asgi, create_mcp_server
 from chavanni.web.auth import sweep_handoff_files
 from chavanni.web.rate_limit import AuthRateLimits
-from chavanni.web.request_limits import BodyTooLargeError, RequestLimitsMiddleware
+from chavanni.web.request_limits import BodyTooLargeError, RequestLimitsMiddleware, is_token_path
 from chavanni.web.restore_coordinator import (
     PostRestoreReloadError,
     RestoreCoordinator,
@@ -78,7 +78,11 @@ log = logging.getLogger(__name__)
 
 
 class AllowedHostMiddleware:
-    """Refuse any HTTP request whose Host header does not exactly match `allowed_host`."""
+    """Refuse any HTTP request whose Host header does not exactly match `allowed_host`.
+
+    Connected apps may also use `127.0.0.1` and `localhost`: not every program can find
+    `chavanni.localhost` on Linux. That is for the paths that take a token only, never the session.
+    """
 
     def __init__(self, app: ASGIApp, allowed_host: str) -> None:
         self.app = app
@@ -88,6 +92,8 @@ class AllowedHostMiddleware:
             if normalized.endswith(":80")
             else frozenset({normalized})
         )
+        port = normalized.rpartition(":")[2]
+        self._token_hosts = self._allowed | {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
@@ -96,8 +102,9 @@ class AllowedHostMiddleware:
                 for k, v in scope.get("headers", [])
                 if k.lower() == b"host"
             ]
-            if len(hosts) != 1 or hosts[0] not in self._allowed:
-                path = scope.get("path", "")
+            path = scope.get("path", "")
+            allowed = self._token_hosts if is_token_path(path) else self._allowed
+            if len(hosts) != 1 or hosts[0] not in allowed:
                 response = PlainTextResponse(
                     "Host not allowed.",
                     status_code=403,

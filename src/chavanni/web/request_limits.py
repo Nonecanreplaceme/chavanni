@@ -121,14 +121,17 @@ def _session_status(config: Config, scope: dict[str, Any]) -> tuple[int, str | N
     return None
 
 
+def is_token_path(path: str) -> bool:
+    """Whether the path takes a Bearer token only, never a session cookie."""
+    return path in ("/mcp", "/api/ext") or path.startswith(("/mcp/", "/api/ext/"))
+
+
 def _needs_session(method: str, path: str) -> bool:
     """Whether this method/path needs a full session before its body is read."""
     if path == "/api/health" or path.startswith("/api/auth/"):
         return False
-    if path == "/mcp" or path.startswith("/mcp/"):
-        return False  # Bearer-authenticated; checked separately before reading
-    if path == "/api/ext" or path.startswith("/api/ext/"):
-        return False  # Bearer-authenticated; checked separately before reading (zero cookie mixing)
+    if is_token_path(path):
+        return False  # the token is checked separately before reading
     if path == "/api" or path.startswith("/api/"):
         return True
     # The sign-in shell, hashed assets and page routes are public only to GET/HEAD.

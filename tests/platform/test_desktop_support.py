@@ -531,6 +531,37 @@ def test_status_fd_emits_error_on_early_cli_refusal(
     assert "--sample" in events[0]["message"]
 
 
+def test_linux_installer_takes_an_empty_folder_but_not_a_used_one(tmp_path: Path) -> None:
+    bundle = tmp_path / "bundle"
+    for folder in ("bin", "python", "share"):
+        (bundle / folder).mkdir(parents=True)
+    launcher = bundle / "bin" / "chavanni-desktop"
+    launcher.write_text("#!/bin/sh\n")
+    launcher.chmod(0o755)
+    source = Path(__file__).parents[2] / "desktop" / "linux" / "install.sh"
+    script = bundle / "install.sh"
+    script.write_bytes(source.read_bytes())
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / "home")}
+
+    def install(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["bash", str(script), *args], env=env, capture_output=True, text=True, timeout=30)
+
+    empty, used = tmp_path / "empty", tmp_path / "used"
+    empty.mkdir()
+    used.mkdir()
+    (used / "notes.txt").write_text("mine")
+
+    done = install("--prefix", str(empty))
+    assert done.returncode == 0, done.stderr
+    assert (empty / "bin" / "chavanni-desktop").is_file()
+    assert install("--prefix", str(empty)).returncode == 0, "an upgrade in place"
+    assert install("--prefix", str(used)).returncode == 1
+    assert (used / "notes.txt").read_text() == "mine"
+    for args in (["--prefix"], ["--prefix", ""]):
+        refused = install(*args)
+        assert refused.returncode == 1 and "needs a folder" in refused.stderr
+
+
 # --- 6. desktop-helper JSON CLI commands --------------------------------------------------------
 
 

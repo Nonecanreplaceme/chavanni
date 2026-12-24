@@ -601,6 +601,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y "$DEB_PATH"
 
+          # The coin was missing from every icon once: this pixel is on its dark edge.
+          ICON=/usr/share/icons/hicolor/256x256/apps/chavanni.png
+          test "$(convert "$ICON" -format '%[fx:int(255*p{128,50}.r)]' info:)" -lt 80
+          # Without compiled files the app starts twice as slowly.
+          test -f /opt/chavanni/python/lib/python3.12/site-packages/chavanni/__pycache__/__init__.cpython-312.pyc
+
           # Verify native GTK3 launcher binary has no unresolved shared library dependencies
           if ldd /opt/chavanni/bin/chavanni-desktop | grep -q "not found"; then
             echo "::error::Unresolved shared library dependencies in /opt/chavanni/bin/chavanni-desktop" >&2

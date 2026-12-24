@@ -45,6 +45,8 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - Alert times are in IST and say so, and messages about a rule's settings use the names on the page.
 - **Sync feeds** and `chavanni run sync-all` carry on when one source fails, and name what wasn't updated. A scheduled sync that fails, for example before Wi-Fi is up, is tried again within minutes.
 - A share consolidation, capital reduction or merger that NSE lists with only a record date now appears in **To review** as "needs details". More of NSE's short forms, such as `CNSLDATN` for a consolidation, are recognised.
+- **Linux app:** its icon shows the coin instead of an empty square, it appears at once and opens Chavanni in about half the time, and its window comes back if the tray goes away. `install.sh --prefix` accepts an empty folder.
+- Connected apps can use `http://127.0.0.1:8765` with `chavanni start` and the desktop apps, because not every program on Linux finds `chavanni.localhost`. **Settings → Connected apps & AI** shows that address.
 - Buttons, tabs and switches show the hand cursor in every theme, by [Karan Sharma](https://github.com/mr-karan) (#295).
 
 ## [0.5.0] - 2026-12-24

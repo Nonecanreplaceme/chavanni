@@ -153,7 +153,10 @@ export const SettingsMcpTab: React.FC<{
                 {summary?.mcp_http_url || "/mcp"}
               </span>{" "}
               and REST at{" "}
-              <span className="font-mono-code text-ink">/api/ext</span> using a Bearer
+              <span className="font-mono-code text-ink">
+                {summary?.mcp_http_url.replace(/\/mcp$/, "/api/ext") || "/api/ext"}
+              </span>{" "}
+              using a Bearer
               token. Also available standalone via{" "}
               <span className="font-mono-code">chavanni mcp --http --port 8766</span>, which listens
               on this machine only and serves plain HTTP; put a TLS proxy in front before using it
