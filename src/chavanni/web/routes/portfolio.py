@@ -891,6 +891,7 @@ def get_holding_detail(
                     event_type=ev.event_type,
                     instrument_id=instrument_id,
                     instrument_name=h.name,
+                    account_id=acc.id,
                     account_label=format_account_label(acc.institution, acc.external_id, acc.kind),
                     owner_pan=acc.owner_pan,
                     quantity=format_event_decimal(ev.quantity, 4),
@@ -1274,6 +1275,7 @@ def get_events(
                     event_type=ev.event_type,
                     instrument_id=inst.id,
                     instrument_name=inst.name,
+                    account_id=acc.id,
                     account_label=format_account_label(acc.institution, acc.external_id, acc.kind),
                     owner_pan=acc.owner_pan,
                     quantity=format_event_decimal(ev.quantity, 4),
@@ -1538,13 +1540,15 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
         save_key = clean_save_key(body.save_key)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    # A legacy retry without FD fields keeps its original request fingerprint.
-    empty_fd_fields = {
+    # A legacy retry without the newer fields keeps its original request fingerprint.
+    empty_new_fields = {
         name
-        for name in ("fd_reference", "fd_rate_pct", "fd_maturity_date", "fd_instrument_id")
+        for name in (
+            "fd_reference", "fd_rate_pct", "fd_maturity_date", "fd_instrument_id", "more_dates"
+        )
         if not getattr(body, name)
     }
-    save_fp = fingerprint_request_body(body, omit=empty_fd_fields) if save_key else None
+    save_fp = fingerprint_request_body(body, omit=empty_new_fields) if save_key else None
     now = datetime.now(UTC).isoformat()
     pan = body.pan.strip().upper()
     if not _PAN_RE.match(pan):
@@ -1618,6 +1622,17 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
         raise HTTPException(status_code=400, detail="Instrument name is required.")
     try:
         trade_d = parse_event_date(body.trade_date)
+        trade_dates = [trade_d, *(parse_event_date(day) for day in body.more_dates)]
+        if len(trade_dates) > 1:
+            if kind not in ("epf", "ppf", FIXED_DEPOSIT_KIND) or ev_type not in (
+                "CONTRIBUTION", "INTEREST"
+            ):
+                raise ValueError(
+                    "Only a contribution to, or interest on, an EPF, a PPF or a fixed deposit can "
+                    "be added on several dates at once."
+                )
+            if len(set(trade_dates)) != len(trade_dates):
+                raise ValueError("Each date can be in the list only once.")
         if kind == "nps" and ev_type in ("DIVIDEND", "DIVIDEND_REINVEST", "INTEREST"):
             raise ValueError(
                 f"{ev_type} is not supported for NPS; NPS tax isn't supported yet."
@@ -1781,6 +1796,7 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
                 detail_obj = json.loads(first["detail"] or "{}")
                 reply = dict(detail_obj.get("save_reply") or {})
                 reply["event_id"] = int(first["id"])
+                reply["event_ids"] = [int(row["id"]) for row in existing]
                 return reply
             if conn.execute("SELECT 1 FROM pans WHERE pan = ?", (pan,)).fetchone() is None:
                 is_first = conn.execute("SELECT count(*) FROM pans").fetchone()[0] == 0
@@ -1841,7 +1857,7 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
                     if inst is not None:
                         inst_id = int(inst["id"])
                         earliest = earliest_deposit_date(conn, acc_id, inst_id)
-                        first_day = min(earliest, trade_d) if earliest is not None else trade_d
+                        first_day = min([*trade_dates, *([earliest] if earliest else [])])
                         if body.fd_rate_pct or body.fd_maturity_date:
                             previous = deposit_terms(inst["metadata"])
                             merged = fixed_deposit_terms(
@@ -1852,7 +1868,7 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
                             validate_maturity_date(merged.get("maturity_date"), first_day)
                             set_deposit_terms(conn, inst, merged)
                     else:
-                        validate_maturity_date(terms.get("maturity_date"), trade_d)
+                        validate_maturity_date(terms.get("maturity_date"), min(trade_dates))
                         inst_id = create_deposit(conn, inst_name, terms)
                 else:
                     inst = None
@@ -1932,19 +1948,22 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
                 if body.confirm_shortfall and kind != "nps"
                 else unmatched_units_by_key(conn, [inst_id])
             )
-            ev_id = insert_manual_event(
-                conn,
-                account_id=acc_id,
-                instrument_id=inst_id,
-                event_type=ev_type,
-                trade_date=trade_d,
-                quantity=qty_d,
-                price=px_d,
-                amount=amt_d,
-                fees=fees_d,
-                now=now,
-                detail=epf_detail,
-            )
+            event_ids = [
+                insert_manual_event(
+                    conn,
+                    account_id=acc_id,
+                    instrument_id=inst_id,
+                    event_type=ev_type,
+                    trade_date=day,
+                    quantity=qty_d,
+                    price=px_d,
+                    amount=amt_d,
+                    fees=fees_d,
+                    now=now,
+                    detail=epf_detail,
+                )
+                for day in trade_dates
+            ]
             if before_unmatched is not None:
                 check_new_shortfalls(conn, [inst_id], before_unmatched)
     except ShortfallRequiredError as exc:
@@ -1965,7 +1984,7 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         raise
     schedule_price_refresh_if_needed(cfg, conn)
-    return {"event_id": ev_id, **save_reply}
+    return {"event_id": event_ids[0], "event_ids": event_ids, **save_reply}
 
 
 @actions_router.get("/api/corporate-actions", response_model=list[CorporateActionDto], tags=["portfolio"])

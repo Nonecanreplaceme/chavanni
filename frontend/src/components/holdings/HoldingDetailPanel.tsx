@@ -14,10 +14,12 @@ import { HoldingDetailPriceChart } from "./HoldingDetailPriceChart";
 import { HoldingDetailSummary } from "./HoldingDetailSummary";
 import { HoldingDetailTransactions } from "./HoldingDetailTransactions";
 import { instrumentKindLabel } from "../../lib/labels";
+import { duplicateDisabledReason } from "../../lib/duplicateEvent";
 import { holdingFixIn, needsCostOrDate, type HoldingFix } from "../../lib/holdingsPanel";
 
 type HoldingDetailResponse = components["schemas"]["HoldingDetailResponse"];
 type HoldingDto = components["schemas"]["HoldingDto"];
+type RecentEventDto = components["schemas"]["RecentEventDto"];
 type PanDto = components["schemas"]["PanDto"];
 type AccountDto = components["schemas"]["AccountDto"];
 
@@ -30,6 +32,7 @@ export interface HoldingDetailPanelProps {
   themeKey: string;
   onClose: () => void;
   onQuickAddTransaction: (holding: HoldingDto, fdAccountId?: number) => void;
+  onDuplicateEvent: (holding: HoldingDto, ev: RecentEventDto) => void;
   /** Open the form for a newer stated value, in the account that holds the asset if there is one. */
   onEnterValue: (holding: HoldingDto, accountId: number | null) => void;
   onFixedDepositChanged: (instrumentId: number) => Promise<void>;
@@ -85,6 +88,7 @@ export const HoldingDetailPanel: React.FC<HoldingDetailPanelProps> = ({
   themeKey,
   onClose,
   onQuickAddTransaction,
+  onDuplicateEvent,
   onEnterValue,
   onFixedDepositChanged,
   onCorporateActionsChanged,
@@ -417,6 +421,8 @@ export const HoldingDetailPanel: React.FC<HoldingDetailPanelProps> = ({
             setCostEntryEvId={setCostEntryEvId}
             onEditEvent={onEditEvent}
             onDeleteEvent={onDeleteEvent}
+            duplicateReason={(ev) => duplicateDisabledReason(ev, detail.holding, accounts)}
+            onDuplicateEvent={(ev) => onDuplicateEvent(detail.holding, ev)}
           />
 
           <HoldingDetailDangerZone

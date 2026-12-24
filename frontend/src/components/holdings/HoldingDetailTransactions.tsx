@@ -1,4 +1,4 @@
-import { Pencil, Trash2 } from "../ui/icons";
+import { Copy, Pencil, Trash2 } from "../ui/icons";
 import React from "react";
 import type { components } from "../../api/schema";
 import { ApiError, type Shortfall } from "../../lib/api";
@@ -20,6 +20,7 @@ import { formatUnits } from "../../lib/units";
 import { eventTypeLabel } from "../../lib/labels";
 
 type HoldingDetailResponse = components["schemas"]["HoldingDetailResponse"];
+type RecentEventDto = components["schemas"]["RecentEventDto"];
 
 export const HoldingDetailTransactions: React.FC<{
   detail: HoldingDetailResponse;
@@ -57,6 +58,9 @@ export const HoldingDetailTransactions: React.FC<{
   setCostEntryEvId: React.Dispatch<React.SetStateAction<number | null>>;
   onEditEvent: (eventId: number, payload: EventEditPayload) => Promise<void>;
   onDeleteEvent: (eventId: number, confirmShortfall?: boolean) => Promise<void>;
+  /** Why this row can't be duplicated, or undefined when it can. */
+  duplicateReason: (ev: RecentEventDto) => string | undefined;
+  onDuplicateEvent: (ev: RecentEventDto) => void;
 }> = ({
   detail,
   privacy,
@@ -77,6 +81,8 @@ export const HoldingDetailTransactions: React.FC<{
   setCostEntryEvId,
   onEditEvent,
   onDeleteEvent,
+  duplicateReason,
+  onDuplicateEvent,
 }) => (
           <div className="space-y-1.5">
             <h3 className="font-semibold text-base">
@@ -214,6 +220,15 @@ export const HoldingDetailTransactions: React.FC<{
                               }}
                             >
                               <Pencil />
+                            </IconButton>
+                            <IconButton
+                              size="sm"
+                              label={`Duplicate transaction ${ev.id}`}
+                              title={duplicateReason(ev) ?? "Duplicate transaction"}
+                              disabled={Boolean(duplicateReason(ev))}
+                              onClick={() => onDuplicateEvent(ev)}
+                            >
+                              <Copy />
                             </IconButton>
                             <IconButton
                               size="sm"

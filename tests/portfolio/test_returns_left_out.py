@@ -827,7 +827,7 @@ def _portfolio_view(env: Env) -> dict[str, Any]:
         ]
         # Event ids differ between import orders; nothing else may.
         d["recent_events"] = sorted(
-            ({k: v for k, v in e.items() if k not in ("id", "instrument_name")} for e in d["recent_events"]), key=repr
+            ({k: v for k, v in e.items() if k not in ("id", "account_id", "instrument_name")} for e in d["recent_events"]), key=repr
         )
         return d
 

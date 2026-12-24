@@ -9,6 +9,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - **Encrypted second backup folder:** set a passphrase in **Settings → Sync & Backups** and copies in that folder become encrypted full backups that restore on a new computer with only the passphrase.
 - **Update notice:** **Summary** says when a new version is out and shows how to update the way you installed Chavanni, including Docker and source installs. Docker and source installs now also ask GitHub about once a day; `CHAVANNI_NO_UPDATE_CHECK=1` turns that off.
 - **Original statements:** choose not to keep imported statement files, and delete the ones already saved.
+- **Duplicate** on a transaction in a holding opens a new entry with the same account and amounts, one month later. EPF, PPF and fixed deposit entries can repeat every month until a date you pick, so a year of contributions is one save.
 - **Sample data** shows more of the app: trades and a bonus wait in the Inbox to approve, reject or undo, with a fixed deposit, a plugin card and alerts.
 - **Settings → Sync & Backups** can change after how many days corporate-action announcements count as old.
 

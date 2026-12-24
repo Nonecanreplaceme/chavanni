@@ -6687,6 +6687,11 @@ export interface components {
             event_type: string;
             /** Trade Date */
             trade_date: string;
+            /**
+             * More Dates
+             * @description Further dates to add the same entry on, such as a monthly contribution. Only for a CONTRIBUTION or INTEREST of an EPF, a PPF or a fixed deposit. All dates are saved, or none.
+             */
+            more_dates?: string[];
             /** Fd Reference */
             fd_reference?: string | null;
             /** Fd Rate Pct */
@@ -8263,6 +8268,11 @@ export interface components {
              * @description Instrument kind, so edit forms know when to show EPF amounts.
              */
             instrument_kind?: string | null;
+            /**
+             * Account Id
+             * @description The account the row is in, so a copy of it lands in the same one.
+             */
+            account_id?: number | null;
             /** Account Label */
             account_label: string;
             /** Owner Pan */

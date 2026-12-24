@@ -460,6 +460,7 @@ def _event_dto(ledger: Ledger, ev: LedgerEvent) -> RecentEventDto:
         event_type=ev.event_type,
         instrument_id=inst.id,
         instrument_name=inst.name,
+        account_id=acc.id,
         account_label=format_account_label(acc.institution, acc.external_id, acc.kind),
         owner_pan=acc.owner_pan,
         quantity=format_event_decimal(ev.quantity, 4),

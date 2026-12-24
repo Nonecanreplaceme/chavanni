@@ -42,6 +42,10 @@ export function instrumentNamePlaceholder(kind: string): string {
   }
 }
 
+export function manualPanelTitle(duplicate: boolean): string {
+  return duplicate ? "Duplicate transaction" : "Add manual transaction or asset";
+}
+
 export type ManualAmountMode = "units" | "amount" | "custom_valuation";
 
 export interface ManualFieldPlan {
@@ -124,6 +128,11 @@ export function manualFieldPlan(kind: string, eventType: string): ManualFieldPla
     amountPlaceholder: kind === "custom" ? "Enter amount" : "Auto qty × price",
     showComputedTotal: kind !== "custom",
   };
+}
+
+/** Whether the same entry can be added on several dates at once; the server checks the same. */
+export function canRepeatMonthly(kind: string, eventType: string): boolean {
+  return isBalanceAsset(kind) && ["CONTRIBUTION", "INTEREST"].includes(eventType.toUpperCase());
 }
 
 /** Quantity sent for a hidden quantity field. */

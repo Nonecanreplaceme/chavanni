@@ -7,11 +7,15 @@ import {
   manualAccountChoices,
 } from "../../lib/manualAccounts";
 import {
+  canRepeatMonthly,
   instrumentNamePlaceholder,
   manualFieldPlan,
   showsInstrumentIdentifiers,
 } from "../../lib/manualEntry";
 import { panOptionLabel } from "../../lib/pan";
+import { monthOf } from "../../lib/monthly";
+import { formatDayMonth, todayIst } from "../../lib/istDate";
+import { X } from "../ui/icons";
 import { Button, Field, Input, NativeSelect } from "../ui";
 import { eventTypeLabel } from "../../lib/labels";
 
@@ -38,6 +42,10 @@ export interface ManualFormState {
   fd_reference: string;
   fd_rate_pct: string;
   fd_maturity_date: string;
+  /** Add the entry again each month up to this date; blank adds it once. */
+  repeat_until: string;
+  /** The months to leave out. */
+  skipped_months: string[];
 }
 
 const sectionLegend =
@@ -56,6 +64,11 @@ export const ManualEventFields: React.FC<{
   searchSlot?: React.ReactNode;
   onKindChange: (nextKind: string) => void;
   kindInputRef?: React.RefObject<HTMLSelectElement | null>;
+  dateInputRef?: React.RefObject<HTMLInputElement | null>;
+  /** The further dates this entry is added on. */
+  repeatDates: string[];
+  /** Those of the chosen dates that already have an entry like this one. */
+  takenDates: string[];
 }> = ({
   pans,
   accounts = [],
@@ -69,9 +82,24 @@ export const ManualEventFields: React.FC<{
   searchSlot,
   onKindChange,
   kindInputRef,
+  dateInputRef,
+  repeatDates,
+  takenDates,
 }) => {
   const choices = manualAccountChoices(accounts, mForm.pan, mForm.kind, mForm.isin);
   const plan = manualFieldPlan(mForm.kind, mForm.event_type);
+
+  const tradeDate = (
+    <Field label={repeatDates.length > 0 ? "First date" : "Trade date"}>
+      <Input
+        required
+        ref={dateInputRef}
+        type="date"
+        value={mForm.trade_date}
+        onChange={(e) => setMForm({ ...mForm, trade_date: e.target.value })}
+      />
+    </Field>
+  );
 
   const handleEventTypeChange = (nextEvent: string) => {
     setMForm((prev) => ({
@@ -284,14 +312,7 @@ export const ManualEventFields: React.FC<{
         {plan.mode === "units" && (
           <>
             <div className="grid grid-cols-2 gap-2">
-              <Field label="Trade date">
-                <Input
-                  required
-                  type="date"
-                  value={mForm.trade_date}
-                  onChange={(e) => setMForm({ ...mForm, trade_date: e.target.value })}
-                />
-              </Field>
+              {tradeDate}
               <Field label={plan.quantityLabel}>
                 <Input
                   required
@@ -325,14 +346,7 @@ export const ManualEventFields: React.FC<{
         {plan.mode === "custom_valuation" && (
           <>
             <div className="grid grid-cols-2 gap-2">
-              <Field label="Trade date">
-                <Input
-                  required
-                  type="date"
-                  value={mForm.trade_date}
-                  onChange={(e) => setMForm({ ...mForm, trade_date: e.target.value })}
-                />
-              </Field>
+              {tradeDate}
               <Field label={plan.quantityLabel}>
                 <Input
                   required
@@ -354,14 +368,7 @@ export const ManualEventFields: React.FC<{
 
         {plan.mode === "amount" && (
           <div className="grid grid-cols-2 gap-2">
-            <Field label="Trade date">
-              <Input
-                required
-                type="date"
-                value={mForm.trade_date}
-                onChange={(e) => setMForm({ ...mForm, trade_date: e.target.value })}
-              />
-            </Field>
+            {tradeDate}
             <Field label={plan.amountLabel}>
               <Input
                 required={plan.amountRequired}
@@ -371,6 +378,66 @@ export const ManualEventFields: React.FC<{
               />
             </Field>
           </div>
+        )}
+
+        {canRepeatMonthly(mForm.kind, mForm.event_type) && (
+          <>
+            <Field label="Repeat every month until" optional>
+              <Input
+                type="date"
+                min={mForm.trade_date}
+                max={todayIst()}
+                value={mForm.repeat_until}
+                onChange={(e) =>
+                  setMForm({ ...mForm, repeat_until: e.target.value })
+                }
+              />
+            </Field>
+            {takenDates.some((day) => day !== mForm.trade_date) && (
+              <p role="status" className="text-xs text-ink-muted">
+                Left out because they are already entered:{" "}
+                {takenDates.filter((day) => day !== mForm.trade_date).map((day) => formatDayMonth(day)).join(", ")}.
+              </p>
+            )}
+            {mForm.repeat_until && mForm.skipped_months.length > 0 && (
+              <Button
+                variant="link"
+                size="sm"
+                onClick={() => setMForm({ ...mForm, skipped_months: [] })}
+              >
+                Put back the {mForm.skipped_months.length} you left out
+              </Button>
+            )}
+            {repeatDates.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-xs text-ink-muted">
+                  Also added on these dates. Press one to leave it out.
+                </p>
+                <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
+                  {repeatDates.map((day) => (
+                    <Button
+                      key={day}
+                      size="sm"
+                      iconEnd={<X />}
+                      aria-label={`Leave out ${formatDayMonth(day)}`}
+                      onClick={() =>
+                        setMForm({ ...mForm, skipped_months: [...mForm.skipped_months, monthOf(day)] })
+                      }
+                    >
+                      {formatDayMonth(day)}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {takenDates.includes(mForm.trade_date) && (
+          <p role="status" className="text-xs text-warning">
+            This account already has an entry of this type on {formatDayMonth(mForm.trade_date)}.
+            Saving adds another.
+          </p>
         )}
 
         {plan.showComputedTotal && !mForm.amount && computedAmount !== null && (

@@ -171,7 +171,7 @@ test("Tab reaches every control in the holding panel with an unknown cost", asyn
   await expect(panel).toBeVisible();
   await expect(panel.getByRole("button", { name: "Record transaction for this holding" })).toBeVisible();
   const sel =
-    'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+    'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"]):not([disabled])';
   const count = await panel.locator(sel).evaluateAll((els) => {
     const visible = (el: Element) => {
       if (el.closest(".sr-only")) return false;
