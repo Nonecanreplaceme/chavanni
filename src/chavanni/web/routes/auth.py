@@ -194,11 +194,16 @@ def auth_sign_in_link(
     )
     if sess is None:
         reserve_attempt(request, AuthRateLimits.START_SIGNIN)
+        command = {
+            "docker": "docker compose exec web chavanni auth create-session",
+            "source": "uv run chavanni auth create-session",
+            "app": "chavanni auth create-session",
+        }[install_kind()]
         raise HTTPException(
             status_code=403,
             detail=(
-                "This sign-in link has expired or was already used. Run the command again for a "
-                "new one."
+                "This sign-in link has expired or was already used. For a new one, run "
+                f"`{command}` on the computer that runs Chavanni."
             ),
         )
     set_session_cookie(response, cfg, sess)

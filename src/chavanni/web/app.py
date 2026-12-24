@@ -259,7 +259,6 @@ def create_app(
             lambda: config_holder.current,
             poll_seconds=scheduler_poll_seconds,
             shutdown_timeout=job_shutdown_timeout,
-            emit_stdout=False,
         )
 
     @contextlib.asynccontextmanager

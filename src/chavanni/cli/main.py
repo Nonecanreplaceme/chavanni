@@ -107,8 +107,8 @@ from chavanni.web.runtime_state import (
     RuntimeRecord,
     WebProcessLock,
     detect_live_cross_host_owner,
-    probe_local_health,
     read_runtime_record,
+    record_is_live,
     remove_runtime_record,
     remove_stale_runtime_record,
     runtime_record_path,
@@ -148,6 +148,17 @@ def _positive_fd(value: str) -> int:
     return fd
 
 
+def _host_folder_setting(path: str) -> str | None:
+    """The docker-compose.yml setting for the folder on the host that holds this path."""
+    for folder, setting in (
+        (os.environ.get("CHAVANNI_DATA_DIR"), "CHAVANNI_HOST_DATA_DIR"),
+        (os.environ.get("CHAVANNI_CONFIG_DIR"), "CHAVANNI_HOST_CONFIG_DIR"),
+    ):
+        if folder and Path(path).is_relative_to(folder):
+            return setting
+    return None
+
+
 def main(argv: list[str] | None = None) -> None:
     try:
         _main(argv)
@@ -155,10 +166,11 @@ def main(argv: list[str] | None = None) -> None:
         if not exc.filename or exc.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
             raise
         msg = plain_error(exc)
-        if is_in_docker() and exc.errno != errno.EROFS:
+        setting = _host_folder_setting(os.fspath(exc.filename))
+        if setting and is_in_docker() and exc.errno != errno.EROFS:
             msg += (
-                f" Chavanni runs as user {os.getuid()} in this container, and the folder is "
-                "CHAVANNI_HOST_DATA_DIR or CHAVANNI_HOST_CONFIG_DIR on the host. In .env, set "
+                f" It is the {setting} folder of your computer, and Chavanni runs as user "
+                f"{os.getuid()} in this container. In .env, set "
                 "CHAVANNI_UID and CHAVANNI_GID to what `id -u` and `id -g` print there (both 0 for "
                 "rootless Docker), then run `docker compose up -d`."
             )
@@ -937,7 +949,7 @@ def _app_url(cfg: Config, host: str, port: int) -> str:
 
 def _print_sign_in_link(cfg: Config, conn: sqlite3.Connection) -> None:
     record = read_runtime_record(cfg)
-    if record is not None and not probe_local_health(record.port):
+    if record is not None and not record_is_live(record):
         record = None  # left behind by a server that was killed
     if record is not None and record.mode == "start":
         url = f"http://{LOCAL_START_HOST}:{record.port}"
@@ -1407,7 +1419,7 @@ def _run_command(
         logging.config.dictConfig(
             uvicorn_log_config(log_file=log_file, log_file_max_bytes=512 * 1024)
         )
-        run_scheduler_loop(cfg, poll_seconds=args.poll_seconds, emit_stdout=False)
+        run_scheduler_loop(cfg, poll_seconds=args.poll_seconds)
         return
 
     if args.command == "import":

@@ -183,6 +183,13 @@ def redeem_start_signin_code(
     now_iso = datetime.now(UTC).isoformat()
     handoff_file: str | None = None
     sess: SessionInfo | None = None
+    # Anyone can send a code, so a wrong one must not hold up the ledger's writers.
+    known = conn.execute(
+        "SELECT 1 FROM start_signin_codes WHERE code_hash = ? AND instance_id = ?",
+        (code_hash, instance_id),
+    ).fetchone()
+    if known is None:
+        return None
     with write_tx(conn):
         conn.execute("DELETE FROM start_signin_codes WHERE expires_at <= ?", (now_iso,))
         row = conn.execute(

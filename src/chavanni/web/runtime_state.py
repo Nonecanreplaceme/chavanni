@@ -300,6 +300,11 @@ def detect_live_cross_host_owner(cfg: Config, record: RuntimeRecord) -> bool:
     """
     if record.hostname == socket.gethostname():
         return False
+    return record_is_live(record)
+
+
+def record_is_live(record: RuntimeRecord) -> bool:
+    """Whether the server wrote its record lately or answers on this computer."""
     try:
         updated = datetime.fromisoformat(record.updated_at)
         if updated.tzinfo is None:

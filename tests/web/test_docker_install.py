@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -31,6 +31,7 @@ from chavanni.web.auth import (
     issue_start_signin_code,
     session_cookie_name,
 )
+from chavanni.web.runtime_state import RuntimeRecord, write_runtime_record
 
 BASE = "https://localhost"
 
@@ -141,6 +142,52 @@ def test_sign_in_link_expires_and_is_not_the_desktop_app_code(cfg: Config) -> No
         assert _redeem(client, other) == 403
 
 
+@pytest.mark.parametrize(
+    ("mode", "host", "port", "seconds_ago", "expected"),
+    [
+        ("web", "100.64.0.7", 9000, 5, "http://100.64.0.7:9000"),
+        ("start", "127.0.0.1", 8770, 5, "http://chavanni.localhost:8770"),
+        ("start", "127.0.0.1", 1, 3600, "http://localhost:8765"),  # killed an hour ago
+    ],
+)
+def test_sign_in_link_uses_the_running_server(
+    cfg: Config,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+    host: str,
+    port: int,
+    seconds_ago: int,
+    expected: str,
+) -> None:
+    seen = (datetime.now(UTC) - timedelta(seconds=seconds_ago)).isoformat()
+    write_runtime_record(
+        cfg,
+        RuntimeRecord(
+            mode=mode, status="ready", pid=1, host=host, port=port, hostname="made-up-host",
+            started_at=seen, updated_at=seen, instance_id="made-up",
+        ),
+    )
+    cli_main(["auth", "create-session"])
+    out = capsys.readouterr()
+    assert out.out.strip().splitlines()[-1].startswith(f"{expected}/#sign-in=")
+    assert ("isn't running" in out.err) is (seconds_ago > 60)
+
+
+def test_wrong_codes_and_other_sites_do_not_stop_the_owner(cfg: Config) -> None:
+    conn = connect_rw(cfg.db_path)
+    try:
+        code = issue_start_signin_code(conn, SIGNIN_LINK_INSTANCE)
+    finally:
+        conn.close()
+    with TestClient(create_app(cfg), base_url=BASE) as client:
+        assert {_redeem(client, f"chvs_guess{n}") for n in range(8)} == {403, 429}
+        other_site = client.post(
+            "/api/auth/sign-in-link", json={"code": code}, headers={"Origin": "https://evil.test"}
+        )
+        assert other_site.status_code == 403
+        assert _redeem(client, code) == 200
+
+
 def test_create_session_id_still_works_for_scripts(
     cfg: Config, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -195,7 +242,7 @@ def test_diagnostics_show_a_separate_scheduler(
 
         stop = threading.Event()
         stop.set()
-        run_scheduler_loop(config, stop_event=stop, emit_stdout=bool(kwargs["emit_stdout"]))
+        run_scheduler_loop(config, stop_event=stop, poll_seconds=float(str(kwargs["poll_seconds"])))
         logging.getLogger("chavanni.feeds").warning("Statement of ABCDE1234F could not be read")
 
     monkeypatch.setattr("chavanni.cli.main.run_scheduler_loop", one_line)
