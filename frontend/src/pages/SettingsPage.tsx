@@ -163,6 +163,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [copyFailedKey, setCopyFailedKey] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  // Both stick in the same place, so an error replaces the last success.
+  useEffect(() => {
+    if (errMsg) setStatusMsg(null);
+  }, [errMsg]);
 
   // Confirmations
   const [confirmRevokeId, setConfirmRevokeId] = useState<number | null>(null);

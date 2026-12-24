@@ -197,6 +197,7 @@ export const InboxReviewTab: React.FC<{
       } catch (err) {
         if (detailReqSeqRef.current !== reqId) return;
         const msg = err instanceof Error ? err.message : "Failed to load item preview.";
+        setDone(null);
         if (isPasswordRequiredError(err)) {
           setPasswordRequired(true);
           setPreview(null);
@@ -229,7 +230,7 @@ export const InboxReviewTab: React.FC<{
   };
 
   const selectItem = (id: number) => {
-    if (detail?.id === id) {
+    if (selectedId === id && detail?.id === id) {
       showDetail();
       return;
     }
@@ -277,6 +278,7 @@ export const InboxReviewTab: React.FC<{
     } catch (err) {
       if (detailReqSeqRef.current !== reqId) return;
       const msg = err instanceof Error ? err.message : "Failed to refresh preview.";
+      setDone(null);
       if (isPasswordRequiredError(err)) {
         setPasswordRequired(true);
       }

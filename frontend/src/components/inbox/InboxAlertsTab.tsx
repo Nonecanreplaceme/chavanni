@@ -245,6 +245,7 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
   ) => {
     setBusyAlertId(alertId);
     setError(null);
+    setStatusMessage(null);
     try {
       await apiJson<AlertDto>(`/api/alerts/${alertId}/${path}`, {
         method: "POST",
@@ -339,6 +340,7 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
   const handleTestWebhook = async () => {
     setWebhookTesting(true);
     setError(null);
+    setStatusMessage(null);
     setTestResult(null);
     try {
       const res = await apiJson<WebhookTestResponse>("/api/alerts/webhook/test", {
