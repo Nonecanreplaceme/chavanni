@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+from chavanni.core.analytics.overview import compute_overview
 from chavanni.core.analytics.returns import (
     _portfolio_values_on_dates,
     _sample_dates,
@@ -114,3 +115,75 @@ def test_ledger_cache_reuses_and_invalidates_on_commit(tmp_path: Path) -> None:
         assert any(p.label == "Renamed" for p in b.pans.values())
     finally:
         cache.close()
+
+
+class _CountedRows(list):
+    """Ledger rows that count how often all of them are read."""
+
+    reads = 0
+
+    def __iter__(self):
+        self.reads += 1
+        return super().__iter__()
+
+
+def test_summary_reads_the_ledger_as_often_for_many_holdings_as_for_few(tmp_path: Path) -> None:
+    """One read of all rows per holding made Summary take minutes with a large ledger (#279)."""
+    today = today_ist()
+
+    def reads(holdings: int) -> int:
+        cfg = Config.load(
+            data_dir=tmp_path / f"data{holdings}", config_dir=tmp_path / f"cfg{holdings}"
+        )
+        cfg.ensure_dirs()
+        migrate(cfg.db_path)
+        conn = connect_rw(cfg.db_path)
+        now = datetime.now(UTC).isoformat()
+        with write_tx(conn):
+            conn.execute(
+                "INSERT INTO pans (pan, label, is_primary, created_at) "
+                "VALUES ('ABCDE1234F', 'Me', 1, ?)",
+                (now,),
+            )
+            account = conn.execute(
+                "INSERT INTO accounts (kind, institution, external_id, owner_pan, created_at) "
+                "VALUES ('demat', 'Test Broker', 'D1', 'ABCDE1234F', ?)",
+                (now,),
+            ).lastrowid
+            for n in range(holdings):
+                share = conn.execute(
+                    "INSERT INTO instruments (kind, isin, ticker, exchange, name) "
+                    "VALUES ('equity', ?, ?, 'NSE', ?)",
+                    (f"INE{n:06d}010", f"TST{n}", f"Test {n} Ltd"),
+                ).lastrowid
+                conn.execute(
+                    "INSERT INTO prices (instrument_id, as_of, source, price) "
+                    "VALUES (?, ?, 'nse_bhavcopy', '100')",
+                    (share, (today - timedelta(days=1)).isoformat()),
+                )
+                for side, days_ago, units in (("BUY", 700, 10), ("SELL", 2, 4)):
+                    conn.execute(
+                        "INSERT INTO ledger_events (event_type, account_id, instrument_id, "
+                        "trade_date, quantity, price, amount, source_kind, dedup_key, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, '100', ?, 'manual', ?, ?)",
+                        (
+                            side,
+                            account,
+                            share,
+                            (today - timedelta(days=days_ago)).isoformat(),
+                            str(units if side == "BUY" else -units),
+                            str(units * 100),
+                            f"{side}-{n}",
+                            now,
+                        ),
+                    )
+        ledger = load_ledger(conn)
+        rows = ledger.events = _CountedRows(ledger.events)
+        data = compute_overview(
+            ledger, conn, cfg, pan=None, bucket="all", period="ALL", today=today
+        )
+        conn.close()
+        assert data.net_worth == Decimal(600 * holdings)
+        return rows.reads
+
+    assert reads(24) == reads(3)

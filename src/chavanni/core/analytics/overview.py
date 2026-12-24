@@ -312,6 +312,7 @@ def compute_overview(
 
     staleness = effective_staleness_days(conn, cfg)
     reconcile_rows_ov = compute_reconcile(ledger, pan=pan or None, bucket=bucket)
+    ov_left_out = returns_left_out(ledger, rep, pan=pan or None, bucket=bucket)
     hq_by_inst = {
         h.instrument_id: holding_quality(
             ledger,
@@ -322,6 +323,7 @@ def compute_overview(
             bucket=bucket,
             pan_id=_pan_id_for(ledger, pan) or _owner_pan_id(ledger, h.owner_pans),
             staleness_days=staleness,
+            left_out=ov_left_out,
         )
         for h in holdings_list
     }
@@ -358,7 +360,6 @@ def compute_overview(
         empty=is_empty_ov,
         pan_id=ov_pid,
     )
-    ov_left_out = returns_left_out(ledger, rep, pan=pan or None, bucket=bucket)
     xirr_quality = returns_quality(
         ov_left_out,
         holdings_list,
