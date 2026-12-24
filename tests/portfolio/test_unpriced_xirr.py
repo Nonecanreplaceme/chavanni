@@ -169,7 +169,7 @@ def test_unpriced_holding_is_left_out_of_xirr_and_twr_with_reason_and_count(tmp_
             "net_worth_quality",
         ):
             assert mcp_ov[key] == ov[key], key
-        mcp_h = {h["isin"]: h for h in _mcp(cfg, "get_holdings", {"pan": PAN})}
+        mcp_h = {h["isin"]: h for h in _mcp(cfg, "get_holdings", {"pan": PAN})["rows"]}
         for isin in (TCS, INFY):
             assert mcp_h[isin]["xirr_left_out_reasons"] == hs[isin]["xirr_left_out_reasons"]
             assert mcp_h[isin]["xirr_note"] == hs[isin]["xirr_note"]

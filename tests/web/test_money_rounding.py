@@ -44,7 +44,7 @@ def test_money_rounds_through_to_paisa_on_web_and_mcp(tmp_path: Path) -> None:
         assert detail["holding"]["unrealized_gain"] == "5076.01"
 
         mcp = create_mcp_server(world.cfg)
-        mh = _payload(asyncio.run(mcp.call_tool("get_holdings", {"pan": PAN_A})))
+        mh = _payload(asyncio.run(mcp.call_tool("get_holdings", {"pan": PAN_A})))["rows"]
         if isinstance(mh, dict) and "holdings" in mh:
             mh = mh["holdings"]
         assert mh[0]["market_value"] == "15076.01"

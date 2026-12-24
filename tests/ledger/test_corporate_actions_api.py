@@ -643,7 +643,7 @@ def test_mcp_and_overview_see_the_whole_bonus_shares(world: World) -> None:
     with world.client() as client:
         client.post("/api/corporate-actions", json=_body(inst, ratio_den="2"), headers=ORIGIN)
     res = asyncio.run(create_mcp_server(world.cfg).call_tool("get_lots", {}))
-    lots = res.structured_content.get("result", res.structured_content)
+    lots = res.structured_content["rows"]
     assert sorted(Decimal(lot["remaining_units"]) for lot in lots) == [Decimal(7), Decimal(15)]
 
 

@@ -280,7 +280,7 @@ def test_limited_token_cannot_reach_another_pans_instruments(env, tool: str) -> 
         assert err, text
         assert text == missing_text, (text, missing_text)
         _err_b, _t, payload_b = _call(client, env["b"], tool, {"instrument_id": inst})
-        owner_saw_some = owner_saw_some or bool(payload_b)
+        owner_saw_some = owner_saw_some or bool(payload_b["rows"])
     assert owner_saw_some, "the owner's own token should see them (test would prove nothing otherwise)"
 
 
@@ -288,8 +288,9 @@ def test_get_holdings_and_look_through_of_limited_token_exclude_other_holdings(e
     conn, client = env["conn"], env["client"]
     _, _, holdings = _call(client, env["a"], "get_holdings")
     only_b = set(_b_only_instruments(conn))
-    assert only_b.isdisjoint({h["instrument_id"] for h in holdings})
-    for h in holdings:
+    assert only_b.isdisjoint({h["instrument_id"] for h in holdings["rows"]})
+    assert holdings["rows"]
+    for h in holdings["rows"]:
         assert h["owner_pans"] == ["******" + PAN_A[-4:]]
 
 

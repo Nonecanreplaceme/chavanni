@@ -10,6 +10,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - **Original statements:** choose not to keep imported statement files, and delete the ones already saved.
 
 ### Changed
+- **For apps that use REST or MCP:** `holdings`, `lots` and `events` now return `rows`, `total_count` and `truncated` instead of a plain list, so an app can tell when there is more. REST refuses misspelt names and wrong corporate-action filters instead of ignoring them, and its errors are always one `detail` text. An app written for 0.5.0 that reads these lists needs a small change.
 - Making and restoring encrypted full backups needs much less memory.
 
 ### Fixed
@@ -27,6 +28,8 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - Portfolio TWR and XIRR say "Estimated" when a value you entered by hand isn't from near the dates they need.
 - **Look-through** leaves out bonds that a broker lists as shares, as the page says.
 - **MF Monthly Holdings (Look-through)** reads a fund's newest list of holdings when the fund house has printed the fund's name differently over the years. Such a fund could keep a list that was months or years old, and **Data Health** said "Disclosure too old" after every sync. It also tells apart funds whose names differ only in a word such as Quarterly or Annual. By [Sharath Patali](https://github.com/patali) (#286). It also finds the newest list when the feed puts a code before the name, as it now does for Groww's funds (#290). A dividend option named "Income Distribution cum capital withdrawal" instead of IDCW now gets its fund's holdings too (#293).
+- An AI app connected over MCP can no longer send something to your real Inbox while you are looking at sample data.
+- `chavanni export-openapi` describes the token, the errors and the file upload, so an app can be written from it.
 - Buttons, tabs and switches show the hand cursor in every theme, by [Karan Sharma](https://github.com/mr-karan) (#295).
 
 ## [0.5.0] - 2026-12-24

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field, StrictBool
+from pydantic import BaseModel, BeforeValidator, Field, StrictBool, model_validator
 
 from chavanni.core.settings import MCP_TOKEN_MAX_DAYS
 
@@ -3198,28 +3198,53 @@ class ExtSubmissionReceiptDto(BaseModel):
     deduplicated: bool = False
 
 
-class ExtSubmitStatementRequest(BaseModel):
+_RETRY_KEY_TEXT = "Send the same key when you repeat a request, so that it isn't queued twice."
+
+
+class ExtError(BaseModel):
+    """Every refusal of `/api/ext/*` has this shape."""
+
+    detail: str = Field(description="What was wrong, in words.")
+
+
+class _ExtRequest(BaseModel):
+    """A body in which a misspelt name is refused, so that it can't be ignored without a word."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_unknown_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            unknown = sorted(str(k) for k in set(data) - set(cls.model_fields))
+            if unknown:
+                raise ValueError(
+                    f"Unknown field(s): {', '.join(unknown)}. "
+                    f"Valid fields: {', '.join(cls.model_fields)}."
+                )
+        return data
+
+
+class ExtSubmitStatementRequest(_ExtRequest):
     statement: dict[str, Any]
-    retry_key: str | None = None
-    title: str | None = None
+    retry_key: str | None = Field(default=None, description=_RETRY_KEY_TEXT)
+    title: str | None = Field(default=None, description="Shown to the owner in the Inbox.")
 
 
-class ExtProposeCorporateActionRequest(BaseModel):
+class ExtProposeCorporateActionRequest(_ExtRequest):
     operations: list[dict[str, Any]]
     evidence: dict[str, Any] | list[dict[str, Any]] | None = None
     choices: list[dict[str, Any]] | None = None
-    retry_key: str | None = None
-    title: str | None = None
+    retry_key: str | None = Field(default=None, description=_RETRY_KEY_TEXT)
+    title: str | None = Field(default=None, description="Shown to the owner in the Inbox.")
 
 
-class ExtProposeTransactionChangesRequest(BaseModel):
+class ExtProposeTransactionChangesRequest(_ExtRequest):
     changes: list[dict[str, Any]]
     evidence: dict[str, Any] | list[dict[str, Any]] | None = None
-    retry_key: str | None = None
-    title: str | None = None
+    retry_key: str | None = Field(default=None, description=_RETRY_KEY_TEXT)
+    title: str | None = Field(default=None, description="Shown to the owner in the Inbox.")
 
 
-class ExtAppRunRequest(BaseModel):
+class ExtAppRunRequest(_ExtRequest):
     app_name: str = ""
     app_version: str = ""
     coverage: str = ""

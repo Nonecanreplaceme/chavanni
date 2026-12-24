@@ -31,7 +31,7 @@ const PRESET_OPTIONS: Array<{
     label: "Submit only",
     permissionsLabel: "submit",
     description:
-      "Can submit statement-v1 payloads to Inbox for your approval. Cannot read your portfolio.",
+      "Can send statements to the Inbox for your approval. Cannot read your portfolio.",
   },
   {
     id: "ai_agent",
@@ -334,7 +334,7 @@ export const SettingsMcpTab: React.FC<{
 
           <fieldset className="text-sm" disabled={sampleMode}>
             <legend className="text-ink-muted mb-1">
-              Which PANs can this token read?{" "}
+              Which PANs is this token for?{" "}
               {tokenPanIds.length === 0 ? (
                 <span className="text-ink">All PANs</span>
               ) : (
@@ -359,8 +359,8 @@ export const SettingsMcpTab: React.FC<{
               ))}
             </div>
             <p className="mt-1 text-ink-muted">
-              Leave all unticked to allow every PAN. A limited token cannot see, or ask for, any
-              other PAN in any tool.
+              Leave all unticked to allow every PAN. A limited token cannot see, ask for or send
+              anything about any other PAN.
             </p>
           </fieldset>
         </form>
@@ -411,7 +411,7 @@ export const SettingsMcpTab: React.FC<{
                 : "Never expires."}{" "}
               {createdToken.allowed_pans
                 ? `Limited to ${createdToken.allowed_pans.map((p) => maskPanText(p.label)).join(", ")}.`
-                : "Can read all PANs."}
+                : "For all PANs."}
             </div>
           </div>
         )}

@@ -266,12 +266,12 @@ def test_mcp_enhancements_pan_resolution_family_tax_and_filters(tmp_path: Path) 
     assert lt["base_description"] and lt["coverage_description"]
 
     # 5. Enriched holdings & lots (with tax_term, days_to_ltcg, market_value)
-    holdings = _tool_payload(asyncio.run(mcp.call_tool("get_holdings", {"bucket": "stocks"})))
+    holdings = _tool_payload(asyncio.run(mcp.call_tool("get_holdings", {"bucket": "stocks"})))["rows"]
     assert len(holdings) >= 1
     assert all("sector" in h and "unrealized_gain" in h and "owner_pans" in h for h in holdings)
     assert all(all(p.startswith("******") for p in h["owner_pans"]) for h in holdings)
 
-    lots = _tool_payload(asyncio.run(mcp.call_tool("get_lots", {"bucket": "mutual_funds"})))
+    lots = _tool_payload(asyncio.run(mcp.call_tool("get_lots", {"bucket": "mutual_funds"})))["rows"]
     assert len(lots) >= 1
     first_lot = lots[0]
     assert {"owner_pan", "account_label", "tax_term", "tax_section", "days_to_ltcg", "market_value", "unrealized_gain"}.issubset(
@@ -280,13 +280,13 @@ def test_mcp_enhancements_pan_resolution_family_tax_and_filters(tmp_path: Path) 
     assert first_lot["owner_pan"] in ("******234F", "******678K")
 
     # 6. list_events filtering, offset pagination, and date validation
-    divs = _tool_payload(asyncio.run(mcp.call_tool("list_events", {"event_type": "DIVIDEND", "limit": 10})))
+    divs = _tool_payload(asyncio.run(mcp.call_tool("list_events", {"event_type": "DIVIDEND", "limit": 10})))["rows"]
     assert len(divs) >= 5 and all(e["event_type"] == "DIVIDEND" for e in divs)
     assert all("fees" in e and e["owner_pan"] in ("******234F", "******678K") for e in divs)
 
     divs_page2 = _tool_payload(
         asyncio.run(mcp.call_tool("list_events", {"event_type": "DIVIDEND", "limit": 2, "offset": 2}))
-    )
+    )["rows"]
     assert [e["id"] for e in divs_page2] == [e["id"] for e in divs[2:4]]
 
     target_inst = divs[0]["instrument_id"]
@@ -303,7 +303,7 @@ def test_mcp_enhancements_pan_resolution_family_tax_and_filters(tmp_path: Path) 
                 },
             )
         )
-    )
+    )["rows"]
     assert len(filtered) >= 1 and all(e["instrument_id"] == target_inst for e in filtered)
 
     with pytest.raises(ToolError, match="Invalid ISO date"):

@@ -139,7 +139,7 @@ def test_summary_fd_counts_toward_value_and_stays_out_of_cost_and_return_measure
 
     payload = asyncio.run(create_mcp_server(cfg).call_tool("get_holdings", {}))
     assert not payload.is_error
-    holdings = payload.structured_content["result"]
+    holdings = payload.structured_content["rows"]
     mcp_fd = next(row for row in holdings if row["name"] == "Sample FD")
     assert mcp_fd["fd_tracking"] == "summary"
     assert mcp_fd["fd_as_of"] == mcp_fd["fd_opening_date"] == day.isoformat()

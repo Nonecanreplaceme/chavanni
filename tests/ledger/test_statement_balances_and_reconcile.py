@@ -1544,7 +1544,7 @@ def test_partial_statement_balance_shows_added_units_and_note_in_api_and_mcp(tmp
         res = await create_mcp_server(cfg).call_tool("list_events", {"limit": 100})
         sc = getattr(res, "structured_content", None)
         assert isinstance(sc, dict)
-        return sc.get("result", sc)
+        return sc["rows"]
 
     mcp_events = asyncio.run(call_tool())
     mcp_ev = next(e for e in mcp_events if e["id"] == ev.id)
@@ -1806,16 +1806,16 @@ def test_bonus_stripping_reason_and_statement_note_appear_once_on_web_and_mcp(tm
         assert isinstance(sc, dict)
         return sc.get("result", sc)
 
-    mcp_holdings = asyncio.run(call_tool("get_holdings", {"pan": PAN}))
+    mcp_holdings = asyncio.run(call_tool("get_holdings", {"pan": PAN}))["rows"]
     check_item(next(h for h in mcp_holdings if h["isin"] == HDFC), "bonus_stripping")
-    mcp_lots = asyncio.run(call_tool("get_lots", {"pan": PAN}))
+    mcp_lots = asyncio.run(call_tool("get_lots", {"pan": PAN}))["rows"]
     bonus_lots = [
         lot for lot in mcp_lots if Decimal(lot["bonus_stripping_adjustment"]) > 0
     ]
     assert bonus_lots
     for lot in bonus_lots:
         check_item(lot, "bonus_stripping")
-    check_events(asyncio.run(call_tool("list_events", {"pan": PAN, "limit": 1000})))
+    check_events(asyncio.run(call_tool("list_events", {"pan": PAN, "limit": 1000}))["rows"])
     mcp_gains = asyncio.run(call_tool("get_realized_gains", {"pan": PAN, "fy": "2025-26", "include_rows": True}))
     assert len(mcp_gains["rows"]) == 1
     check_item(mcp_gains["rows"][0], "bonus_stripping")

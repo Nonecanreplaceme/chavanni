@@ -301,9 +301,9 @@ def test_tier_i_and_tier_ii_accounts_contributions_valuation_allocation_and_priv
         headers=ORIGIN,
     )
     assert err.status_code == 400 and "12345" not in err.text
-    mcp_holdings = _mcp(cfg, "get_holdings")
+    mcp_holdings = _mcp(cfg, "get_holdings")["rows"]
     mcp_pans = _mcp(cfg, "list_pans")
-    mcp_events = _mcp(cfg, "list_events")
+    mcp_events = _mcp(cfg, "list_events")["rows"]
     for payload in (mcp_holdings, mcp_pans, mcp_events):
         assert PRAN not in json.dumps(payload)
     assert any(h.get("nps_details", {}).get("locked") for h in mcp_holdings if h["kind"] == "nps")
@@ -322,7 +322,7 @@ def test_nps_lots_show_tax_not_supported_not_a_term(tmp_path: Path) -> None:
     assert nps_lot["term_status"] is None
     assert nps_lot["rule_note"] == NPS_TAX_NOTE
     assert "******0041" in nps_lot["account_label"]
-    mcp_lots = _mcp(cfg, "get_lots")
+    mcp_lots = _mcp(cfg, "get_lots")["rows"]
     assert any(row["kind"] == "nps" and row["rule_note"] == NPS_TAX_NOTE for row in mcp_lots)
 
 

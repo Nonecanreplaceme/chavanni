@@ -530,3 +530,128 @@ def test_restricted_token_job_status_scrubs_backup_and_alert_details(tmp_path: P
             assert json.dumps(mcp_jobs) == json.dumps(r_rest.json())
     finally:
         conn.close()
+
+
+def _hdr(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_ext_pages_join_up_and_say_when_more_follows(tmp_path: Path) -> None:
+    env = _seed_two_pan_env(tmp_path)
+    try:
+        with TestClient(env["app"]) as client:
+            for path in ("holdings", "lots", "events"):
+                url = f"/api/ext/{path}"
+                whole = client.get(url, params={"limit": 500}, headers=_hdr(env["tok_all"])).json()
+                total = whole["total_count"]
+                assert total == len(whole["rows"]) > 1 and whole["truncated"] is False
+                size = (total + 1) // 2
+                pages = [
+                    client.get(
+                        url, params={"limit": size, "offset": start}, headers=_hdr(env["tok_all"])
+                    ).json()
+                    for start in (0, size)
+                ]
+                assert [p["truncated"] for p in pages] == [True, False], path
+                assert pages[0]["rows"] + pages[1]["rows"] == whole["rows"], path
+    finally:
+        env["conn"].close()
+
+
+@pytest.mark.parametrize(
+    ("query", "named"),
+    [
+        ("corporate-action-feed?from_date=garbage", "from_date"),
+        ("corporate-action-feed?to_date=zzz", "to_date"),
+        ("corporate-action-feed?category=NOPE", "split_and_bonus"),
+        ("corporate-action-feed?isin=XYZ", "ISIN"),
+        ("overview?panid=x", "pan_id"),
+        ("pans?limit=1", "limit"),
+        ("lots?limit=9999", "limit"),
+    ],
+)
+def test_ext_refuses_what_it_cannot_honour_and_says_what_is_valid(
+    tmp_path: Path, query: str, named: str
+) -> None:
+    env = _seed_two_pan_env(tmp_path)
+    try:
+        with TestClient(env["app"]) as client:
+            resp = client.get(f"/api/ext/{query}", headers=_hdr(env["tok_all"]))
+            assert resp.status_code == 400, resp.text
+            assert named in resp.json()["detail"]
+    finally:
+        env["conn"].close()
+
+
+def test_ext_body_with_a_misspelt_field_is_refused_without_repeating_values(tmp_path: Path) -> None:
+    env = _seed_two_pan_env(tmp_path)
+    try:
+        with TestClient(env["app"]) as client:
+            for body in (
+                {"changes": [], "retryKey": PAN_A},
+                {"changes": PAN_A},
+            ):
+                resp = client.post(
+                    "/api/ext/propose/transaction-changes", json=body, headers=_hdr(env["tok_ai"])
+                )
+                assert resp.status_code == 400
+                assert isinstance(resp.json()["detail"], str) and PAN_A not in resp.text
+            # An empty list is refused under the name the app sent, not an internal one.
+            empty = client.post(
+                "/api/ext/propose/transaction-changes",
+                json={"changes": []},
+                headers=_hdr(env["tok_ai"]),
+            )
+            assert empty.json()["detail"].startswith("changes ")
+    finally:
+        env["conn"].close()
+
+
+def test_mcp_write_over_http_is_refused_while_sample_data_is_open(tmp_path: Path) -> None:
+    env = _seed_two_pan_env(tmp_path)
+    cfg, conn = env["cfg"], env["conn"]
+    try:
+        with TestClient(env["app"]) as client:
+            schema = client.get("/api/ext/statement-schema", headers=_hdr(env["tok_ai"])).json()
+            client.cookies.set(session_cookie_name(cfg), env["sess"].session_id)
+            assert client.post("/api/sample-data/enter", headers=ORIGIN).status_code == 200
+            client.cookies.clear()
+            resp = client.post(
+                "/mcp/",
+                headers={**_hdr(env["tok_ai"]), "Accept": "application/json, text/event-stream"},
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "submit_statement",
+                        "arguments": {"statement": schema["examples"][0]},
+                    },
+                },
+            )
+            result = resp.json()["result"]
+            assert result.get("isError") and "Sample Data" in result["content"][0]["text"]
+            assert conn.execute("SELECT count(*) FROM review_items").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_openapi_export_is_enough_to_write_an_app(tmp_path: Path) -> None:
+    env = _seed_two_pan_env(tmp_path)
+    try:
+        schema = env["app"].openapi()
+    finally:
+        env["conn"].close()
+    ops = {
+        (path, method): op
+        for path, item in schema["paths"].items()
+        if path.startswith("/api/ext/")
+        for method, op in item.items()
+    }
+    for key, op in ops.items():
+        assert op["security"] and op["description"], key
+        assert {"400", "401", "403", "default"} <= set(op["responses"]), key
+        # `/api/ext` answers 400 where the rest of the app answers 422.
+        assert "422" not in op["responses"], key
+    form = ops[("/api/ext/submit/file", "post")]["requestBody"]["content"]["multipart/form-data"]
+    assert form["schema"]["properties"]["file"]["format"] == "binary"
