@@ -259,7 +259,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   return (
     <div
-      className="min-h-screen flex bg-[var(--cv-surface)] text-[var(--cv-ink)]"
+      className="min-h-screen flex bg-surface text-ink"
       style={{ "--cv-top-bar": sampleMode ? "88px" : "53px" } as React.CSSProperties}
     >
       {/* Desktop & Tablet Left Rail: contents spine at xl, 60px at md */}

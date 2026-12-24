@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
 import { HoldingEventEditForm } from "./HoldingEventEditForm";
@@ -190,7 +191,7 @@ describe("HoldingEventEditForm field plan and event types (#233)", () => {
     expect(customVal.onEditEvent.mock.calls[0][1]).not.toHaveProperty("fees");
   });
 
-  it("keeps legacy currentType in fixed_deposit dropdown even after switching draft type away", () => {
+  it("keeps legacy currentType in fixed_deposit dropdown even after switching draft type away", async () => {
     const fd = makeProps(
       "fixed_deposit",
       {
@@ -202,9 +203,8 @@ describe("HoldingEventEditForm field plan and event types (#233)", () => {
       { event_type: "CONTRIBUTION" }
     );
     render(<HoldingEventEditForm {...fd.props} />);
-    const options = Array.from(screen.getByLabelText("Event type").querySelectorAll("option")).map(
-      (el) => el.textContent
-    );
+    await userEvent.click(screen.getByLabelText("Event type"));
+    const options = (await screen.findAllByRole("option")).map((o) => o.textContent);
     expect(options).toEqual(["CONTRIBUTION", "INTEREST", "WITHDRAWAL", "VALUATION"]);
   });
 

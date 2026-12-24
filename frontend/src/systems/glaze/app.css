@@ -57,6 +57,9 @@
 }
 
 .glaze {
+  /* Glaze greys any field that holds something disabled, and one disabled option is enough for that. */
+  select:enabled:has(option:disabled) { background-color: var(--paper); color: var(--text-1); }
+
   /* Mono is for what a person copies; figures are the text face with even-width digits. */
   .font-mono-figure { font-family: inherit; }
   .font-mono-code { font-size: max(11px, 1em * var(--mono-scale)); }

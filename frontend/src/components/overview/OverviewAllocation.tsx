@@ -1,4 +1,3 @@
-import { RefreshCw } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ECharts } from "echarts";
 import type { components } from "../../api/schema";
@@ -9,6 +8,7 @@ import { Money } from "../money/Money";
 import { fmtCompactInr, chartSwatches } from "../../lib/overview";
 import { buildSectorBarOption } from "../../lib/overviewCharts";
 import { Button, Card, SegmentedControl } from "../ui";
+import { RefreshCw } from "../ui/icons";
 
 const BREAKDOWN_ITEMS = [
   { value: "cap", label: "Market Cap" },
@@ -115,24 +115,25 @@ export const OverviewAllocation: React.FC<{
       <div
         className={
           compact
-            ? "mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)] px-3 py-2 text-[12px] text-[var(--cv-ink-muted)]"
-            : "my-auto py-8 px-4 flex flex-col items-center justify-center gap-3 text-center text-[12px] text-[var(--cv-ink-muted)]"
+            ? "mb-3 flex flex-wrap items-center justify-between gap-2 rounded-box border border-rule bg-surface px-3 py-2 text-sm text-ink-muted"
+            : "my-auto py-8 px-4 flex flex-col items-center justify-center gap-3 text-center text-sm text-ink-muted"
         }
       >
         <p className={compact ? "leading-snug" : "max-w-sm leading-relaxed"}>
           {capEmptyState.message}
         </p>
         {capEmptyState.showSyncAction && onSyncAll && (
-          <button
-            type="button"
+          <Button
+            size="sm"
+            loading={syncing}
             disabled={syncing || sampleMode}
             title={sampleMode ? "Not available with sample data" : undefined}
             onClick={onSyncAll}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[2px] border border-[var(--cv-rule-strong)] bg-transparent text-[12px] font-semibold text-[var(--cv-ink)] hover:border-[var(--cv-accent)] disabled:opacity-60 transition-colors shrink-0"
+            icon={<RefreshCw />}
+            className="shrink-0"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
-            <span>{syncing ? "Syncing…" : "Sync feeds"}</span>
-          </button>
+            {syncing ? "Syncing…" : "Sync feeds"}
+          </Button>
         )}
       </div>
     );
@@ -344,7 +345,7 @@ export const OverviewAllocation: React.FC<{
                   ) : (
                     <>
                       {capEmptyState?.allUnclassified && renderCapEmptyState(true)}
-                      <div className="overflow-auto max-h-[220px] border border-[var(--cv-rule)] rounded-[2px]" tabIndex={0}>
+                      <div className="overflow-auto max-h-[220px] border border-rule rounded-box" tabIndex={0}>
                         <table className="cv-ledger-table cv-ledger-table-compact">
                           <thead>
                             <tr>

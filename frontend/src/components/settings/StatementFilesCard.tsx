@@ -1,8 +1,8 @@
-import { FileText } from "lucide-react";
 import React, { useState } from "react";
 import type { components } from "../../api/schema";
 import { apiJson } from "../../lib/api";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { Button, Callout, Card, Checkbox, ConfirmDialog } from "../ui";
+import { FileText } from "../ui/icons";
 
 type SettingsSummaryResponse = components["schemas"]["SettingsSummaryResponse"];
 type DeletedFilesResponse = components["schemas"]["DeletedFilesResponse"];
@@ -64,15 +64,15 @@ export const StatementFilesCard: React.FC<StatementFilesCardProps> = ({
     });
 
   return (
-    <div className="cv-card p-5 space-y-3 text-[13px]">
+    <Card className="p-5 space-y-3 text-base">
       <div className="space-y-1">
-        <h2 className="text-[15px] font-semibold flex items-center gap-1.5">
-          <FileText className="w-4 h-4 text-[var(--cv-accent)]" aria-hidden="true" />
+        <h2 className="text-lg font-semibold flex items-center gap-1.5">
+          <FileText className="w-4 h-4 text-accent" aria-hidden="true" />
           <span>Original statements</span>
         </h2>
-        <p className="text-[12px] text-[var(--cv-ink-muted)] leading-relaxed">
+        <p className="text-sm text-ink-muted leading-relaxed">
           The files you import are saved unencrypted under{" "}
-          <span className="font-mono-code text-[var(--cv-ink)] break-all">
+          <span className="font-mono-code text-ink break-all">
             {summary?.imports_path || "imports/"}
           </span>
           , readable only by your user account. {summary ? count : "—"}{" "}
@@ -81,82 +81,56 @@ export const StatementFilesCard: React.FC<StatementFilesCardProps> = ({
           delete them.
         </p>
       </div>
-      <label className="flex items-start gap-2.5">
-        <input
-          type="checkbox"
-          checked={keep}
-          disabled={busy || !summary}
-          onChange={(e) => void changeKeep(e.target.checked)}
-          aria-describedby="keep-statements-note"
-          className="mt-0.5 h-4 w-4 accent-[var(--cv-accent)]"
-        />
-        <span>
-          <span className="font-semibold">Keep original statement files after import</span>
-          <span
-            id="keep-statements-note"
-            className="block text-[12px] text-[var(--cv-ink-muted)] leading-relaxed"
-          >
-            Saved files let you re-read an import later, for example after Chavanni learns to read
-            more from it. If you turn this off, keep your own copy: you would have to upload the
-            file again. Files waiting in the Inbox are kept until you approve or reject them; a rejected
-            item can then not be reopened.
-          </span>
-        </span>
-      </label>
+      <Checkbox
+        checked={keep}
+        disabled={busy || !summary}
+        onCheckedChange={(next) => void changeKeep(next)}
+        label={<span className="font-semibold">Keep original statement files after import</span>}
+        description="Saved files let you re-read an import later, for example after Chavanni learns to read more from it. If you turn this off, keep your own copy: you would have to upload the file again. Files waiting in the Inbox are kept until you approve or reject them; a rejected item can then not be reopened."
+      />
       {canDelete && (
-        <button
-          type="button"
+        <Button
+          variant="danger-quiet"
+          size="sm"
           disabled={busy}
           onClick={() => {
             setError(null);
             setMessage(null);
             setAsking(true);
           }}
-          className="px-3 py-1.5 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[12px] font-semibold hover:border-[var(--cv-accent)] disabled:opacity-50"
         >
           Delete saved statements
-        </button>
+        </Button>
       )}
-      {message && (
-        <div
-          role="status"
-          className="rounded-[2px] border border-[var(--cv-gain)]/45 bg-[var(--cv-gain-soft)] px-2.5 py-1.5 text-[12px] text-[var(--cv-gain)]"
-        >
-          {message}
-        </div>
-      )}
-      {error && !asking && (
-        <div
-          role="alert"
-          className="rounded-[2px] border border-[var(--cv-error)]/50 bg-[var(--cv-error-soft)] px-2.5 py-1.5 text-[12px] text-[var(--cv-error)] break-words"
-        >
-          {error}
-        </div>
-      )}
-      {asking && (
-        <ConfirmDialog
-          title="Delete all saved statements?"
-          confirmLabel="Delete statements"
-          busy={busy}
-          error={error}
-          onConfirm={() => void deleteAll()}
-          onClose={() => setAsking(false)}
-        >
-          <p>
-            <strong>This can&apos;t be undone.</strong> If you may need these files, check that you
-            have your own copies first.
-          </p>
-          <ul className="list-disc pl-5 space-y-1">
-            <li>Your holdings, transactions and the option to undo an import stay as they are.</li>
-            <li>To re-read one of these imports later, you will have to upload its file again.</li>
-            <li>
-              Rejected or undone Inbox items can&apos;t be reopened. Items still waiting are not
-              affected.
-            </li>
-            <li>Backups you already made may still contain these files.</li>
-          </ul>
-        </ConfirmDialog>
-      )}
-    </div>
+      {message && <Callout tone="success" role="status">{message}</Callout>}
+      {error && !asking && <Callout tone="error">{error}</Callout>}
+      <ConfirmDialog
+        open={asking}
+        title="Delete all saved statements?"
+        confirmLabel="Delete statements"
+        busy={busy}
+        error={error}
+        onConfirm={() => void deleteAll()}
+        onOpenChange={(next) => !next && setAsking(false)}
+        tone="danger"
+        description={
+          <>
+            <p>
+              <strong>This can&apos;t be undone.</strong> If you may need these files, check that you
+              have your own copies first.
+            </p>
+            <ul className="list-disc pl-5 space-y-1">
+              <li>Your holdings, transactions and the option to undo an import stay as they are.</li>
+              <li>To re-read one of these imports later, you will have to upload its file again.</li>
+              <li>
+                Rejected or undone Inbox items can&apos;t be reopened. Items still waiting are not
+                affected.
+              </li>
+              <li>Backups you already made may still contain these files.</li>
+            </ul>
+          </>
+        }
+      />
+    </Card>
   );
 };

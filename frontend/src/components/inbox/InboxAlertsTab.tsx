@@ -731,8 +731,8 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
         <Card className="p-4 space-y-3">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-[15px] font-semibold">Phone webhook</h2>
-              <p className="text-[12px] text-[var(--cv-ink-muted)]">
+              <h2 className="text-lg font-semibold">Phone webhook</h2>
+              <p className="text-sm text-ink-muted">
                 Optional HTTPS webhook for sending Inbox alerts to your phone. Alerts can contain
                 names, holdings and rupee amounts, and the service you choose can read them.
                 Messages with a PAN or a 12-digit PRAN are never sent.

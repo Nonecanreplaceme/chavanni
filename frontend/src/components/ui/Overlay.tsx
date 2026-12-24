@@ -7,6 +7,7 @@ import { X } from "./icons";
 import { useState, type ReactElement, type ReactNode } from "react";
 import { useTheme } from "../../theme/store";
 import { Button, IconButton, type ButtonVariant } from "./Button";
+import { Callout } from "./Callout";
 import { cx } from "./cx";
 import { themed } from "./themed";
 import { itemClass, popupClass } from "./Select";
@@ -143,6 +144,8 @@ export interface ConfirmDialogProps {
   title: ReactNode;
   /** What will happen, in plain words, including whether it can be undone. */
   description: ReactNode;
+  /** Why the last try failed. The dialog stays open so they can try again. */
+  error?: ReactNode;
   confirmLabel: string;
   cancelLabel?: string;
   onConfirm: () => void;
@@ -157,6 +160,7 @@ function OwnConfirmDialog({
   onOpenChange,
   title,
   description,
+  error,
   confirmLabel,
   cancelLabel = "Cancel",
   onConfirm,
@@ -170,7 +174,8 @@ function OwnConfirmDialog({
         <BaseAlertDialog.Backdrop className={backdropClass} />
         <BaseAlertDialog.Popup className={cx(dialogPopupClass, "w-[min(440px,calc(100vw-32px))]")}>
           <BaseAlertDialog.Title className="text-xl text-ink">{title}</BaseAlertDialog.Title>
-          <BaseAlertDialog.Description className="mt-1.5 text-base text-ink-muted">{description}</BaseAlertDialog.Description>
+          <BaseAlertDialog.Description render={<div />} className="mt-1.5 space-y-2 text-base text-ink-muted">{description}</BaseAlertDialog.Description>
+          {error && <Callout tone="error" className="mt-3">{error}</Callout>}
           <div className="mt-5 flex flex-wrap justify-end gap-2">
             <BaseAlertDialog.Close render={<Button variant="secondary" disabled={busy}>{cancelLabel}</Button>} />
             <Button variant={variant} loading={busy} onClick={onConfirm}>

@@ -159,12 +159,12 @@ export const SettingsMcpTab: React.FC<{
               on this machine only and serves plain HTTP; put a TLS proxy in front before using it
               from another machine.
             </p>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] mt-1.5">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm mt-1.5">
               <a
                 href="https://github.com/shantanugoel/chavanni/blob/main/docs/extending/connected-apps.md"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="underline text-[var(--cv-accent)]"
+                className="underline text-accent"
               >
                 Connected apps &amp; API docs
               </a>
@@ -172,7 +172,7 @@ export const SettingsMcpTab: React.FC<{
                 href="https://github.com/shantanugoel/chavanni/blob/main/docs/cli-and-mcp.md"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="underline text-[var(--cv-accent)]"
+                className="underline text-accent"
               >
                 CLI &amp; MCP docs
               </a>
@@ -212,16 +212,16 @@ export const SettingsMcpTab: React.FC<{
       {/* Create Bearer Token */}
       <Card className="p-5 space-y-3">
         <div>
-          <h3 className="text-[14px] font-semibold">Issue API &amp; MCP token</h3>
-          <p className="text-[12px] text-[var(--cv-ink-muted)] mt-0.5">
+          <h3 className="text-md font-semibold">Issue API &amp; MCP token</h3>
+          <p className="text-sm text-ink-muted mt-0.5">
             The same Bearer token works for Connected Apps REST (
-            <span className="font-mono-code text-[var(--cv-ink)]">/api/ext/*</span>) and remote
-            MCP (<span className="font-mono-code text-[var(--cv-ink)]">/mcp</span>). Local stdio
+            <span className="font-mono-code text-ink">/api/ext/*</span>) and remote
+            MCP (<span className="font-mono-code text-ink">/mcp</span>). Local stdio
             MCP does not need a token.
           </p>
         </div>
         {sampleMode && (
-          <p className="text-[12px] text-[var(--cv-warning)]">
+          <p className="text-sm text-warning">
             API &amp; MCP tokens belong to your real installation and cannot be created or changed
             in Sample Data mode.
           </p>
@@ -371,9 +371,9 @@ export const SettingsMcpTab: React.FC<{
             role="group"
             aria-label="Your new token, shown once"
             tabIndex={-1}
-            className="p-3.5 rounded-[2px] border border-[var(--cv-gain)] bg-[var(--cv-gain-soft)] space-y-2"
+            className="p-3.5 rounded-box border border-gain bg-gain-soft space-y-2"
           >
-            <div className="flex items-center justify-between gap-2 text-[12px] font-semibold text-[var(--cv-gain)]">
+            <div className="flex items-center justify-between gap-2 text-sm font-semibold text-gain">
               <span className="flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4" />
                 Copy your new API &amp; MCP Bearer token now (shown once):
@@ -434,7 +434,7 @@ export const SettingsMcpTab: React.FC<{
             <tbody>
               {mcpTokens.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="text-center py-4 text-[var(--cv-ink-muted)]">
+                  <td colSpan={9} className="text-center py-4 text-ink-muted">
                     No API &amp; MCP tokens issued yet. Create one above for connected apps or
                     remote MCP clients.
                   </td>

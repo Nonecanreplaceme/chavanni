@@ -187,7 +187,7 @@ export const DatabaseBackupCard: React.FC<DatabaseBackupCardProps> = ({
                           size="sm"
                           onClick={() => copyValue("command", b.restore_command!)}
                           title={b.restore_command}
-                          icon={copiedPath === b.restore_command ? <Check /> : <Copy />}
+                          icon={copiedState?.kind === "command" && copiedState.value === b.restore_command ? <Check /> : <Copy />}
                         >
                           {copiedState?.kind === "command" && copiedState.value === b.restore_command ? "Copied" : "Copy restore command"}
                         </Button>

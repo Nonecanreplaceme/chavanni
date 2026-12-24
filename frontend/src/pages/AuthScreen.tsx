@@ -109,28 +109,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   // The desktop app installs no `chavanni` command.
   const startCommandBox = !isDesktopApp && (
-    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface-sunken)]">
-      <code className="font-mono-code text-[12px] text-[var(--cv-ink)] truncate">
+    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-box border border-rule bg-surface-sunken">
+      <code className="font-mono-code text-sm text-ink truncate">
         {startCommand}
       </code>
-      <button
-        type="button"
+      <Button
+        size="sm"
+        className="shrink-0"
         aria-label="Copy chavanni start command"
+        icon={copiedStartCmd ? <Check /> : <Copy />}
         onClick={() =>
           copyText(startCommand, () => {
             setCopiedStartCmd(true);
             setTimeout(() => setCopiedStartCmd(false), 1600);
           })
         }
-        className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface-raised)] text-[11px] font-semibold hover:border-[var(--cv-accent)]"
       >
-        {copiedStartCmd ? (
-          <Check className="w-3 h-3 text-[var(--cv-gain)]" />
-        ) : (
-          <Copy className="w-3 h-3" />
-        )}
-        <span>{copiedStartCmd ? "Copied" : "Copy"}</span>
-      </button>
+        {copiedStartCmd ? "Copied" : "Copy"}
+      </Button>
     </div>
   );
 
@@ -460,17 +456,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   )}
                 </div>
 
-                <div className="pt-4 border-t border-[var(--cv-rule)] space-y-2">
-                  <p className="text-[12px] text-[var(--cv-ink-muted)]">
+                <div className="pt-4 border-t border-rule space-y-2">
+                  <p className="text-sm text-ink-muted">
                     {isDesktopApp
                       ? "Or open the Chavanni app again to sign in automatically"
                       : "Or reopen Chavanni to sign in automatically"}
                   </p>
                   {startCommandBox}
                   {!isDesktopApp && (
-                    <p className="text-[11px] text-[var(--cv-ink-muted)]">
+                    <p className="text-xs text-ink-muted">
                       (or{" "}
-                      <code className="font-mono-code text-[var(--cv-ink)]">
+                      <code className="font-mono-code text-ink">
                         uv run chavanni start
                       </code>{" "}
                       for source installs)
@@ -481,15 +477,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             ) : (
               <div className="space-y-4">
                 <div>
-                  <h2 className="text-[20px] font-semibold tracking-tight">Sign in to Chavanni</h2>
-                  <p className="text-[13px] text-[var(--cv-ink-muted)] mt-1 leading-relaxed">
+                  <h2 className="text-xl font-semibold tracking-tight">Sign in to Chavanni</h2>
+                  <p className="text-base text-ink-muted mt-1 leading-relaxed">
                     {isDesktopApp ? (
                       "Open the Chavanni app again to sign in automatically. No token or passkey is needed."
                     ) : (
                       <>
-                        Run <code className="font-mono-code text-[var(--cv-ink)]">chavanni start</code>{" "}
+                        Run <code className="font-mono-code text-ink">chavanni start</code>{" "}
                         in your terminal (or{" "}
-                        <code className="font-mono-code text-[var(--cv-ink)]">
+                        <code className="font-mono-code text-ink">
                           uv run chavanni start
                         </code>{" "}
                         for source installs) to sign in automatically — no token or passkey is needed.

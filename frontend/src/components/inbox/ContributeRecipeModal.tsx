@@ -147,8 +147,8 @@ export const ContributeRecipeModal: React.FC<{
         </form>
 
         {result && (
-          <div className="space-y-3 pt-2 border-t border-[var(--cv-rule)]">
-            <div className="text-[12px] text-[var(--cv-ink-muted)]">
+          <div className="space-y-3 pt-2 border-t border-rule">
+            <div className="text-sm text-ink-muted">
               Review both files below before downloading. They hold your column headings and the
               usual broker words, but no names, accounts, PANs, dates or amounts from your rows.
             </div>

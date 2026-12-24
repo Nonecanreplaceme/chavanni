@@ -442,7 +442,7 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                 href="https://github.com/shantanugoel/chavanni/blob/main/docs/extending/wasm-plugins.md"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="underline text-[var(--cv-accent)]"
+                className="underline text-accent"
               >
                 How to build a plugin
               </a>
@@ -525,7 +525,7 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="space-y-1 max-w-2xl">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h4 className="text-[14.5px] font-semibold text-ink">
+                        <h4 className="text-md font-semibold text-ink">
                           {plugin.name}
                         </h4>
                         <span className="text-xs font-mono-code text-ink-muted">

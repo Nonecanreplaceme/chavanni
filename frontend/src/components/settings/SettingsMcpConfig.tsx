@@ -67,7 +67,7 @@ export const SettingsMcpConfig: React.FC<{
                 </p>
               )}
               {stdioConfigSnippet.includes("/path/to/chavanni") && (
-                <p className="px-4 pt-2 text-[11px] text-[var(--cv-ink-muted)]">
+                <p className="px-4 pt-2 text-xs text-ink-muted">
                   Replace <span className="font-mono-code">/path/to/chavanni</span> with the folder
                   on your computer that holds docker-compose.yml.
                 </p>

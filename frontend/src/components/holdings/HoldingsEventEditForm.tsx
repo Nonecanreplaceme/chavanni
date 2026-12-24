@@ -88,10 +88,10 @@ export const HoldingsEventEditForm: React.FC<{
                 Edit transaction #{editingEv.id} · {editingEv.instrument_name}
               </div>
               {hasQualityBadge(editingEv.quality) && (
-                <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
                   <QualityBadge quality={editingEv.quality} subject="Transaction" compact />
                   {(!editingEv.cost_known || !editingEv.acquired_known) && (
-                    <span className="text-[var(--cv-ink-muted)]">
+                    <span className="text-ink-muted">
                       Changing the amount here does not mark it as known.
                     </span>
                   )}

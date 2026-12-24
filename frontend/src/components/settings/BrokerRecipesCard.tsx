@@ -124,7 +124,7 @@ export const BrokerRecipesCard: React.FC<{ onMessage?: (message: string) => void
               href="https://github.com/shantanugoel/chavanni/blob/main/docs/extending/recipes.md"
               target="_blank"
               rel="noopener noreferrer"
-              className="underline text-[var(--cv-accent)]"
+              className="underline text-accent"
             >
               How to build a recipe
             </a>

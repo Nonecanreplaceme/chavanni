@@ -262,7 +262,7 @@ export const ReconcilePage: React.FC<ReconcilePageProps> = ({
                           {r.outside_broker_hint && (
                             <div
                               role="note"
-                              className="mt-1.5 p-1.5 rounded-[2px] border border-[var(--cv-accent)]/40 bg-[var(--cv-accent)]/5 text-[11px] text-[var(--cv-ink)] leading-snug break-words"
+                              className="mt-1.5 p-1.5 rounded-box border border-accent/40 bg-accent/5 text-xs text-ink leading-snug break-words"
                             >
                               {r.outside_broker_hint}
                             </div>

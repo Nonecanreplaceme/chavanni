@@ -171,13 +171,7 @@ export const InboxPreview: React.FC<{
                     !previewRunning &&
                     !committing &&
                     refreshPreview && (
-                      <button
-                        type="button"
-                        onClick={() => void refreshPreview()}
-                        className="px-3 py-2 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[12px] font-semibold hover:border-[var(--cv-accent)]"
-                      >
-                        Preview again
-                      </button>
+                      <Button onClick={() => void refreshPreview()}>Preview again</Button>
                     )}
                   <Button
                     variant="primary"

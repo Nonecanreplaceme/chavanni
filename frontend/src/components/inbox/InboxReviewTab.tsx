@@ -894,7 +894,7 @@ export const InboxReviewTab: React.FC<{
                           )}
                         </div>
                         {ev.quote && (
-                          <p className="text-[var(--cv-ink-muted)] italic">
+                          <p className="text-ink-muted italic">
                             &ldquo;{appText(ev.quote, detail.change_set_kind, privacy)}&rdquo;
                           </p>
                         )}
@@ -1127,11 +1127,11 @@ export const InboxReviewTab: React.FC<{
                                             <span className="text-ink-muted">
                                               {d.field}:
                                             </span>{" "}
-                                            <span className="line-through text-[var(--cv-ink-muted)]">
+                                            <span className="line-through text-ink-muted">
                                               {rowValue(op, d.field, d.before, privacy)}
                                             </span>{" "}
                                             →{" "}
-                                            <span className="font-semibold text-[var(--cv-ink)]">
+                                            <span className="font-semibold text-ink">
                                               {rowValue(op, d.field, d.after, privacy)}
                                             </span>
                                             {d.derived && (
@@ -1144,7 +1144,7 @@ export const InboxReviewTab: React.FC<{
                                       </div>
                                     )}
                                     {op.reason && (
-                                      <p className="pl-6 text-[11.5px] text-[var(--cv-ink-muted)]">
+                                      <p className="pl-6 text-xs text-ink-muted">
                                         Reason: {reasonText(op.reason, privacy)}
                                       </p>
                                     )}
@@ -1214,7 +1214,7 @@ export const InboxReviewTab: React.FC<{
                                       </Badge>
                                     </div>
                                     {cur && (
-                                      <div className="pl-6 flex flex-wrap gap-3 text-[11.5px] font-mono-code text-[var(--cv-ink-muted)]">
+                                      <div className="pl-6 flex flex-wrap gap-3 text-xs font-mono-code text-ink-muted">
                                         <span>Qty: {rowValue(op, "quantity", cur.quantity, privacy)}</span>
                                         <span>Price: {rowValue(op, "price", cur.price, privacy)}</span>
                                         <span>Amount: {rowValue(op, "amount", cur.amount, privacy)}</span>
@@ -1231,7 +1231,7 @@ export const InboxReviewTab: React.FC<{
                                       </p>
                                     )}
                                     {op.reason && (
-                                      <p className="pl-6 text-[11.5px] text-[var(--cv-ink-muted)]">
+                                      <p className="pl-6 text-xs text-ink-muted">
                                         Reason: {reasonText(op.reason, privacy)}
                                       </p>
                                     )}

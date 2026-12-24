@@ -368,13 +368,14 @@ export function createKit(o: KitOptions): Kit {
     );
   }
 
-  function ConfirmDialog({ open, onOpenChange, title, description, confirmLabel, cancelLabel = "Cancel", onConfirm, tone = "primary", busy }: ConfirmDialogProps) {
+  function ConfirmDialog({ open, onOpenChange, title, description, error, confirmLabel, cancelLabel = "Cancel", onConfirm, tone = "primary", busy }: ConfirmDialogProps) {
     return (
       <P.ConfirmRoot open={open} onOpenChange={(next: boolean) => (next || !busy) && onOpenChange(next)}>
         <P.ConfirmContent>
           <P.DialogHeader>
             <P.DialogTitle>{title}</P.DialogTitle>
-            <P.DialogDescription>{description}</P.DialogDescription>
+            <P.DialogDescription render={<div className="space-y-2" />}>{description}</P.DialogDescription>
+            {error && <Callout tone="error">{error}</Callout>}
           </P.DialogHeader>
           <P.DialogFooter>
             <Button size="sm" data-dialog-action="dismiss" disabled={busy} onClick={() => onOpenChange(false)}>

@@ -243,7 +243,7 @@ describe("own-demat question and batch re-preview notice", () => {
   it.each([
     [true, "Add as transfer in (keeps its recorded cost)"],
     [false, "Add as transfer in (cost unknown)"],
-  ])("labels Add by whether the credit keeps its cost (%s)", (keepsCost, label) => {
+  ])("labels Add by whether the credit keeps its cost (%s)", async (keepsCost, label) => {
     const item = batchItem("no conflicts");
     const preview = item.preview as unknown as { diff_events: unknown[]; depository_groups: unknown[] };
     preview.diff_events = [];
@@ -275,7 +275,8 @@ describe("own-demat question and batch re-preview notice", () => {
         diffFilter={{}}
       />
     );
-    expect(screen.getByRole("option", { name: label })).toBeTruthy();
+    await userEvent.click(screen.getByRole("combobox"));
+    expect(await screen.findByRole("option", { name: label })).toBeTruthy();
   });
 
   it("shows the batch re-preview notice as plain status text", () => {
