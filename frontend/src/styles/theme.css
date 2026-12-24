@@ -156,6 +156,14 @@
 
 @layer components {
 
+/* Base UI's class for a list that scrolls without a bar. Its own inline <style> is off (main.tsx). */
+.base-ui-disable-scrollbar {
+  scrollbar-width: none;
+}
+.base-ui-disable-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 .cv-ledger-table {
   width: 100%;
   border-collapse: separate;
