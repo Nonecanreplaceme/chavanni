@@ -113,22 +113,31 @@ def test_connected_apps_can_read_and_are_told_to_try_a_change_again(
 ) -> None:
     conn = connect_rw(cfg.db_path)
     token_id, _, token = create_mcp_token(conn, "Test app", permissions=("read", "submit", "propose"))
-    if used_before:
-        touch_mcp_token(conn, token_id)
-    conn.close()
     bearer = {"Authorization": f"Bearer {token}"}
     summary = {"app_name": "Test app", "stats": {"files": 1}}
     with TestClient(create_app(cfg), base_url=HOST, raise_server_exceptions=False) as client:
+        statement = client.get("/api/ext/statement-schema", headers=bearer).json()["examples"][0]
+        conn.execute("UPDATE mcp_tokens SET last_used_at = NULL WHERE id = ?", (token_id,))
+        if used_before:
+            touch_mcp_token(conn, token_id)
+        conn.close()
         with _another_program_writing(cfg, monkeypatch):
             read = client.get("/api/ext/pans", headers=bearer)
             write = client.post("/api/ext/app-runs", headers=bearer, json=summary)
-            tools = client.post(
+            tool = client.post(
                 "/mcp/",
                 headers={**bearer, "Accept": "application/json, text/event-stream"},
-                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": "submit_statement", "arguments": {"statement": statement}},
+                },
             )
         assert read.status_code == 200, read.text
-        assert tools.status_code == 200, tools.text
+        assert tool.status_code == 200, tool.text
+        assert tool.json()["result"]["isError"] is True
+        assert "Try again" in tool.json()["result"]["content"][0]["text"]
         assert write.status_code == 503, write.text
         assert "Try again" in write.json()["detail"]
         assert write.headers["x-chavanni-data-source"] == "real"
