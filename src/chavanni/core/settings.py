@@ -18,6 +18,7 @@ from chavanni.core.db.connect import write_tx
 from chavanni.core.feeds.lookups import PER_HOLDING_LOOKUPS_KEY
 from chavanni.core.ingest.accounts import normalize_account_name
 from chavanni.core.ledger.mutations import IGNORED_INSTRUMENTS_KEY
+from chavanni.core.permissions import is_database_busy
 from chavanni.core.scheduler import SCHEDULED_JOBS, scheduler_setting_keys, validate_cron
 
 if TYPE_CHECKING:
@@ -503,8 +504,13 @@ def recheck_mcp_token_write_permission(
 def touch_mcp_token(conn: sqlite3.Connection, token_id: int) -> None:
     """Record token last_used_at timestamp."""
     now = datetime.now(UTC).isoformat()
-    with write_tx(conn):
-        conn.execute("UPDATE mcp_tokens SET last_used_at = ? WHERE id = ?", (now, token_id))
+    try:
+        with write_tx(conn):
+            conn.execute("UPDATE mcp_tokens SET last_used_at = ? WHERE id = ?", (now, token_id))
+    except sqlite3.OperationalError as exc:
+        if not is_database_busy(exc):
+            raise
+        # A busy database must not refuse a good token; the next request tries again.
 
 
 def verify_mcp_token(conn: sqlite3.Connection, raw_token: str) -> int | None:

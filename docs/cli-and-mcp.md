@@ -171,7 +171,7 @@ Every refusal is `{"detail": "..."}` with the reason in words:
 - `403`: the token is paused or lacks the permission.
 - `409`: the retry key was already used for other content.
 - `413`: the request is too large.
-- `503`: access for connected apps is turned off in Settings.
+- `503`: access for connected apps is turned off in Settings, or Chavanni is busy with another change and you can try again in a moment.
 
 `chavanni export-openapi` writes a description of every address, its fields and its errors.
 

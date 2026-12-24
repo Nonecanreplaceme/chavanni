@@ -12,6 +12,7 @@ a 500 would carry no headers. `internal_error_response` is installed as the app'
 from __future__ import annotations
 
 import re
+import sqlite3
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import unquote_to_bytes
@@ -21,6 +22,7 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from chavanni.core.config import Config
+from chavanni.core.permissions import known_problem, primary_sqlite_code
 
 # The built app is same-origin only: one script bundle, one stylesheet, self-hosted fonts and
 # `fetch` to its own API. Charts (ECharts) and the UI write inline `style` attributes, so those (and
@@ -77,9 +79,16 @@ async def internal_error_response(request: Request, exc: Exception) -> Response:
     """Answer an unhandled exception with a plain 500 that still carries the security headers.
 
     Starlette sends the response and then re-raises, so the traceback still reaches the server log.
-    Nothing about the error is shown to the browser.
+    Nothing about the error is shown to the browser, except that the disk is full or the database is
+    read-only, which only the user can fix.
     """
-    response = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
+    detail = "Internal Server Error"
+    if isinstance(exc, sqlite3.Error) and primary_sqlite_code(exc) in (
+        sqlite3.SQLITE_FULL,
+        sqlite3.SQLITE_READONLY,
+    ):
+        detail = known_problem(exc) or detail
+    response = JSONResponse({"detail": detail}, status_code=500)
     response.raw_headers = add_security_headers(list(response.raw_headers), request.url.path)
     return response
 

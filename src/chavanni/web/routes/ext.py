@@ -90,7 +90,8 @@ router = APIRouter(
             "model": ExtError,
             "description": (
                 "409: the retry key was used for other content. 413: the request is too large. "
-                "503: access for connected apps is turned off in Settings."
+                "503: access for connected apps is turned off in Settings, or the database is busy: "
+                "try again in a moment."
             ),
         },
     },

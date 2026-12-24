@@ -98,6 +98,7 @@ from chavanni.core.ledger.quality import (
     total_quality,
 )
 from chavanni.core.log_redaction import redact_text, redact_text_keep_example, uvicorn_log_config
+from chavanni.core.permissions import DATABASE_BUSY, is_database_busy
 from chavanni.core.review_queue import (
     ReviewConflictError,
     ReviewPayloadTooLargeError,
@@ -2770,6 +2771,10 @@ def create_mcp_server(
                 ReviewPayloadTooLargeError,
             ) as exc:
                 raise ToolError(redact_text_keep_example(str(exc))) from exc
+            except sqlite3.OperationalError as exc:
+                if not is_database_busy(exc):
+                    raise
+                raise ToolError(DATABASE_BUSY) from exc
 
         return mcp.tool()(wrapped)
 
