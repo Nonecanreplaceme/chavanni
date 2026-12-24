@@ -2,6 +2,7 @@ import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { pageBuild } from "./page-build.plugin";
 import { themeBoot } from "./theme-boot.plugin";
 import { thirdPartyNotices } from "./third-party-notices.plugin";
 
@@ -11,7 +12,7 @@ const apiTarget =
   apiUrl || (apiPort ? `http://127.0.0.1:${apiPort}` : "http://127.0.0.1:8765");
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), themeBoot(), thirdPartyNotices()],
+  plugins: [react(), tailwindcss(), themeBoot(), thirdPartyNotices(), pageBuild()],
   build: {
     outDir: path.resolve(__dirname, "../src/chavanni/web/static"),
     emptyOutDir: true,

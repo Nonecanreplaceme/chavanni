@@ -12,6 +12,7 @@ from chavanni.web.routes.common import (
     RealDbDep,
     get_real_config,
 )
+from chavanni.web.routes.spa import page_build
 from chavanni.web.schemas import DataModeResponse
 
 router = APIRouter()
@@ -85,6 +86,7 @@ def _response(controller: DataModeController) -> DataModeResponse:
             other_alert_count=other_alerts,
             alerts_version=alerts_ver,
             plugins_version=_plugins_version(ctx),
+            page_build=page_build(),
         )
     finally:
         controller.unpin(ctx)

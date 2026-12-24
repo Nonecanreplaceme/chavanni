@@ -15,6 +15,22 @@ from starlette.types import Scope
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 
+_PAGE_BUILD_RE = re.compile(r'<meta name="chavanni-build" content="([0-9a-f]+)"')
+
+
+def page_build() -> str | None:
+    """The name of the page files that a reload would get now, or None if there is none.
+
+    Read each time: a source install can be built again while the server runs, and a tab must not be
+    told to reload for a page that it already has.
+    """
+    try:
+        found = _PAGE_BUILD_RE.search((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return found.group(1) if found else None
+
+
 class _ImmutableStaticFiles(StaticFiles):
     """Hashed Vite build assets: safe to cache forever because a new build changes the name."""
 

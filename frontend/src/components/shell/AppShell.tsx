@@ -15,7 +15,7 @@ import {
   Search,
   Settings,
 } from "../ui/icons";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ASSET_BUCKETS } from "../../lib/buckets";
 import { panOptionLabel } from "../../lib/pan";
 import { BrandMark } from "../common/BrandMark";
@@ -59,6 +59,8 @@ export interface AppShellProps {
   dataMode?: "real" | "sample";
   sampleMode?: boolean;
   onLeaveSample?: () => void | Promise<void>;
+  /** Set when the server has newer page files than this tab. */
+  onReloadForUpdate?: () => void;
   onOpenCommandPalette: () => void;
   onOpenShortcuts: () => void;
   onPrefetchBucket?: (bucket: string) => void;
@@ -128,6 +130,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   dataMode = "real",
   sampleMode = dataMode === "sample",
   onLeaveSample,
+  onReloadForUpdate,
   onOpenCommandPalette,
   onOpenShortcuts,
   onPrefetchBucket,
@@ -256,6 +259,19 @@ export const AppShell: React.FC<AppShellProps> = ({
     };
   }, [moreOpen]);
 
+  // The strips below the top bar come and go, and wrap on phones, so the height is measured.
+  const headerRef = useRef<HTMLElement>(null);
+  const [headerHeight, setHeaderHeight] = useState(53);
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+    const measure = () => setHeaderHeight(header.offsetHeight || 53);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
 
   const showScopeBar = SCOPE_TABS.has(activeTab);
 
@@ -265,7 +281,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   return (
     <div
       className="min-h-screen flex bg-surface text-ink"
-      style={{ "--cv-top-bar": sampleMode ? "88px" : "53px" } as React.CSSProperties}
+      style={{ "--cv-top-bar": `${headerHeight}px` } as React.CSSProperties}
     >
       {/* Desktop & Tablet Left Rail: contents spine at xl, 60px at md */}
       <aside aria-label="Left navigation rail" className="cv-rail hidden md:flex md:flex-col md:w-[60px] xl:w-[188px] shrink-0 border-r border-rule bg-rail sticky top-0 h-screen">
@@ -379,7 +395,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Main Column + Optional Push Right Panel */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Contextual Top Bar + permanent sample strip */}
-        <header className="cv-topbar sticky top-0 z-(--z-chrome) bg-surface border-b border-rule-strong">
+        <header ref={headerRef} className="cv-topbar sticky top-0 z-(--z-chrome) bg-surface border-b border-rule-strong">
         <div className="h-header px-3 sm:px-6 relative flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="md:hidden shrink-0">
@@ -520,6 +536,18 @@ export const AppShell: React.FC<AppShellProps> = ({
               onClick={() => void onLeaveSample?.()}
             >
               Leave
+            </Button>
+          </div>
+        )}
+        {onReloadForUpdate && (
+          <div
+            role="status"
+            aria-label="Update"
+            className="px-3 sm:px-6 py-1.5 border-t border-rule bg-surface-raised text-sm text-ink flex items-center justify-between gap-2"
+          >
+            <span className="min-w-0">Chavanni was updated. Reload to use the new version.</span>
+            <Button size="sm" onClick={onReloadForUpdate}>
+              Reload
             </Button>
           </div>
         )}

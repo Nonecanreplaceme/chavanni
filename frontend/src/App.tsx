@@ -247,6 +247,9 @@ function initialTab(): NavTab {
 // as soon as a commit finishes.
 const unfinishedImport = { current: false };
 
+/** The build this tab runs, named by page-build.plugin.ts. The dev server doesn't name one. */
+const PAGE_BUILD = document.querySelector<HTMLMetaElement>('meta[name="chavanni-build"]')?.content;
+
 /** A reload the app needs, such as after switching to sample data; the browser must not ask. */
 function reloadApp() {
   unfinishedImport.current = false;
@@ -499,6 +502,7 @@ const AppRoot: React.FC = () => {
   const notePluginsVersionRef = useRef(notePluginsVersion);
   notePluginsVersionRef.current = notePluginsVersion;
 
+  const [pageIsOld, setPageIsOld] = useState(false);
   const [polledPendingReviewCount, setPolledPendingReviewCount] = useState<number | null>(null);
   const [polledReviewQueueVersion, setPolledReviewQueueVersion] = useState<string>("");
   const [polledActiveAlertCount, setPolledActiveAlertCount] = useState<number | null>(null);
@@ -563,6 +567,7 @@ const AppRoot: React.FC = () => {
           other_alert_count?: number;
           alerts_version?: string;
           plugins_version?: string;
+          page_build?: string | null;
         }>("/api/data-mode");
         // Signed in again from another tab.
         if (!stopped && sessionEndedRef.current && !recoveryKeyShownRef.current) {
@@ -571,6 +576,9 @@ const AppRoot: React.FC = () => {
         if (!stopped && res.data_mode !== dataMode) {
           reloadApp();
           return;
+        }
+        if (!stopped && PAGE_BUILD && res.page_build) {
+          setPageIsOld(res.page_build !== PAGE_BUILD);
         }
         if (!stopped && res.ledger_version) {
           noteLedgerVersionRef.current(res.ledger_version);
@@ -1380,6 +1388,8 @@ const AppRoot: React.FC = () => {
       selectedBucket={selectedBucket}
       onSelectBucket={(bucket) => leavePanel(() => setSelectedBucket(bucket))}
       sampleMode={dataMode === "sample"}
+      // Not `reloadApp`: the browser must ask first if an import isn't finished.
+      onReloadForUpdate={pageIsOld ? () => leavePanel(() => window.location.reload()) : undefined}
       privacy={privacy}
       onTogglePrivacy={() => setPrivacy((v) => !v)}
       onOpenCommandPalette={() => {

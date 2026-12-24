@@ -4641,6 +4641,11 @@ export interface components {
              */
             data_mode: string;
             /**
+             * Page Build
+             * @description Name of the web app's current page files; an open tab with another one is old.
+             */
+            page_build?: string | null;
+            /**
              * Sample Database Path
              * @description Where the disposable sample database lives, when active.
              */
