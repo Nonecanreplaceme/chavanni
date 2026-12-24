@@ -62,7 +62,7 @@ function OwnSwitch({ checked, onCheckedChange, disabled, label, description, cla
       aria-label={aria["aria-label"]}
       {...names}
       className={cx(
-        "relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full border border-rule-control bg-surface-track",
+        "relative inline-flex h-4.5 w-8 shrink-0 cursor-pointer items-center rounded-full border border-rule-control bg-surface-track",
         "motion-colors",
         "data-checked:border-check-edge data-checked:bg-check data-disabled:cursor-not-allowed",
         !label && className,
@@ -99,7 +99,7 @@ function OwnCheckbox({
       aria-label={aria["aria-label"]}
       {...names}
       className={cx(
-        "inline-flex size-4 shrink-0 items-center justify-center rounded-check border border-rule-control bg-surface",
+        "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-check border border-rule-control bg-surface",
         "motion-colors hover:border-ink-muted",
         "data-checked:border-check-edge data-checked:bg-check data-indeterminate:border-check-edge data-indeterminate:bg-check",
         "data-disabled:cursor-not-allowed",
