@@ -7,6 +7,7 @@ Chavanni is a local-first Indian portfolio and tax workbench for a multi-PAN hou
 | I want to… | Read |
 | --- | --- |
 | Install Chavanni and sign in | [Getting started](getting-started.md) |
+| Update Chavanni, or change how it's installed | [Update or switch](updating.md) |
 | Import statements, review holdings, run reports | [User guide](user-guide.md) |
 | Back up, restore, or check what leaves my machine | [Operations, backups & security](operations.md) |
 | Use the command line or connect an AI client | [CLI & MCP](cli-and-mcp.md) |

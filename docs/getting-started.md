@@ -4,7 +4,9 @@ Chavanni runs on macOS and Linux. For most people on a personal computer, the **
 
 ## Desktop app (Mac & Linux)
 
-Download the latest release from [GitHub Releases](https://github.com/shantanugoel/chavanni/releases) (checksums are published in `SHA256SUMS.txt`).
+Already have Chavanni? See [Update or switch](updating.md).
+
+Download the [latest release](https://github.com/shantanugoel/chavanni/releases/latest) (checksums are published in `SHA256SUMS.txt`).
 
 ### macOS (Apple silicon, macOS 13+)
 
@@ -32,10 +34,6 @@ Open **Chavanni** from your applications menu. It opens your browser already sig
 - **Single-computer access:** accessing Chavanni from a phone or another computer requires a server setup (`chavanni web`, Docker Compose, or systemd below).
 - **Back up off the machine:** a lost or broken computer means lost data — configure a second backup folder (such as an external drive or synced folder) in **Settings → Sync & Backups** and set a passphrase for it. Copies are then encrypted and include your master key, `config.toml`, and saved statements.
 
-### Upgrading the desktop app
-
-Quit Chavanni from the menu bar or system tray icon first, then install the new version over the old one (drag the new `Chavanni.app` to Applications, install the new `.deb`, or re-run `./install.sh`) and open it. Quitting first ensures the new version starts cleanly and runs its pre-upgrade backup and any database migrations. Chavanni keeps all your data and writes a checked backup under `~/.local/share/chavanni/backups/pre-upgrade/` (or `pre-migration/` if the database schema upgraded) before starting.
-
 ## Requirements (source & Docker installs)
 
 - `git`
@@ -47,13 +45,14 @@ Quit Chavanni from the menu bar or system tray icon first, then install the new 
 ```bash
 git clone https://github.com/shantanugoel/chavanni.git
 cd chavanni
+git checkout "$(git describe --tags --abbrev=0 --exclude '*-*')"
 uv sync --python 3.12
 pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend build
 uv run chavanni start
 ```
 
-`chavanni start` creates or upgrades the database, runs the web app and scheduler together, and opens `http://chavanni.localhost:8765` in your browser already signed in — no separate `migrate`, `auth bootstrap`, `CHAVANNI_COOKIE_SECURE=0`, or `chavanni scheduler` command is needed.
+The third line picks the latest release. `chavanni start` creates or upgrades the database, runs the web app and scheduler together, and opens `http://chavanni.localhost:8765` in your browser already signed in — no separate `migrate`, `auth bootstrap`, `CHAVANNI_COOKIE_SECURE=0`, or `chavanni scheduler` command is needed.
 
 - If port 8765 is busy, `chavanni start` takes the next free one, from 8766 to 8774, and then any free port.
 - Running `chavanni start` again while an instance is already running opens that existing instance in your browser.
@@ -88,20 +87,13 @@ cd chavanni
 mkdir -p ~/.local/share/chavanni ~/.config/chavanni
 cp .env.example .env
 # Set CHAVANNI_HOSTNAME, CHAVANNI_RP_ID and CHAVANNI_ORIGIN to your HTTPS domain.
-docker compose up -d --build
+docker compose up -d
 docker compose exec web chavanni auth bootstrap
 ```
 
 Open your configured domain and paste the token. The `web` and `scheduler` services share the same image and host bind mounts; start only the web app with `docker compose up -d web`.
 
-Releases publish multi-arch images (`linux/amd64`, `linux/arm64`) at `ghcr.io/shantanugoel/chavanni`, tagged with version, major/minor, and `latest`:
-
-```bash
-docker pull ghcr.io/shantanugoel/chavanni:0.5.0
-# Set CHAVANNI_IMAGE=ghcr.io/shantanugoel/chavanni:0.5.0 in .env
-docker compose up -d --no-build
-docker compose exec web chavanni auth bootstrap
-```
+`.env.example` uses the published image, `ghcr.io/shantanugoel/chavanni:latest` (`linux/amd64` and `linux/arm64`). It never updates by itself; see [Update or switch](updating.md#update-docker). Each release is also tagged with its version. To build the image yourself, comment out `CHAVANNI_IMAGE` in `.env` and run `docker compose up -d --build`.
 
 ### Local HTTP trial
 
@@ -114,7 +106,7 @@ CHAVANNI_ORIGIN=http://localhost:8765
 CHAVANNI_COOKIE_SECURE=0
 ```
 
-Then run `docker compose up -d --build` and open `http://localhost:8765`.
+Then run `docker compose up -d` and open `http://localhost:8765`.
 
 ### Host UID/GID
 
@@ -178,14 +170,6 @@ rm -f ~/.config/systemd/user/chavanni-{sync-nav,sync-bhavcopy,sync-mf-portfolios
 systemctl --user daemon-reload
 ```
 
-## Upgrading
+## Update or switch
 
-Only `chavanni migrate` and long-running services (`start`, `web`, `scheduler`, `mcp`, `mcp --http`) may upgrade the schema. Other commands refuse an out-of-date database and leave it untouched.
-
-- **Desktop app:** quit Chavanni from the menu bar or tray icon first, then install the new DMG, `.deb`, or `.tar.gz` over the existing version and launch it. Chavanni keeps all your data and writes a checked backup under `backups/pre-upgrade/` (or `backups/pre-migration/` when the schema upgrades) before starting.
-- **Direct:** stop services, `git pull --ff-only`, `uv sync --python 3.12`, rebuild the frontend (`pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend build`), then start again. Services back up and migrate on start; or run `uv run chavanni migrate` first.
-- **Docker:** `git pull --ff-only` (or pull a new image), then `docker compose up -d --build` (or `up -d`). Services upgrade on start after backing up. Explicit upgrade: `docker compose run --rm web chavanni migrate --yes`.
-- **systemd:** pull and rebuild as for a direct install, then `systemctl --user restart chavanni-web chavanni-scheduler`.
-- **CLI/scripts:** `uv run chavanni migrate` confirms before upgrading an older database and prints the schema versions and pre-migration backup folder. Non-interactive runs need `--yes`.
-
-Migrations write a checked copy under `backups/pre-migration/` and roll back completely on failure. Your data, statements, settings, and passkeys survive upgrades. See [Operations](operations.md#backups-and-restore).
+To update, or to move between the app, Docker and a source install, see [Update or switch](updating.md).

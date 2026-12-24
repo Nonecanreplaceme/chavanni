@@ -58,7 +58,7 @@ No. Sample data lives in its own folder with its own database, master key, and b
 
 ### Why does a command say "run `chavanni migrate`"?
 
-Only `chavanni migrate` and long-running services (`start`, `web`, `scheduler`, `mcp`) may upgrade the database schema. Other commands refuse an out-of-date database and leave it untouched. Run `uv run chavanni migrate` (or restart the services) as described in [Upgrading](getting-started.md#upgrading).
+Only `chavanni migrate` and long-running services (`start`, `web`, `scheduler`, `mcp`) may upgrade the database schema. Other commands refuse an out-of-date database and leave it untouched. Run `uv run chavanni migrate` (or restart the services) as described in [Update or switch](updating.md#how-database-upgrades-work).
 
 ### The server fails to start because port 8765 is in use.
 
