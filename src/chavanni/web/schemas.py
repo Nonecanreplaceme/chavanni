@@ -1480,6 +1480,7 @@ class SecondBackupFolderDto(BaseModel):
     last_attempt_at: str | None = None
     last_attempt_status: str | None = None
     same_device: bool | None = None
+    other_installation: bool = False
     encrypted: bool = Field(default=False, description="New copies are encrypted with a passphrase.")
     encryption_error: str | None = Field(
         default=None, description="Why no encrypted copy can be made until the passphrase is entered."

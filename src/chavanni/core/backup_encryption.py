@@ -23,7 +23,6 @@ import re
 import shutil
 import sqlite3
 import tempfile
-import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import date
@@ -78,10 +77,6 @@ ENCRYPTED_MONTHLY_KEEP = 3
 _PLAIN_TEMP_RE = re.compile(
     r"^\.chavanni-\d{4}-\d{2}(-\d{2})?(-\d+)?\.db\..+\.tmp(-wal|-shm|-journal)?$"
 )
-_ENCRYPTED_TEMP_RE = re.compile(
-    r"^\.chavanni-\d{4}-\d{2}(-\d{2})?(-\d+)?" + re.escape(ENCRYPTED_COPY_EXTENSION) + r"\..+\.tmp$"
-)
-_TEMP_MAX_AGE_SECONDS = 24 * 60 * 60
 _ENTER_AGAIN = (
     "Enter the backup passphrase again in Settings. Until then no copy is written to this folder."
 )
@@ -197,22 +192,6 @@ def disable_encryption(conn: sqlite3.Connection, config: Config) -> None:
         delete_secret(conn, PASSPHRASE_SECRET)
 
 
-def _remove_old_temp_files(directory: Path) -> None:
-    """Remove unfinished copies, readable or encrypted, left by a backup that was killed."""
-    limit = time.time() - _TEMP_MAX_AGE_SECONDS
-    for path in directory.iterdir():
-        try:
-            if (
-                (_ENCRYPTED_TEMP_RE.match(path.name) or _PLAIN_TEMP_RE.match(path.name))
-                and path.is_file()
-                and not path.is_symlink()
-                and path.stat().st_mtime < limit
-            ):
-                path.unlink()
-        except OSError:
-            continue
-
-
 def _copy_file(source: Path, destination: Path, sha256: str) -> None:
     fd, name = tempfile.mkstemp(
         dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp"
@@ -251,8 +230,6 @@ def write_encrypted_copies(
         write_marker(folder, install_id, encryption_id=state.encryption_id)
     daily_dir = ensure_second_subdir(folder, "daily", config)
     monthly_dir = ensure_second_subdir(folder, "monthly", config)
-    for directory in (daily_dir, monthly_dir):
-        _remove_old_temp_files(directory)
 
     day, month = today.isoformat(), today.strftime("%Y-%m")
     daily = choose_copy_path(daily_dir, day, install_id, ENCRYPTED_COPY_EXTENSION)

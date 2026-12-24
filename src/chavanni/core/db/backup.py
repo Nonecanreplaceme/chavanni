@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import tempfile
 import time
@@ -13,6 +14,9 @@ from chavanni.core.permissions import ensure_private_dir, private_database_files
 # How long a backup waits for another connection's lock before giving up. Python's
 # Connection.backup() would otherwise retry forever while the database stays locked.
 BACKUP_BUSY_TIMEOUT_SECONDS = 30.0
+# What `write_checked_backup` and `create_full_backup_file` call a copy that isn't finished.
+_PARTIAL_COPY_RE = re.compile(r"^\.chavanni-.+\.(db|chavanni-backup)\..+\.tmp(-wal|-shm|-journal)?$")
+_PARTIAL_COPY_MAX_AGE_SECONDS = 24 * 60 * 60
 
 
 class BackupError(RuntimeError):
@@ -96,3 +100,23 @@ def write_checked_backup(src: sqlite3.Connection, dest: Path, *, busy_timeout: f
             leftover.unlink(missing_ok=True)
         raise
     return version
+
+
+def remove_old_partial_copies(directory: Path) -> None:
+    """Remove unfinished copies, readable or encrypted, left by a backup that was killed."""
+    limit = time.time() - _PARTIAL_COPY_MAX_AGE_SECONDS  # a newer one may still be being written
+    try:
+        paths = list(directory.iterdir())
+    except OSError:
+        return
+    for path in paths:
+        try:
+            if (
+                _PARTIAL_COPY_RE.match(path.name)
+                and path.is_file()
+                and not path.is_symlink()
+                and path.stat().st_mtime < limit
+            ):
+                path.unlink()
+        except OSError:
+            continue

@@ -26,16 +26,7 @@ const KIND_LABELS: Record<string, string> = {
   "pre-restore": "Before restore",
 };
 
-const KIND_NOTES_WEB: Record<string, string> = {
-  "pre-migration":
-    "Written by uv run chavanni migrate or a service starting on an older schema. Restore it with the command shown, then run uv run chavanni migrate again if it is older than the current version.",
-  "pre-upgrade":
-    "Automatic copy made before starting a newer version of Chavanni.",
-  "pre-restore":
-    "The database, master key, config and statements as they were before a restore (or the unverified files of a damaged one). Restore this one entry with the command shown to undo that restore, including saved CAS passwords.",
-};
-
-const KIND_NOTES_START: Record<string, string> = {
+const KIND_NOTES: Record<string, string> = {
   "pre-migration":
     "Automatic backup written before upgrading the database schema. Click Restore on the entry above to roll back to it.",
   "pre-upgrade":
@@ -273,11 +264,11 @@ export const DatabaseBackupCard: React.FC<DatabaseBackupCardProps> = ({
           . Encrypted second-folder copies and the complete encrypted backup below include those.
         </p>
         {[...kindsPresent]
-          .filter((k) => (showCliCommands ? KIND_NOTES_WEB[k] : KIND_NOTES_START[k]))
+          .filter((k) => KIND_NOTES[k])
           .map((k) => (
             <p key={k}>
               <span className="font-semibold text-ink">{KIND_LABELS[k]}: </span>
-              {showCliCommands ? KIND_NOTES_WEB[k] : KIND_NOTES_START[k]}
+              {KIND_NOTES[k]}
             </p>
           ))}
         <p>

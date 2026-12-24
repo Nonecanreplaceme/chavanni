@@ -179,6 +179,21 @@ class DatabaseAccessLock:
                         self._exclusive = False
 
 
+def remove_stopped_restore_folders(config: Config) -> None:
+    """Remove the folders of restores that were killed. Only while holding the database lock.
+
+    A restore works in its folder under the exclusive lock, so no restore is using one now.
+    """
+    try:
+        folders = [p for p in config.data_dir.glob(".restore-*") if p.is_dir() and not p.is_symlink()]
+    except OSError:
+        return
+    if os.path.lexists(config.data_dir / RESTORE_JOURNAL_FILENAME):
+        return  # a restore that is still to be finished or undone needs its folder
+    for folder in folders:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 @contextmanager
 def database_access_lock(
     config: Config, *, exclusive: bool = False, recovering: bool = False

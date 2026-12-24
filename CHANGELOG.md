@@ -48,6 +48,9 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - `chavanni start` and the desktop apps no longer take a port that another program uses. When 8765 is busy they take the next free one, so the address that connected apps saved is less likely to change.
 - Quitting the Mac app while it starts works at once.
 - Checking for updates while offline, and a data folder that Chavanni has no permission for, give a plain message.
+- Restoring an encrypted backup on a second computer no longer makes both replace each other's copies in the second backup folder. After moving to a new computer, press **Use this folder for this installation** once in **Settings → Sync & Backups**.
+- `chavanni backup-encrypted --overwrite` replaces only an earlier encrypted backup, never the database or another file.
+- Partial copies left by a backup, upgrade or restore that was stopped are deleted.
 - Buttons, tabs and switches show the hand cursor in every theme, by [Karan Sharma](https://github.com/mr-karan) (#295).
 
 ## [0.5.0] - 2026-12-24

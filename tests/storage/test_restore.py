@@ -17,6 +17,7 @@ from chavanni.core.db.restore import (
     DatabaseInUseError,
     RestoreError,
     database_access_lock,
+    remove_stopped_restore_folders,
     restore_database,
 )
 from chavanni.core.jobs import backup_database
@@ -438,3 +439,24 @@ def test_orphan_warning_during_restore_names_the_live_database(
     assert "accounts row 1 -> pans" in warned
     assert f"sqlite3 {shlex.quote(str(cfg.db_path))} 'PRAGMA foreign_key_check'" in warned
     assert ".restore-" not in warned
+
+
+def test_the_folder_of_a_killed_restore_goes_with_the_next_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _setup(tmp_path)
+    monkeypatch.setenv("CHAVANNI_DATA_DIR", str(cfg.data_dir))
+    monkeypatch.setenv("CHAVANNI_CONFIG_DIR", str(cfg.config_dir))
+    folder = cfg.data_dir / ".restore-abc123"
+    folder.mkdir()
+    (folder / "chavanni.db").write_bytes(b"partial")
+
+    journal = cfg.data_dir / ".restore-journal.json"
+    journal.write_text("{}")
+    remove_stopped_restore_folders(cfg)
+    assert folder.exists(), "the restore can still be finished or undone"
+    journal.unlink()
+
+    cli_main(["run", "backup"])
+    assert not folder.exists()
+    assert cfg.db_path.is_file()

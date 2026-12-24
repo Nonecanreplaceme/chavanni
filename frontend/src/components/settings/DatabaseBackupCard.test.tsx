@@ -117,7 +117,7 @@ describe("DatabaseBackupCard", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("hides CLI wording in KIND_NOTES for pre-migration and pre-restore in start mode", () => {
+  it("shows commands only when the app is not the desktop one", () => {
     const summaryWithTiers = makeSummary({
       backups: [
         {
@@ -154,7 +154,6 @@ describe("DatabaseBackupCard", () => {
     );
 
     expect(screen.queryByText(/uv run chavanni/i)).toBeNull();
-    expect(screen.queryByText(/with the command shown/i)).toBeNull();
     expect(screen.getByText(/Click Restore on the entry above/i)).toBeTruthy();
 
     rerender(
@@ -166,7 +165,6 @@ describe("DatabaseBackupCard", () => {
     );
 
     expect(screen.getAllByText(/uv run chavanni/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/with the command shown/i).length).toBeGreaterThan(0);
   });
 
   it("copies backup path independently from restore command and shows full path on hover", async () => {

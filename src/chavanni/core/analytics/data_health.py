@@ -40,6 +40,7 @@ from chavanni.core.backup_folders import (
     ENCRYPTED_COPY_EXTENSION,
     copy_meta_path,
     marker_problem,
+    read_marker,
     read_second_copy_metadata,
 )
 from chavanni.core.clock import to_ist_date, today_ist
@@ -755,6 +756,7 @@ def second_backup_status(
         "last_attempt_at": None,
         "last_attempt_status": None,
         "same_device": None,
+        "other_installation": False,
         "encrypted": False,
         "encryption_error": None,
         "latest_encrypted": False,
@@ -807,6 +809,10 @@ def second_backup_status(
 
     problem = marker_problem(folder, cfg)
     if problem is not None:
+        marker = read_marker(folder)
+        out["other_installation"] = (
+            marker is not None and marker["installation_id"] != installation_id(cfg)
+        )
         out["status"] = "unavailable"
         out["error"] = problem
         return out

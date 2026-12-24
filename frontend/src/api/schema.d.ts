@@ -9361,6 +9361,11 @@ export interface components {
             /** Same Device */
             same_device?: boolean | null;
             /**
+             * Other Installation
+             * @default false
+             */
+            other_installation: boolean;
+            /**
              * Encrypted
              * @description New copies are encrypted with a passphrase.
              * @default false

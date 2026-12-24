@@ -23,7 +23,7 @@ import sqlite3
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -693,6 +693,15 @@ def install_state_atomically(
         had_old_db = config.db_path.exists()
         had_old_imports = config.imports_dir.exists()
         old_config_bytes = _read_config_files(config)
+        # Two computers restored from one backup must not look like one: each would replace the
+        # other's copies in a shared second backup folder.
+        state = replace(
+            state,
+            config_files={
+                **state.config_files,
+                "installation_id": old_config_bytes["installation_id"],
+            },
+        )
         had_old_config = {name: (config.config_dir / name).exists() for name in MANAGED_CONFIG_FILES}
         new_config = {name: (state.config_files.get(name) is not None) for name in MANAGED_CONFIG_FILES}
         bundle_planned = old_data_present
