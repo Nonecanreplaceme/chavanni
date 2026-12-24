@@ -2,7 +2,7 @@
 
 Notable, user-readable changes for each Chavanni release, newest first. Each version's section is also used as the GitHub Release notes.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-24
 
 ### Added
 - **In-app backup restore and diagnostics** under **Settings → Sync & Backups**, with pre-restore safety snapshots and automatic pausing of webhooks, connected-app tokens, and user plugins on restore.
