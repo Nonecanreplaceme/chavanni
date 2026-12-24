@@ -12,6 +12,7 @@ import { isBalanceAsset } from "../../lib/manualAccounts";
 import { unmatchedBadgeLabel, unmatchedSectionTitle, unmatchedUnitVerb } from "../../lib/unmatched";
 import { accountNameWithOwner } from "../../lib/pan";
 import { Badge, Button, Card, SegmentedControl, Select } from "../ui";
+import { eventTypeLabel, instrumentKindLabel } from "../../lib/labels";
 
 type HoldingDto = components["schemas"]["HoldingDto"];
 type UnmatchedSaleDto = components["schemas"]["UnmatchedSaleDto"];
@@ -108,7 +109,7 @@ export const HoldingsPositionsTab: React.FC<{
                 <QualityBadge quality={h.quality} subject={h.name} compact />
               </div>
               <div className="text-xs text-ink-muted font-mono-figure">
-                <span className="font-mono-code">{h.isin || h.ticker || (h.kind === "fixed_deposit" ? ["Fixed Deposit", !privacy && h.fd_reference_masked].filter(Boolean).join(" · ") : h.kind.toUpperCase())}</span>
+                <span className="font-mono-code">{h.isin || h.ticker || (h.kind === "fixed_deposit" ? ["Fixed Deposit", !privacy && h.fd_reference_masked].filter(Boolean).join(" · ") : instrumentKindLabel(h.kind))}</span>
                 {h.sub_category ? ` · ${h.sub_category}` : ""}
               </div>
               {h.pending_bonus_note && (
@@ -542,7 +543,7 @@ export const HoldingsPositionsTab: React.FC<{
                               {h.name}
                             </div>
                             <div className="text-xs text-ink-muted font-mono-figure break-all">
-                              <span className="font-mono-code">{h.isin || h.ticker || (h.kind === "fixed_deposit" ? ["Fixed Deposit", !privacy && h.fd_reference_masked].filter(Boolean).join(" · ") : h.kind.toUpperCase())}</span>
+                              <span className="font-mono-code">{h.isin || h.ticker || (h.kind === "fixed_deposit" ? ["Fixed Deposit", !privacy && h.fd_reference_masked].filter(Boolean).join(" · ") : instrumentKindLabel(h.kind))}</span>
                               {h.sub_category ? ` · ${h.sub_category}` : ""}
                             </div>
                           </div>
@@ -673,7 +674,7 @@ export const HoldingsPositionsTab: React.FC<{
                     <td>
                       <div className="font-semibold">{sale.instrument_name}</div>
                       <div className="text-xs text-ink-muted font-mono-code">
-                        {sale.isin || sale.kind?.toUpperCase() || ""}
+                        {sale.isin || (sale.kind ? instrumentKindLabel(sale.kind) : "")}
                       </div>
                     </td>
                     <td>
@@ -681,7 +682,7 @@ export const HoldingsPositionsTab: React.FC<{
                         {sale.sell_date}
                       </div>
                       <div className="text-2xs text-ink-muted">
-                        {sale.event_type}
+                        {eventTypeLabel(sale.event_type)}
                       </div>
                     </td>
                     <td className="num">

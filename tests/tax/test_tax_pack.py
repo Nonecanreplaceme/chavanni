@@ -164,7 +164,7 @@ def test_pack_totals_match_tax_api_for_all_demo_pans_and_all_years_with_data(tmp
             assert "2026-12-18 11:30:00 IST" in summary
             assert gains["tax_pack_missing_count"] > 0 if incomplete else gains["tax_pack_missing_count"] == 0
             # Every printed page/section carries the status line.
-            for chunk in summary.split('<section class="sheet">')[1:]:
+            for chunk in summary.split('<section class="sheet')[1:]:
                 assert ("Incomplete" in chunk) if incomplete else ("Complete" in chunk)
 
             totals = _totals(zf.read("tax_totals.csv").decode("utf-8"))
@@ -839,6 +839,7 @@ def test_summary_keeps_names_periods_and_rule_dates(tmp_path: Path) -> None:
             inst = world.instrument(kind="equity", name=name, isin=f"INE000A0107{n}")
             world.buy(world.acc_a, inst, "2024-05-01", "10", "1000")
             world.sell(world.acc_a, inst, "2025-06-01", "10", "1500")
+        world.event(world.acc_a, inst, "DIVIDEND", "2025-12-20", "0", "50")
         ledger = load_ledger(world.conn, as_of=date(2026, 12, 18))
         rep = replay_lots(ledger)
         gains = realized_gains(ledger, "2025-26", WORLD_PAN, replay=rep)
@@ -933,8 +934,8 @@ def _assert_pack_unknown_matches_api(result, gains_api: dict, *, fd) -> None:
                 assert "LTCG 112A" in summary
     # No unknown tax printed as a paisa zero on the cover's totals table.
     if "estimated_total_tax" in unknown:
-        assert "Estimated total capital-gains tax</td><td class=\"num\">0.00" not in summary
-        assert "LTCG 112A</td><td class=\"num\">0.00" not in summary
+        assert "Estimated total capital-gains tax</td><td class=\"num\">unknown" in summary
+        assert "LTCG 112A</td><td class=\"num\">₹0.00" not in summary
 
 
 def test_pack_unknown_figures_match_api_for_every_tax_example(tmp_path: Path) -> None:

@@ -4,6 +4,7 @@ import type { components } from "../../api/schema";
 import { LedgerTable } from "../common/LedgerTable";
 import { Money } from "../money/Money";
 import { Card } from "../ui";
+import { instrumentKindLabel } from "../../lib/labels";
 
 type LookThroughResponse = components["schemas"]["LookThroughResponse"];
 type UncoveredHoldingDto = components["schemas"]["UncoveredHoldingDto"];
@@ -19,7 +20,7 @@ export const UncoveredHoldingsTable: React.FC<{ data: LookThroughResponse; priva
           <div>
             <div className="font-semibold">{row.original.name}</div>
             <div className="font-mono-figure text-xs text-ink-muted">
-              <span className="font-mono-code">{row.original.isin ?? "No ISIN"}</span> · {row.original.kind}
+              <span className="font-mono-code">{row.original.isin ?? "No ISIN"}</span> · {instrumentKindLabel(row.original.kind)}
             </div>
           </div>
         ),
@@ -96,7 +97,7 @@ export const UncoveredHoldingsTable: React.FC<{ data: LookThroughResponse; priva
                       <div className="min-w-0">
                         <div className="font-semibold break-words">{u.name}</div>
                         <div className="font-mono-figure text-xs text-ink-muted break-all">
-                          <span className="font-mono-code">{u.isin ?? "No ISIN"}</span> · {u.kind}
+                          <span className="font-mono-code">{u.isin ?? "No ISIN"}</span> · {instrumentKindLabel(u.kind)}
                         </div>
                       </div>
                       <div className="shrink-0 text-right font-semibold">

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BrokerRecipesCard } from "./BrokerRecipesCard";
 
@@ -83,6 +83,9 @@ describe("BrokerRecipesCard", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: /Remove Acme/i }));
+    const question = await screen.findByRole("alertdialog");
+    expect(screen.queryByText("Acme — Custom CSV")).toBeTruthy();
+    fireEvent.click(within(question).getByRole("button", { name: "Remove" }));
     await waitFor(() => {
       expect(screen.queryByText("Acme — Custom CSV")).toBeNull();
     });

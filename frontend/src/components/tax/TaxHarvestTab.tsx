@@ -64,7 +64,7 @@ export const TaxHarvestTab: React.FC<{
                 />
               </div>{" "}
               {harvest.year_note ? (
-                <>{harvest.year_note}</>
+                <>{plainTaxNote(harvest.year_note)}</>
               ) : harvest.ltcg_112a_headroom == null ? (
                 <>
                   The tax-free room left for long-term equity gains in FY {selectedFy} is unknown:{" "}
@@ -108,12 +108,12 @@ export const TaxHarvestTab: React.FC<{
               )}
               {harvest.option_note && (
                 <p className="mt-1.5 text-sm text-ink-muted">
-                  {harvest.option_note}
+                  {plainTaxNote(harvest.option_note)}
                 </p>
               )}
               {harvest.separate_lists_note && (
                 <p className="mt-1.5 text-sm text-ink-muted">
-                  {harvest.separate_lists_note}
+                  {plainTaxNote(harvest.separate_lists_note)}
                 </p>
               )}
             </div>
@@ -161,7 +161,7 @@ export const TaxHarvestTab: React.FC<{
                   </span>
                 </div>
                 {harvest.loss_offset_note && (
-                  <p className="text-sm text-warning">{harvest.loss_offset_note}</p>
+                  <p className="text-sm text-warning">{plainTaxNote(harvest.loss_offset_note)}</p>
                 )}
                 {harvest.loss_suggestions.length === 0 ? (
                   <Card className="p-5 text-center text-base text-ink-muted whitespace-normal">

@@ -12,7 +12,7 @@ export interface ChartTokens {
   gain: string;
   loss: string;
   surfaceRaised: string;
-  /** Six series for a mix, in order. */
+  /** Ten series for a mix, in order: six colours, then four of them lighter. */
   palette: string[];
   areaFrom: string;
   areaTo: string;
@@ -50,7 +50,7 @@ export function readChartTokens(): ChartTokens {
     gain: get("gain"),
     loss: get("loss"),
     surfaceRaised: get("surface-raised"),
-    palette: [1, 2, 3, 4, 5, 6].map((n) => get(`chart-${n}`)),
+    palette: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => get(`chart-${n}`)),
     areaFrom: get("chart-area-from"),
     areaTo: get("chart-area-to"),
   };

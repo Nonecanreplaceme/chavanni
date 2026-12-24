@@ -12,7 +12,7 @@ const merge = extendTailwindMerge({
         "accent-soft", "indicator", "focus", "check", "check-edge", "check-ink", "highlight",
         "highlight-soft", "gain", "gain-soft", "loss", "loss-soft", "loss-ink", "warning",
         "warning-ink", "warning-soft", "error", "error-soft", "scrim", "chart-main", "chart-compare",
-        "chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-6", "brand",
+        "chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-6", "chart-7", "chart-8", "chart-9", "chart-10", "brand",
         "brand-ink", "brand-ink-muted", "brand-ink-subtle", "brand-line", "brand-icon", "seal", "seal-ring",
         "seal-ink",
       ],

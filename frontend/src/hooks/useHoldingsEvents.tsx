@@ -13,8 +13,15 @@ import {
 import { QualityBadge } from "../components/common/QualityBadge";
 import { Money } from "../components/money/Money";
 import { accountNameWithOwner } from "../lib/pan";
+import { formatUnits } from "../lib/units";
+import { eventTypeLabel } from "../lib/labels";
 
 type RecentEventDto = components["schemas"]["RecentEventDto"];
+
+/** A statement balance that adds nothing, because its units were already in the ledger. */
+function alreadyCounted(ev: RecentEventDto): boolean {
+  return ev.event_type === "OPENING_LOT" && ev.statement_units != null && Number(ev.quantity) === 0;
+}
 
 type EvFilter = "all" | "buys" | "sells" | "income" | "other";
 
@@ -144,15 +151,13 @@ export function useHoldingsEvents({
         ),
       },
       {
-        accessorKey: "event_type",
+        id: "event_type",
+        // The filter finds the words on screen and the code in an export.
+        accessorFn: (r) => `${alreadyCounted(r) ? "Already counted" : eventTypeLabel(r.event_type)} ${r.event_type}`,
         header: "Event",
         cell: ({ row }) => {
           const ev = row.original;
-          const alreadyCounted =
-            ev.event_type === "OPENING_LOT" &&
-            ev.statement_units != null &&
-            Number(ev.quantity) === 0;
-          if (alreadyCounted) {
+          if (alreadyCounted(ev)) {
             return (
               <span className="px-1.5 py-0.5 text-2xs font-semibold rounded-badge border whitespace-nowrap border-rule-strong bg-surface-sunken text-ink-muted">
                 Already counted
@@ -166,7 +171,7 @@ export function useHoldingsEvents({
                   ev.event_type
                 )}`}
               >
-                {ev.event_type}
+                {eventTypeLabel(ev.event_type)}
               </span>
               {ev.nps_scheme_change && (
                 <span
@@ -198,7 +203,7 @@ export function useHoldingsEvents({
         header: "Units",
         cell: ({ row }) => hidesEventUnitsAndPrice(row.original) ? "—" : (
           <span className="inline-flex flex-col items-end">
-            <span>{Number(row.original.quantity).toFixed(4)}</span>
+            <span>{formatUnits(row.original.quantity, 4)}</span>
             {row.original.statement_note && (
               <span className="text-2xs text-ink-muted text-right max-w-[180px] whitespace-normal leading-tight">
                 {row.original.statement_note}
@@ -239,7 +244,7 @@ export function useHoldingsEvents({
             )}
             <QualityBadge
               quality={row.original.quality}
-              subject={`${ev.event_type} ${ev.instrument_name} on ${ev.trade_date}`}
+              subject={`${eventTypeLabel(ev.event_type)} ${ev.instrument_name} on ${ev.trade_date}`}
               compact
             />
           </span>

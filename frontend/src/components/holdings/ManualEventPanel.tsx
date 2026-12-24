@@ -17,6 +17,7 @@ import {
 } from "../../lib/manualEntry";
 import { ManualEventFields } from "./ManualEventFields";
 import { Button, Callout, Field, Input } from "../ui";
+import { instrumentKindLabel } from "../../lib/labels";
 
 type InstrumentSearchDto = components["schemas"]["InstrumentSearchDto"];
 type PanDto = components["schemas"]["PanDto"];
@@ -420,7 +421,7 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
               <div className="min-w-0">
                 <div className="font-semibold text-sm truncate">{item.name}</div>
                 <div className="font-mono-code text-xs text-ink-muted">
-                  {item.kind.toUpperCase()} · {item.isin || item.ticker || "—"}
+                  {instrumentKindLabel(item.kind)} · {item.isin || item.ticker || "—"}
                 </div>
               </div>
               {item.latest_price && (

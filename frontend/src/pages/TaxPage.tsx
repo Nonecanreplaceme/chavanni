@@ -15,6 +15,7 @@ import { Badge, buttonClass, Callout, Card, Select, Tabs } from "../components/u
 import type { EventEditPayload } from "../lib/eventEdit";
 import { maskPanText, panById } from "../lib/pan";
 import { qualityBrief } from "../lib/quality";
+import { plainTaxNote } from "../lib/tax";
 
 type PanDto = components["schemas"]["PanDto"];
 type GainsResponse = components["schemas"]["GainsResponse"];
@@ -269,7 +270,7 @@ export const TaxPage: React.FC<TaxPageProps> = ({
             tone="warning"
             title={`Tax rate labels for FY ${selectedFy || "unknown"} are not verified.`}
           >
-            {taxLabels.stcg_111a_note}
+            {plainTaxNote(taxLabels.stcg_111a_note)}
           </Callout>
         </div>
       )}

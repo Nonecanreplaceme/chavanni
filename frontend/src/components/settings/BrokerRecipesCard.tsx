@@ -3,7 +3,7 @@ import { Trash2, Upload } from "../ui/icons";
 import { apiJson } from "../../lib/api";
 import type { BrokerRecipeDto } from "../../lib/inbox";
 import { ToggleSwitch } from "../common/ToggleSwitch";
-import { Badge, Button, Card } from "../ui";
+import { Badge, Button, Card, ConfirmDialog } from "../ui";
 import type { Tone } from "../ui";
 
 function statusLabel(status: string): string {
@@ -25,6 +25,7 @@ export const BrokerRecipesCard: React.FC<{ onMessage?: (message: string) => void
   const [items, setItems] = useState<BrokerRecipeDto[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
+  const [removing, setRemoving] = useState<BrokerRecipeDto | null>(null);
   const [uploading, setUploading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -222,7 +223,7 @@ export const BrokerRecipesCard: React.FC<{ onMessage?: (message: string) => void
                         size="sm"
                         icon={<Trash2 />}
                         disabled={busyIds.has(recipe.id)}
-                        onClick={() => void removeRecipe(recipe)}
+                        onClick={() => setRemoving(recipe)}
                         aria-label={`Remove ${recipe.name}`}
                       >
                         {busyIds.has(recipe.id) ? "Removing…" : "Remove"}
@@ -237,6 +238,23 @@ export const BrokerRecipesCard: React.FC<{ onMessage?: (message: string) => void
           </tbody>
         </table>
       </div>
+      {removing && (
+        <ConfirmDialog
+          open
+          onOpenChange={(next) => {
+            if (!next) setRemoving(null);
+          }}
+          title={`Remove ${removing.name}?`}
+          description="Chavanni no longer reads this broker's files by itself. What you imported stays. To use the recipe again, load its file."
+          confirmLabel="Remove"
+          tone="danger"
+          onConfirm={() => {
+            const recipe = removing;
+            setRemoving(null);
+            void removeRecipe(recipe);
+          }}
+        />
+      )}
     </Card>
   );
 };

@@ -23,6 +23,8 @@ import { PanText } from "../common/PanText";
 import { ResultMessage } from "../common/ResultMessage";
 import { Badge, Button, Callout, Card, Checkbox, Input, NativeSelect } from "../ui";
 import type { Tone } from "../ui";
+import { formatUnits, groupDigits } from "../../lib/units";
+import { eventTypeLabel } from "../../lib/labels";
 
 type PanDto = components["schemas"]["PanDto"];
 type ReviewItemSummaryDto = components["schemas"]["ReviewItemSummaryDto"];
@@ -105,7 +107,8 @@ function rowValue(
   // The units of a balance asset can be rupees too.
   const isAmount =
     AMOUNT_FIELDS.has(field) || (field === "quantity" && isBalanceAsset(op.instrument_kind ?? ""));
-  return privacy && isAmount ? "₹ •••••" : String(value);
+  if (privacy && isAmount) return "₹ •••••";
+  return field === "quantity" || AMOUNT_FIELDS.has(field) ? groupDigits(String(value)) : String(value);
 }
 
 /** A connected app wrote this, so any number in it can be an amount. */
@@ -1182,7 +1185,7 @@ export const InboxReviewTab: React.FC<{
                                           <div className="font-semibold">
                                             <span className="font-mono-code">#{op.event_id}</span>{" "}
                                             · {op.trade_date} ·{" "}
-                                            <span className="font-mono-code">{op.event_type}</span>{" "}
+                                            {eventTypeLabel(op.event_type ?? "")}{" "}
                                             · {op.instrument_name || "Transaction"}
                                           </div>
                                           {op.account_label && (
@@ -1275,7 +1278,7 @@ export const InboxReviewTab: React.FC<{
                                           <div className="font-semibold">
                                             <span className="font-mono-code">#{op.event_id}</span>{" "}
                                             · {op.trade_date} ·{" "}
-                                            <span className="font-mono-code">{op.event_type}</span>{" "}
+                                            {eventTypeLabel(op.event_type ?? "")}{" "}
                                             · {op.instrument_name || "Transaction"}
                                           </div>
                                           {op.account_label && (
@@ -1776,7 +1779,7 @@ export const InboxReviewTab: React.FC<{
                                 )}
                               </td>
                               <td className="font-mono-code">{ev.trade_date}</td>
-                              <td className="font-mono-code">{ev.event_type}</td>
+                              <td>{eventTypeLabel(ev.event_type)}</td>
                               <td>
                                 <div className="font-medium">{ev.instrument_name}</div>
                                 {ev.isin && (
@@ -1786,7 +1789,7 @@ export const InboxReviewTab: React.FC<{
                                 )}
                               </td>
                               <td>{ev.account_label}</td>
-                              <td className="num font-mono-code">{ev.quantity}</td>
+                              <td className="num font-mono-code">{formatUnits(ev.quantity)}</td>
                               <td className="num">
                                 <Money value={ev.amount} privacy={privacy} />
                               </td>

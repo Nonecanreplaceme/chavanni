@@ -50,6 +50,7 @@ from chavanni.core.ledger.engine import (
 from chavanni.core.ledger.models import ImportCoverage, Ledger
 from chavanni.core.ledger.quality import gains_report_quality
 from chavanni.core.log_redaction import redact_text
+from chavanni.core.number_format import format_inr
 from chavanni.core.permissions import ensure_private_dir, open_private_lock_file
 from chavanni.core.secrets import mask_pan
 from chavanni.core.settings import effective_staleness_days, get_app_settings
@@ -102,26 +103,6 @@ _RULE_METADATA: dict[str, dict[str, str]] = {
 
 _MMDD_RE = re.compile(r"^(\d{2})-(\d{2})$")
 _CORP_ACTION_OPS = frozenset({"corporate_action", "corporate_action_notice"})
-
-
-def _fmt_inr(amount: Decimal) -> str:
-    """Format a Decimal rupee amount in Indian comma grouping (whole rupees for concise alert copy)."""
-    rounded = amount.quantize(Decimal("1"))
-    neg = rounded < 0
-    s = str(abs(int(rounded)))
-    if len(s) <= 3:
-        grouped = s
-    else:
-        last3 = s[-3:]
-        rest = s[:-3]
-        parts: list[str] = []
-        while len(rest) > 2:
-            parts.append(rest[-2:])
-            rest = rest[:-2]
-        if rest:
-            parts.append(rest)
-        grouped = ",".join(reversed(parts)) + "," + last3
-    return f"-{grouped}" if neg else grouped
 
 
 def _person_label(ledger: Ledger, pan: str) -> str:
@@ -416,9 +397,9 @@ def _eval_ltcg_112a_headroom(
                     severity=severity,
                     title=f"112A headroom left for {person} (FY {current_fy})",
                     body=(
-                        f"{person} can realize up to ₹{_fmt_inr(report.ltcg_112a_headroom)} more "
+                        f"{person} can realize up to {format_inr(report.ltcg_112a_headroom)} more "
                         f"Section 112A LTCG in FY {current_fy} without increasing estimated tax "
-                        f"(above your ₹{_fmt_inr(min_headroom)} threshold).{note_suffix}"
+                        f"(above your {format_inr(min_headroom)} threshold).{note_suffix}"
                     ),
                     link=link,
                     figure_unknown=False,
@@ -802,7 +783,7 @@ def _eval_holding_concentration(
                         title=f"Holding above {max_pct:f}% limit: {h_name}",
                         body=(
                             f"{h_name} is {pct:.1f}% of {scope_label} "
-                            f"(₹{_fmt_inr(mv)} of ₹{_fmt_inr(total_value)}), above your "
+                            f"({format_inr(mv)} of {format_inr(total_value)}), above your "
                             f"{max_pct:f}% threshold."
                         ),
                         link=link,

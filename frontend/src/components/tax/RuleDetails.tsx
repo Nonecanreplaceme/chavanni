@@ -4,6 +4,7 @@ import type { components } from "../../api/schema";
 import { qualityExplanation } from "../../lib/quality";
 import { costSourceLabel, evidenceLabel, lowerOrUpper } from "../../lib/tax";
 import { Badge } from "../ui";
+import { plainTaxNote } from "../../lib/tax";
 
 type TaxRuleDto = components["schemas"]["TaxRuleDto"];
 type QualityDto = components["schemas"]["QualityDto"];
@@ -104,7 +105,7 @@ export const RuleDetails: React.FC<{
       )}
       {ruleNote && (
         <p className="text-ink">
-          <strong>Reading:</strong> {ruleNote}
+          <strong>Reading:</strong> {plainTaxNote(ruleNote)}
         </p>
       )}
       {quality && quality.state !== "exact" && (
@@ -142,7 +143,7 @@ export const RuleDetails: React.FC<{
                   rel="noreferrer"
                   className="text-xs text-accent underline break-all"
                 >
-                  {rule.anchor}
+                  How this was checked
                 </a>
               </li>
             ))}

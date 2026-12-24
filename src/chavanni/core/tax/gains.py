@@ -52,6 +52,7 @@ from chavanni.core.ledger.quality import (
     is_bonus_credit,
 )
 from chavanni.core.log_redaction import mask_pans_in_text
+from chavanni.core.number_format import format_inr
 from chavanni.core.rounding import to_paisa, without_noise
 from chavanni.core.sgb import effective_sgb_details
 from chavanni.core.tax.bonus_stripping import (
@@ -2561,7 +2562,7 @@ def _option_saving(before: _TrialMetrics, after: _TrialMetrics) -> tuple[Decimal
 
 
 def _money_text(value: Decimal) -> str:
-    return f"₹{value:,.2f}"
+    return format_inr(value, 2)
 
 
 def _statement_bonus_credit_risk(

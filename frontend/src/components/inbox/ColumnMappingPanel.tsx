@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiJson } from "../../lib/api";
 import type { ColumnMappingPlan } from "../../lib/inbox";
 import { Button, Callout, Checkbox, Field, Input, Select } from "../ui";
+import { eventTypeLabel } from "../../lib/labels";
 
 interface InstrumentChoice {
   isin?: string | null;
@@ -857,7 +858,7 @@ export const ColumnMappingPanel: React.FC<{
                 {plan.sample_rows.map((row, idx) => (
                   <tr key={idx}>
                     <td className="whitespace-nowrap">{row.date}</td>
-                    <td>{row.event_type}</td>
+                    <td>{eventTypeLabel(row.event_type)}</td>
                     <td className="whitespace-normal">{row.name}</td>
                     <td className="num">{row.quantity}</td>
                     <td className="num">{row.price}</td>

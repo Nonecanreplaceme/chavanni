@@ -44,6 +44,7 @@ from chavanni.core.ingest.parsers.mfcentral_cas import (
 )
 from chavanni.core.ledger.disclosure_rows import isin_security_kind
 from chavanni.core.ledger.models import is_etf_instrument
+from chavanni.core.number_format import format_inr
 
 PARSER_VERSION = "cas-v3"
 CORE_CAS_SOURCE_KINDS: frozenset[str] = frozenset(
@@ -473,7 +474,7 @@ def _parse_demat_cas(cas_data: dict[str, Any], file_type: str) -> ParsedStatemen
                 if reported_balance - holdings_sum > Decimal("1.00"):
                     warnings.append(
                         f"{inst_label} Demat Account ({acc_name or ext_id}): the holdings read "
-                        f"add up to ₹{holdings_sum} but the statement total is ₹{reported_balance}. "
+                        f"add up to {format_inr(holdings_sum, 2)} but the statement total is {format_inr(reported_balance, 2)}. "
                         "A holding row or a whole section may not have been read."
                     )
             elif (
@@ -484,7 +485,7 @@ def _parse_demat_cas(cas_data: dict[str, Any], file_type: str) -> ParsedStatemen
             ):
                 warnings.append(
                     f"{inst_label} Demat Account ({acc_name or ext_id}): the statement reports "
-                    f"₹{reported_balance} but no holdings rows were read. "
+                    f"{format_inr(reported_balance, 2)} but no holdings rows were read. "
                     "A holding row or a whole section may not have been read."
                 )
             acc_key = account_key("demat", inst_label, ext_id)

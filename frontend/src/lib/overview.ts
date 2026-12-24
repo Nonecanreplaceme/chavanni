@@ -42,4 +42,4 @@ export function eventTypePillClass(eventType: string): string {
 }
 
 /** Swatch classes for the chart series, in order; index with idx % chartSwatches.length. */
-export const chartSwatches = ["bg-chart-1", "bg-chart-2", "bg-chart-3", "bg-chart-4", "bg-chart-5", "bg-chart-6"] as const;
+export const chartSwatches = ["bg-chart-1", "bg-chart-2", "bg-chart-3", "bg-chart-4", "bg-chart-5", "bg-chart-6", "bg-chart-7", "bg-chart-8", "bg-chart-9", "bg-chart-10"] as const;

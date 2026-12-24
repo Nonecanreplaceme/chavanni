@@ -13,10 +13,10 @@ from chavanni.core import clock
 from chavanni.core.db.connect import write_tx
 from chavanni.core.ledger.engine import load_ledger
 from chavanni.core.ledger.mutations import edit_event
+from chavanni.core.number_format import format_inr
 from chavanni.core.rounding import to_paisa
 from chavanni.core.tax.bonus_stripping import indian_fy
 from chavanni.core.tax.gains import tax_harvesting
-from chavanni.core.tax.rules import format_inr
 from tests.ledger.test_demat_statement_balances import _statement_spec
 from tests.ledger.test_event_edit_validation import _patch, demo  # noqa: F401
 from tests.ledger.test_same_day_units_and_part_settlement import (

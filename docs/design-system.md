@@ -35,7 +35,7 @@ Colours are named by their job. Use the class, not the variable: `bg-surface`, `
 | `scrim` | Behind a dialog or the slide-over panel |
 | `brand` (`-ink`, `-line`), `seal` | The sign-in screen's panel, and the brand mark |
 | `chart-main`, `chart-compare` | Your own line, and what it is compared with |
-| `chart-1` to `chart-6` | Parts of a whole, in this order |
+| `chart-1` to `chart-10` | Parts of a whole, in this order. A theme sets the first six; `theme.css` makes the rest |
 
 Text on a filled colour uses that colour's `-ink`: `bg-primary text-primary-ink`, `bg-loss text-loss-ink`. White text on a fill fails contrast in dark mode, where the fills are light.
 

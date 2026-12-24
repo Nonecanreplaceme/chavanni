@@ -8,6 +8,8 @@ import { UnknownFileGuidance } from "./UnknownFileGuidance";
 import { ColumnMappingPanel } from "./ColumnMappingPanel";
 import { Badge, Button, Callout, SegmentedControl, Select } from "../ui";
 import type { Tone } from "../ui";
+import { formatUnits } from "../../lib/units";
+import { eventTypeLabel } from "../../lib/labels";
 
 function recipeStatusLabel(status: string): string {
   if (status === "confirmed") return "Confirmed";
@@ -292,8 +294,8 @@ export const InboxPreviewItem: React.FC<{
                                               {c.person} · {c.account}
                                             </div>
                                           </td>
-                                          <td className="num">{c.units_before}</td>
-                                          <td className="num">{c.units_after}</td>
+                                          <td className="num">{formatUnits(c.units_before)}</td>
+                                          <td className="num">{formatUnits(c.units_after)}</td>
                                         </tr>
                                       ))}
                                     </tbody>
@@ -459,10 +461,10 @@ export const InboxPreviewItem: React.FC<{
                                       <li key={r.event_id}>
                                         <span className="font-mono-code">#{r.event_id}</span>{" "}
                                         {r.event_type === "TRANSFER_IN" ? "credit" : "debit"} of{" "}
-                                        {Number(r.quantity).toFixed(4)} on {r.trade_date} ·{" "}
+                                        {formatUnits(r.quantity, 4)} on {r.trade_date} ·{" "}
                                         {r.account_label}
                                         {Number(r.remainder) > 0
-                                          ? ` · ${Number(r.remainder).toFixed(4)} units stay unsettled`
+                                          ? ` · ${formatUnits(r.remainder, 4)} units stay unsettled`
                                           : ""}
                                       </li>
                                     ))}
@@ -531,7 +533,7 @@ export const InboxPreviewItem: React.FC<{
                                           <td className="font-mono-figure text-sm whitespace-nowrap">
                                             {d.trade_date}
                                           </td>
-                                          <td>{d.event_type}</td>
+                                          <td>{eventTypeLabel(d.event_type)}</td>
                                           <td className="font-semibold">
                                             {d.instrument_name}
                                             {d.fd_reference_masked && !privacy && (
@@ -541,7 +543,7 @@ export const InboxPreviewItem: React.FC<{
                                           <td className="text-sm text-ink-muted">
                                             {d.account_label}
                                           </td>
-                                          <td className="num">{Number(d.quantity).toFixed(4)}</td>
+                                          <td className="num">{formatUnits(d.quantity, 4)}</td>
                                           <td className="num">
                                             {alreadyCounted ? (
                                               <span className="text-ink-muted">—</span>

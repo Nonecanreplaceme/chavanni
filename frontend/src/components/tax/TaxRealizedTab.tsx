@@ -11,6 +11,7 @@ import { RuleDetails } from "./RuleDetails";
 import { TaxSpeculativeSection } from "./TaxSpeculativeSection";
 import { TaxIncompleteSection } from "./TaxIncompleteSection";
 import type { EventEditPayload } from "../../lib/eventEdit";
+import { formatUnits } from "../../lib/units";
 
 type GainsResponse = components["schemas"]["GainsResponse"];
 type RealizedGainRowDto = components["schemas"]["RealizedGainRowDto"];
@@ -178,7 +179,7 @@ export const TaxRealizedTab: React.FC<{
         id: "units",
         accessorFn: (r) => Number(r.units),
         header: "Units",
-        cell: ({ row }) => Number(row.original.units).toFixed(3),
+        cell: ({ row }) => formatUnits(row.original.units, 3),
       },
       {
         id: "cost_of_acquisition",

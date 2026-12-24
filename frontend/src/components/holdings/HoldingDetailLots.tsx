@@ -4,6 +4,7 @@ import { QualityBadge } from "../common/QualityBadge";
 import { Money } from "../money/Money";
 import { accountNameWithOwner } from "../../lib/pan";
 import { Badge, Button } from "../ui";
+import { formatUnits } from "../../lib/units";
 
 type HoldingDetailResponse = components["schemas"]["HoldingDetailResponse"];
 
@@ -49,9 +50,7 @@ export const HoldingDetailLots: React.FC<{
                         {accountNameWithOwner(l.account_label, l.owner_pan)}
                       </td>
                       <td className="num">
-                        {Number.isFinite(Number(l.remaining_units))
-                          ? Number(l.remaining_units).toFixed(3)
-                          : l.remaining_units}
+                        {formatUnits(l.remaining_units, 3)}
                       </td>
                       <td className="num">
                         {!l.cost_with_fees ? (

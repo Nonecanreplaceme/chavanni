@@ -9,6 +9,7 @@ import { Fmv2018Panel } from "./Fmv2018Panel";
 import { SgbDetailsPanel } from "./SgbDetailsPanel";
 import { TaxClassPanel } from "./TaxClassPanel";
 import { Button, Callout } from "../ui";
+import { eventTypeLabel } from "../../lib/labels";
 export const HoldingDetailSummary: React.FC<{
   detail: components["schemas"]["HoldingDetailResponse"];
   privacy: boolean;
@@ -235,7 +236,7 @@ export const HoldingDetailSummary: React.FC<{
                     {Number(sale.units).toLocaleString("en-IN", {
                       maximumFractionDigits: 4,
                     })}{" "}
-                    units ({sale.event_type}) · {accountNameWithOwner(sale.account_label, ownerByAccount.get(sale.account_id))}
+                    units ({eventTypeLabel(sale.event_type)}) · {accountNameWithOwner(sale.account_label, ownerByAccount.get(sale.account_id))}
                     <span className="block text-sm text-ink-muted">
                       {sale.cause}
                     </span>

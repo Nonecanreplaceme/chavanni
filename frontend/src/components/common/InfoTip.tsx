@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { getTopFocusTrapRoot } from "../../hooks/useFocusTrap";
 import { useTheme } from "../../theme/store";
 import { cx } from "../ui/cx";
+import { plainTaxNote } from "../../lib/tax";
 import { popupClass } from "../ui/Select";
 
 export const GLOSSARY = {
@@ -188,7 +189,7 @@ export const InfoTip: React.FC<InfoTipProps> = ({
 
   const entry = term ? GLOSSARY[term] : undefined;
   const title = label || entry?.term || "";
-  const body = explanation || entry?.explanation || "";
+  const body = plainTaxNote(explanation || entry?.explanation || "");
 
   // An explanation taller than the room it gets scrolls. Then it takes keyboard focus and the
   // pointer, so its text can be scrolled; one with a fix link takes the pointer so the link works.

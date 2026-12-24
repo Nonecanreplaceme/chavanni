@@ -8,7 +8,6 @@ import {
   corporateActionUpdateBody,
   EARLIEST_ACTION_DATE,
   emptyCorporateActionForm,
-  formatUnits,
   formFromBonusCreditPrefill,
   formFromSaved,
   isEditableActionKind,
@@ -23,6 +22,7 @@ import { formatDayMonth, formatIstDate, todayIst } from "../../lib/istDate";
 import { makeSaveKey } from "../../lib/saveKey";
 import { Money } from "../money/Money";
 import { Button, Callout, Checkbox, Field, IconButton, Input, NativeSelect, Spinner } from "../ui";
+import { formatUnits } from "../../lib/units";
 
 type CorporateActionDto = components["schemas"]["CorporateActionDto"];
 type PreviewResponse = components["schemas"]["CorporateActionPreviewResponse"];

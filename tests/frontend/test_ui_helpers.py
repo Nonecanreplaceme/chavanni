@@ -141,14 +141,14 @@ assert.deepEqual(holdingTotals([]), {
 const quality = {
   state: "incomplete",
   label: "Incomplete",
-  note: "Incomplete — leaves something out. Cost unknown: 1 item, affected value ₹391,600.00.",
+  note: "Incomplete — leaves something out. Cost unknown: 1 item, affected value ₹3,91,600.00.",
   link_path: "/holdings",
   link_label: "Enter cost & date",
   reasons: [
     {
       code: "cost_unknown",
       label: "Cost unknown",
-      note: "The statement lists the units but not what was paid. 1 item affected; affected value ₹391,600.00. The total is ₹1,483,600.00.",
+      note: "The statement lists the units but not what was paid. 1 item affected; affected value ₹3,91,600.00. The total is ₹14,83,600.00.",
       count: 1,
       value: "391600.00",
       value_unknown: false,
@@ -157,16 +157,16 @@ const quality = {
     },
   ],
 };
-assert.equal(maskQualityText("affected value ₹391,600.00", true), "affected value ₹••••");
-assert.equal(maskQualityText("affected value ₹391,600.00", false), "affected value ₹391,600.00");
+assert.equal(maskQualityText("affected value ₹3,91,600.00", true), "affected value ₹••••");
+assert.equal(maskQualityText("affected value ₹3,91,600.00", false), "affected value ₹3,91,600.00");
 const hidden = qualityExplanation(quality, true);
-assert.ok(!hidden.includes("391,600") && !hidden.includes("1,483,600"), hidden);
+assert.ok(!hidden.includes("3,91,600") && !hidden.includes("14,83,600"), hidden);
 assert.ok(hidden.includes("₹••••"), hidden);
 assert.equal(
   qualityExplanation(quality, false),
   `Cost unknown: ${quality.reasons[0].note}`
 );
-assert.ok(!qualityExplanation(quality, true).includes("391,600"));
+assert.ok(!qualityExplanation(quality, true).includes("3,91,600"));
 assert.equal(qualityBadgeAriaLabel("Net worth", quality), "Explain Net worth: Incomplete");
 assert.equal(qualityBadgeAriaLabel("Tax", quality), "Explain Tax: Incomplete");
 

@@ -6,8 +6,9 @@ import calendar
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import Context, Decimal
+from decimal import Decimal
 
+from chavanni.core.number_format import format_inr
 from chavanni.core.rounding import to_paisa
 from chavanni.core.sgb import SgbDetails
 
@@ -1643,34 +1644,6 @@ def _pct(rate: Decimal) -> str:
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return f"{text}%"
-
-
-def format_inr(amount: Decimal, decimals: int = 0) -> str:
-    """Indian digit grouping (₹4,93,98,115.20), with optional decimal places."""
-    sign = "−" if amount < 0 else ""
-    value = abs(amount)
-    if decimals > 0:
-        quant = Decimal(1).scaleb(-decimals)
-        text = f"{value.quantize(quant, context=Context(prec=60)):.{decimals}f}"
-        whole, frac = text.split(".")
-        digits = whole.lstrip("0") or "0"
-    else:
-        digits = f"{int(value):d}"
-        frac = ""
-    if len(digits) <= 3:
-        grouped = digits
-    else:
-        last_three = digits[-3:]
-        rest = digits[:-3]
-        parts: list[str] = []
-        while len(rest) > 2:
-            parts.insert(0, rest[-2:])
-            rest = rest[:-2]
-        if rest:
-            parts.insert(0, rest)
-        grouped = ",".join([*parts, last_three])
-    suffix = f".{frac}" if decimals > 0 else ""
-    return f"{sign}₹{grouped}{suffix}"
 
 
 def _inr(amount: Decimal) -> str:
