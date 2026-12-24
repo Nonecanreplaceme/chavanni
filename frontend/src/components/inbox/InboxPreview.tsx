@@ -2,7 +2,7 @@ import { CheckCircle2, ChevronDown, ChevronRight, Eye, EyeOff } from "../ui/icon
 import React, { useEffect, useRef, useState } from "react";
 import { accountNameWithOwner, maskPan, panOptionLabel } from "../../lib/pan";
 import type { InboxImportState } from "../../hooks/useInboxImport";
-import { PAN_PATTERN, cardKey, type AccountDto, type PanDto } from "../../lib/inbox";
+import { PAN_PATTERN, cardKey, hasUnfinishedPreview, type AccountDto, type PanDto } from "../../lib/inbox";
 import { InboxPreviewItem } from "./InboxPreviewItem";
 import { sourceKindLabel } from "../../lib/sourceLabels";
 import { maskPanText } from "../../lib/pan";
@@ -65,8 +65,10 @@ export const InboxPreview: React.FC<{
     setSharedPan("");
     void repreviewWithPanMap(nextMap);
   };
+  const seenFocusTickRef = useRef(0);
   useEffect(() => {
-    if (!previewFocusTick) return;
+    if (!previewFocusTick || previewFocusTick === seenFocusTickRef.current) return;
+    seenFocusTickRef.current = previewFocusTick;
     if (missingCountRef.current > 0 && firstMissingRef.current) {
       firstMissingRef.current.focus();
     } else {
@@ -76,7 +78,7 @@ export const InboxPreview: React.FC<{
   return (
             <Card className="p-4 sm:p-5 space-y-4 border-rule-strong">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-rule">
-                <div>
+                <div className="min-w-0 wrap-anywhere">
                   <h2
                     id="inbox-preview-heading"
                     ref={previewHeadingRef}
@@ -612,6 +614,16 @@ export const InboxPreview: React.FC<{
                           previewWithRecipe={s.previewWithRecipe}
                           previewBusy={previewing || committing}
                           commitBusy={committing}
+                          otherFilesWait={hasUnfinishedPreview(
+                            batchItems.filter((it) => it.id !== item.id)
+                          )}
+                          onReadAgain={(importId) => {
+                            s.startReread(importId, s.password, item.file).catch((err: unknown) =>
+                              s.setError(
+                                err instanceof Error ? err.message : "Could not read this file again"
+                              )
+                            );
+                          }}
                         />
                       )}
                     </div>

@@ -7,7 +7,7 @@ import {
   test,
   type AppServer,
 } from "./fixtures";
-import { choose } from "./uiChecks";
+import { addOverflowFailures, choose } from "./uiChecks";
 
 let server: AppServer;
 
@@ -138,6 +138,38 @@ test("typing and choosing in the matching form keeps text and focus", async ({ p
   await expect(kind).toHaveText("Shares or ETFs");
   await planResponse;
   await expect(kind).toBeFocused();
+});
+
+test("an import under review, with a very long file name, is still there after visiting another page", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openApp(page, "/inbox");
+  const csv = [
+    "Trade Date,Type,Stock Name,Ticker,Qty,Rate,Amount",
+    "05/06/2026,Purchase,Chavanni E2E Holding Ltd,CHVNE2E,1,100.00,100.00",
+    "",
+  ].join("\n");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: `${"statement_".repeat(20)}.csv`,
+    mimeType: "text/csv",
+    buffer: Buffer.from(csv),
+  });
+  await page.getByRole("button", { name: "Preview diff" }).click();
+  await page.getByRole("button", { name: "Match the columns yourself" }).click();
+  const account = page.getByLabel("Account name");
+  await account.fill("Father Demat");
+  const failures: string[] = [];
+  await addOverflowFailures(page, "import with a long file name", failures);
+  expect(failures).toEqual([]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  const nav = page.getByRole("navigation", { name: "Primary" });
+  await nav.getByRole("button", { name: "Holdings" }).click();
+  await expect(page.getByRole("heading", { name: "Holdings", level: 1 })).toBeVisible();
+  await expect(account).toBeHidden();
+  await nav.getByRole("button", { name: /^Inbox/ }).click();
+  await expect(account).toHaveValue("Father Demat");
 });
 
 test("a failed column read hides the old Still needed list until Try again succeeds", async ({ page }) => {

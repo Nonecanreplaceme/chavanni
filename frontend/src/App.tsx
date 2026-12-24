@@ -6,7 +6,7 @@ import { QualityUiContext } from "./components/common/QualityBadge";
 import type { EventEditPayload } from "./lib/eventEdit";
 import type { ManualPrefill } from "./components/holdings/ManualEventPanel";
 import { AppShell, type NavBadge, type NavTab } from "./components/shell/AppShell";
-import { RightPanel } from "./components/shell/RightPanel";
+import { leavePanel, RightPanel } from "./components/shell/RightPanel";
 import { Button, Callout, Card, Spinner, TooltipProvider } from "./components/ui";
 import { hasOpenFocusTrap } from "./hooks/useFocusTrap";
 import { useAuthStatus } from "./hooks/useAuthStatus";
@@ -222,6 +222,14 @@ function initialTab(): NavTab {
   return fromPath && NAV_TABS.includes(fromPath) ? fromPath : "overview";
 }
 
+let warnBeforeUnload = false;
+
+/** A reload the app needs, such as after switching to sample data; the browser must not ask. */
+function reloadApp() {
+  warnBeforeUnload = false;
+  window.location.reload();
+}
+
 // One tooltip provider for the whole app, so tooltips share one open delay.
 export const App: React.FC = () => (
   <TooltipProvider>
@@ -231,6 +239,18 @@ export const App: React.FC = () => (
 
 const AppRoot: React.FC = () => {
   const [tab, setTab] = useState<NavTab>(initialTab);
+  // Set by the Inbox while files wait in Import; it keeps the page mounted on other tabs.
+  const [inboxUnfinished, setInboxUnfinished] = useState(false);
+  const [restoreCount, setRestoreCount] = useState(0);
+  useEffect(() => {
+    if (!inboxUnfinished) return;
+    warnBeforeUnload = true;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (warnBeforeUnload) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [inboxUnfinished]);
   // The PAN scope is held as the opaque `pan_id` from /api/meta, never the PAN, so it can go in
   // query strings without reaching access logs or browser history.
   const [selectedPan, setSelectedPan] = useState("");
@@ -444,7 +464,7 @@ const AppRoot: React.FC = () => {
           plugins_version?: string;
         }>("/api/data-mode");
         if (!stopped && res.data_mode !== dataMode) {
-          window.location.reload();
+          reloadApp();
           return;
         }
         if (!stopped && res.ledger_version) {
@@ -486,6 +506,11 @@ const AppRoot: React.FC = () => {
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [auth?.authenticated, auth?.scope, dataMode, tab]);
+  // The lock screen drops the pages, and with them any unfinished import.
+  const locked = auth !== null && (!auth.authenticated || auth.scope !== "full");
+  useEffect(() => {
+    if (locked) setInboxUnfinished(false);
+  }, [locked]);
   useEffect(() => {
     setKnownPans((meta?.pans || []).map((p) => p.pan));
   }, [meta]);
@@ -655,11 +680,13 @@ const AppRoot: React.FC = () => {
         if (target) {
           e.preventDefault();
           gChordRef.current = 0;
-          setTab(target);
-          if (target !== "holdings") {
-            setSelectedInstrumentId(null);
-            setManualPanelOpen(false);
-          }
+          leavePanel(() => {
+            setTab(target);
+            if (target !== "holdings") {
+              setSelectedInstrumentId(null);
+              setManualPanelOpen(false);
+            }
+          });
         }
       }
     };
@@ -834,7 +861,7 @@ const AppRoot: React.FC = () => {
   const handleEnterSample = useCallback(async () => {
     try {
       await apiJson("/api/sample-data/enter", { method: "POST" });
-      window.location.reload();
+      reloadApp();
     } catch (e) {
       setBannerError(e instanceof Error ? e.message : "Could not open sample data");
     }
@@ -843,7 +870,7 @@ const AppRoot: React.FC = () => {
   const handleLeaveSample = useCallback(async () => {
     try {
       await apiJson("/api/sample-data/leave", { method: "POST" });
-      window.location.reload();
+      reloadApp();
     } catch (e) {
       setBannerError(e instanceof Error ? e.message : "Could not leave sample data");
     }
@@ -1103,23 +1130,25 @@ const AppRoot: React.FC = () => {
     <QualityUiContext.Provider value={qualityUi}>
     <AppShell
       activeTab={tab}
-      onSelectTab={(t) => {
-        setSettingsSubTabRequest(null);
-        setInboxJob(null);
-        setTab(t);
-        if (t !== "holdings") {
-          setSelectedInstrumentId(null);
-          setPendingEditEventId(null);
-          setPendingFmvOpen(false);
-          setManualPanelOpen(false);
-          setHoldingsNotice(null);
-        }
-      }}
+      onSelectTab={(t) =>
+        leavePanel(() => {
+          setSettingsSubTabRequest(null);
+          setInboxJob(null);
+          setTab(t);
+          if (t !== "holdings") {
+            setSelectedInstrumentId(null);
+            setPendingEditEventId(null);
+            setPendingFmvOpen(false);
+            setManualPanelOpen(false);
+            setHoldingsNotice(null);
+          }
+        })
+      }
       pans={pans}
       selectedPan={selectedPan}
-      onSelectPan={setSelectedPan}
+      onSelectPan={(pan) => leavePanel(() => setSelectedPan(pan))}
       selectedBucket={selectedBucket}
-      onSelectBucket={setSelectedBucket}
+      onSelectBucket={(bucket) => leavePanel(() => setSelectedBucket(bucket))}
       sampleMode={dataMode === "sample"}
       privacy={privacy}
       onTogglePrivacy={() => setPrivacy((v) => !v)}
@@ -1331,11 +1360,13 @@ const AppRoot: React.FC = () => {
               bucket={pageBucket}
               privacy={privacy}
               sampleMode={dataMode === "sample"}
-              onSelectInstrument={(id) => {
-                setManualPanelOpen(false);
-                setPendingFmvOpen(false);
-                setSelectedInstrumentId(id);
-              }}
+              onSelectInstrument={(id) =>
+                leavePanel(() => {
+                  setManualPanelOpen(false);
+                  setPendingFmvOpen(false);
+                  setSelectedInstrumentId(id);
+                })
+              }
               onOpenManualPanel={() => {
                 setSelectedInstrumentId(null);
                 setPendingFmvOpen(false);
@@ -1386,100 +1417,6 @@ const AppRoot: React.FC = () => {
                 setSelectedInstrumentId(instrumentId);
               }}
               onError={(message) => setBannerError(message)}
-            />
-          )}
-
-          {tab === "inbox" && (
-            <InboxPage
-              imports={imports}
-              jobs={jobs}
-              pans={pans}
-              accounts={meta?.accounts || []}
-              scheduledJobs={settingsSummary?.scheduled_jobs || []}
-              staleChips={overview?.freshness_chips.filter((c) => c.stale) || []}
-              activeSubTab={inboxSubTab}
-              pendingReviewCount={pendingReviewCount}
-              reviewQueueVersion={reviewQueueVersion}
-              activeAlertCount={activeAlertCount}
-              alertsVersion={alertsVersion}
-              onChangeSubTab={(next) => {
-                setInboxSubTab(next);
-                setInboxSubTabExplicit(true);
-                setInboxJob(null);
-              }}
-              onReviewMutated={async () => {
-                await refreshAfterWrite();
-              }}
-              onQueueStatus={(count, version) => {
-                setPolledPendingReviewCount(count);
-                if (version) setPolledReviewQueueVersion(version);
-              }}
-              onAlertsStatus={handleAlertsStatus}
-              privacy={privacy}
-              sampleMode={dataMode === "sample"}
-              onNavigateSettings={() => setTab("settings")}
-              onPreview={async (fd) =>
-                apiJson<ImportPreviewResponse>("/api/imports/preview", {
-                  method: "POST",
-                  body: fd,
-                })
-              }
-              onRereadImport={async (id, fd) =>
-                apiJson<ImportPreviewResponse>(`/api/imports/${id}/reread`, {
-                  method: "POST",
-                  body: fd,
-                })
-              }
-              onCommit={async (
-                token,
-                panConfirmations,
-                includeConflicts,
-                conflictResolutions,
-                depositoryAnswers,
-                accountOverrides,
-                confirmLostEdits,
-                skipRefresh
-              ) => {
-                const res = await apiJson<{
-                  already_imported: boolean;
-                  inserted_events: number;
-                  skipped_duplicates: number;
-                  inserted_snapshots: number;
-                  settled_events?: number;
-                  settled_stored_rows?: number;
-                }>("/api/imports/commit", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    preview_token: token,
-                    pan_confirmations: panConfirmations,
-                    include_conflicts: includeConflicts,
-                    conflict_resolutions: conflictResolutions,
-                    depository_answers: depositoryAnswers,
-                    account_overrides: accountOverrides,
-                    confirm_lost_edits: confirmLostEdits ?? false,
-                  }),
-                });
-                if (!skipRefresh) {
-                  await refreshAfterWrite();
-                }
-                return res;
-              }}
-              onBatchComplete={async () => {
-                await refreshAfterWrite();
-              }}
-              onReverseImport={async (id) => {
-                const res = await apiJson<ReverseImportDto>(`/api/imports/${id}/reverse`, {
-                  method: "POST",
-                });
-                await refreshAfterWrite();
-                return res;
-              }}
-              onRunJob={async (jobName) => {
-                await apiJson(`/api/jobs/${encodeURIComponent(jobName)}/run`, { method: "POST" });
-                await refreshAfterWrite();
-                setInboxJob(null);
-              }}
             />
           )}
 
@@ -1685,6 +1622,8 @@ const AppRoot: React.FC = () => {
                 setSettingsSubTabRequest("system");
                 setBannerError(null);
                 setRestoreBanner(res);
+                setInboxUnfinished(false);
+                setRestoreCount((n) => n + 1);
                 resetData();
                 await loadAuth();
                 if (!res.reauth_required) {
@@ -1696,6 +1635,109 @@ const AppRoot: React.FC = () => {
           )}
           </div>
             </>
+          )}
+          {/* Unfinished import work stays, asleep, while the person looks at another page. */}
+          {((tab === "inbox" && loadedTabs.inbox) || inboxUnfinished) && (
+            <React.Activity
+              key={restoreCount}
+              mode={tab === "inbox" && loadedTabs.inbox ? "visible" : "hidden"}
+            >
+            <InboxPage
+              onUnfinishedChange={setInboxUnfinished}
+              imports={imports}
+              jobs={jobs}
+              pans={pans}
+              accounts={meta?.accounts || []}
+              scheduledJobs={settingsSummary?.scheduled_jobs || []}
+              staleChips={overview?.freshness_chips.filter((c) => c.stale) || []}
+              activeSubTab={inboxSubTab}
+              pendingReviewCount={pendingReviewCount}
+              reviewQueueVersion={reviewQueueVersion}
+              activeAlertCount={activeAlertCount}
+              alertsVersion={alertsVersion}
+              onChangeSubTab={(next) => {
+                setInboxSubTab(next);
+                setInboxSubTabExplicit(true);
+                setInboxJob(null);
+              }}
+              onReviewMutated={async () => {
+                await refreshAfterWrite();
+              }}
+              onQueueStatus={(count, version) => {
+                setPolledPendingReviewCount(count);
+                if (version) setPolledReviewQueueVersion(version);
+              }}
+              onAlertsStatus={handleAlertsStatus}
+              privacy={privacy}
+              sampleMode={dataMode === "sample"}
+              onNavigateSettings={() => setTab("settings")}
+              onPreview={async (fd) =>
+                apiJson<ImportPreviewResponse>("/api/imports/preview", {
+                  method: "POST",
+                  body: fd,
+                })
+              }
+              onRereadImport={async (id, fd) =>
+                apiJson<ImportPreviewResponse>(`/api/imports/${id}/reread`, {
+                  method: "POST",
+                  body: fd,
+                })
+              }
+              onCommit={async (
+                token,
+                panConfirmations,
+                includeConflicts,
+                conflictResolutions,
+                depositoryAnswers,
+                accountOverrides,
+                confirmLostEdits,
+                skipRefresh
+              ) => {
+                const res = await apiJson<{
+                  already_imported: boolean;
+                  inserted_events: number;
+                  skipped_duplicates: number;
+                  inserted_snapshots: number;
+                  settled_events?: number;
+                  settled_stored_rows?: number;
+                }>("/api/imports/commit", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    preview_token: token,
+                    pan_confirmations: panConfirmations,
+                    include_conflicts: includeConflicts,
+                    conflict_resolutions: conflictResolutions,
+                    depository_answers: depositoryAnswers,
+                    account_overrides: accountOverrides,
+                    confirm_lost_edits: confirmLostEdits ?? false,
+                  }),
+                });
+                if (!skipRefresh) {
+                  await refreshAfterWrite();
+                }
+                return res;
+              }}
+              onBatchComplete={async () => {
+                await refreshAfterWrite();
+              }}
+              onEditsLostByReverse={(id) =>
+                apiJson<components["schemas"]["LostEditDto"][]>(`/api/imports/${id}/lost-edits`)
+              }
+              onReverseImport={async (id) => {
+                const res = await apiJson<ReverseImportDto>(`/api/imports/${id}/reverse`, {
+                  method: "POST",
+                });
+                await refreshAfterWrite();
+                return res;
+              }}
+              onRunJob={async (jobName) => {
+                await apiJson(`/api/jobs/${encodeURIComponent(jobName)}/run`, { method: "POST" });
+                await refreshAfterWrite();
+                setInboxJob(null);
+              }}
+            />
+            </React.Activity>
           )}
         </React.Suspense>
       </PageLoadErrorBoundary>
@@ -1709,24 +1751,28 @@ const AppRoot: React.FC = () => {
       selectedPan={selectedPan}
       privacy={privacy}
       holdings={holdings}
-      onNavigate={(nextTab, extra) => {
-        setTab(nextTab);
-        if (extra?.instrumentId) {
-          setManualPanelOpen(false);
-          setSelectedInstrumentId(extra.instrumentId);
-        } else if (nextTab !== "holdings") {
+      onNavigate={(nextTab, extra) =>
+        leavePanel(() => {
+          setTab(nextTab);
+          if (extra?.instrumentId) {
+            setManualPanelOpen(false);
+            setSelectedInstrumentId(extra.instrumentId);
+          } else if (nextTab !== "holdings") {
+            setSelectedInstrumentId(null);
+            setManualPanelOpen(false);
+          }
+        })
+      }
+      onSelectPan={(pan) => leavePanel(() => setSelectedPan(pan))}
+      onOpenManual={() =>
+        leavePanel(() => {
+          setTab("holdings");
           setSelectedInstrumentId(null);
-          setManualPanelOpen(false);
-        }
-      }}
-      onSelectPan={setSelectedPan}
-      onOpenManual={() => {
-        setTab("holdings");
-        setSelectedInstrumentId(null);
-        setManualPrefill(null);
-        setHoldingsNotice(null);
-        setManualPanelOpen(true);
-      }}
+          setManualPrefill(null);
+          setHoldingsNotice(null);
+          setManualPanelOpen(true);
+        })
+      }
       onSyncAll={handleSyncAll}
       onTogglePrivacy={() => setPrivacy((v) => !v)}
       sampleMode={dataMode === "sample"}

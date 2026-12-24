@@ -1397,7 +1397,14 @@ def _run_command(
                         )
                     )
             for d in prev.diff_events:
-                if d.status in ("settles", "question") or (
+                if d.status == "conflict":
+                    print(
+                        redact_text(
+                            f"  conflict row {d.row_index}: {d.instrument_name}, {d.event_type}, "
+                            f"{d.trade_date.isoformat()}, {d.account_label}: {d.reason}"
+                        )
+                    )
+                elif d.status in ("settles", "question") or (
                     d.skipped_before
                     or (d.status == "duplicate" and "split" in d.reason.lower())
                 ):
@@ -1450,6 +1457,17 @@ def _run_command(
                     f"Committed import #{res.import_file_id}: "
                     f"inserted={res.inserted_events}, snapshots={res.inserted_snapshots}"
                 )
+                skipped = sum(1 for d in prev.diff_events if d.status == "conflict")
+                if skipped and not args.include_conflicts:
+                    rows, them = (
+                        ("1 row was", "it") if skipped == 1 else (f"{skipped} rows were", "them")
+                    )
+                    print(
+                        f"{rows} not imported because the ledger may already have {them}: see "
+                        '"conflict" above. To add every such row as well, run this command again '
+                        "with --include-conflicts --force-reparse. To choose row by row, use "
+                        "Inbox → History → Read this file again."
+                    )
                 if not cfg.sample_mode:
                     try:
                         if import_prices.instruments_needing_prices(conn):

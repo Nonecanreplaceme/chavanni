@@ -256,6 +256,11 @@ export const JOB_LIST: Array<{ name: string; label: string; onDemand?: boolean }
   { name: "backup", label: "Daily database backup & check" },
 ];
 
+/** Whether previewed files still wait for a decision in Import. */
+export function hasUnfinishedPreview(items: BatchItem[]): boolean {
+  return items.some((it) => !it.commitResult && !it.preview?.already_imported);
+}
+
 export type DiffFilter =
   | "all"
   | "new"
@@ -284,6 +289,8 @@ export interface InboxPageProps {
   onAlertsStatus?: (activeCount: number, version: string) => void;
   privacy: boolean;
   sampleMode?: boolean;
+  /** Told whether files wait in Import, also when the page is about to be hidden. */
+  onUnfinishedChange?: (unfinished: boolean) => void;
   onNavigateSettings?: () => void;
   onPreview: (formData: FormData) => Promise<ImportPreviewResponse>;
   onRereadImport: (importId: number, formData: FormData) => Promise<ImportPreviewResponse>;
@@ -306,6 +313,7 @@ export interface InboxPageProps {
     settled_stored_rows?: number;
   }>;
   onBatchComplete?: () => Promise<void>;
+  onEditsLostByReverse: (importId: number) => Promise<LostEditDetail[]>;
   onReverseImport: (importId: number) => Promise<UndoResult>;
   onRunJob: (jobName: string) => Promise<void>;
 }

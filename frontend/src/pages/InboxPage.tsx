@@ -1,10 +1,10 @@
-import React, { Suspense, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import { InboxHistoryTab } from "../components/inbox/InboxHistoryTab";
 import { InboxStaleBanner } from "../components/inbox/InboxStaleBanner";
 import { InboxUploadTab } from "../components/inbox/InboxUploadTab";
 import { Tabs } from "../components/ui";
 import { useInboxImport } from "../hooks/useInboxImport";
-import type { InboxPageProps, InboxSubTab } from "../lib/inbox";
+import { hasUnfinishedPreview, type InboxPageProps, type InboxSubTab } from "../lib/inbox";
 
 export type { InboxSubTab } from "../lib/inbox";
 
@@ -31,6 +31,8 @@ export const InboxPage: React.FC<InboxPageProps> = ({
   onRereadImport,
   onCommit,
   onBatchComplete,
+  onUnfinishedChange,
+  onEditsLostByReverse,
   onReverseImport,
   onRunJob,
 }) => {
@@ -43,6 +45,13 @@ export const InboxPage: React.FC<InboxPageProps> = ({
     setLocalSubTab(next);
     onChangeSubTab?.(next);
   };
+
+  const unfinished =
+    s.batchItems.length > 0 ? hasUnfinishedPreview(s.batchItems) : s.files.length > 0;
+  // No cleanup: hiding the page must not report the work as finished.
+  useEffect(() => {
+    onUnfinishedChange?.(unfinished);
+  }, [unfinished, onUnfinishedChange]);
 
   return (
     <div className="space-y-4">
@@ -122,6 +131,7 @@ export const InboxPage: React.FC<InboxPageProps> = ({
         <InboxHistoryTab
           s={s}
           imports={imports}
+          onEditsLostByReverse={onEditsLostByReverse}
           onReverseImport={onReverseImport}
           onShowUpload={() => setSubTab("upload")}
         />

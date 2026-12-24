@@ -31,6 +31,8 @@ export const InboxPreviewItem: React.FC<{
   previewWithRecipe?: InboxImportState["previewWithRecipe"];
   previewBusy?: boolean;
   commitBusy?: boolean;
+  otherFilesWait?: boolean;
+  onReadAgain?: (importId: number) => void;
 }> = ({
   item,
   privacy,
@@ -41,9 +43,13 @@ export const InboxPreviewItem: React.FC<{
   previewWithRecipe,
   previewBusy,
   commitBusy = false,
+  otherFilesWait = false,
+  onReadAgain,
 }) => {
   const [mappingOpen, setMappingOpen] = useState(false);
   const prev = item.preview;
+  const leftOut = prev ? prev.conflict_count + (prev.skipped_before_count ?? 0) : 0;
+  const existingImportId = prev?.existing_import_id ?? null;
                   const activeDiffFilter = diffFilter[item.id] || "all";
                   const visibleDiffs = prev
                     ? prev.diff_events.filter((d) => {
@@ -226,6 +232,25 @@ export const InboxPreviewItem: React.FC<{
                           {prev?.already_imported && (
                             <div role="note">
                               <Callout title="This file is already imported.">
+                              {leftOut > 0 && (
+                                <p className="mb-2 text-ink">
+                                  {leftOut === 1 ? "1 row was" : `${leftOut} rows were`} left out
+                                  because you may already have {leftOut === 1 ? "it" : "them"}.{" "}
+                                  {otherFilesWait
+                                    ? "Finish the other files first, then you can read this file again and choose what to add."
+                                    : "Read this file again to choose what to add."}
+                                </p>
+                              )}
+                              {existingImportId !== null && onReadAgain && !otherFilesWait && (
+                                <Button
+                                  size="sm"
+                                  className="mb-2"
+                                  disabled={previewBusy}
+                                  onClick={() => onReadAgain(existingImportId)}
+                                >
+                                  Read this file again
+                                </Button>
+                              )}
                               <p className="leading-snug">
                                 Importing it again does not bring back rows removed with Remove
                                 holding. To bring them back, undo every import that holds those rows
@@ -526,7 +551,7 @@ export const InboxPreviewItem: React.FC<{
                                           </td>
                                           <td className="text-sm text-ink-muted">
                                             <div>{privacy ? maskInrText(d.reason) : d.reason}</div>
-                                            {d.status === "conflict" && (
+                                            {d.status === "conflict" && !prev.already_imported && (
                                               <div className="mt-1">
                                                 <Select
                                                   label={`Conflict resolution for row ${rowIdx}`}

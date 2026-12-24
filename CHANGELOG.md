@@ -27,6 +27,11 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - Portfolio TWR and XIRR say "Estimated" when a value you entered by hand isn't from near the dates they need.
 - **Look-through** leaves out bonds that a broker lists as shares, as the page says.
 - **MF Monthly Holdings (Look-through)** reads a fund's newest list of holdings when the fund house has printed the fund's name differently over the years. Such a fund could keep a list that was months or years old, and **Data Health** said "Disclosure too old" after every sync. It also tells apart funds whose names differ only in a word such as Quarterly or Annual. By [Sharath Patali](https://github.com/patali) (#286). It also finds the newest list when the feed puts a code before the name, as it now does for Groww's funds (#290). A dividend option named "Income Distribution cum capital withdrawal" instead of IDCW now gets its fund's holdings too (#293).
+- Leaving the Inbox no longer throws away the import you were reviewing, and closing a panel asks first if you typed something in it.
+- **Reverse** in **Inbox → History** names the changes you made by hand that would be lost before you confirm.
+- A preview that expired is read again when you press Commit, instead of asking you to start over. If the connection drops during a commit, pressing Commit again shows what was added.
+- **Read this file again** also works in **Import**, for a file you added again and for people who don't keep statement files, and it is the place to add rows that were skipped as possible duplicates.
+- `chavanni import` names each row it skipped as a possible duplicate and how to add it.
 - Buttons, tabs and switches show the hand cursor in every theme, by [Karan Sharma](https://github.com/mr-karan) (#295).
 
 ## [0.5.0] - 2026-12-24
