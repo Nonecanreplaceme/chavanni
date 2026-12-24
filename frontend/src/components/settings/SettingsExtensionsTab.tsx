@@ -938,8 +938,16 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                     : `Sample preview · ${modalPlugin.name}`}
                 </h3>
                 <p className="text-[12px] text-[var(--cv-ink-muted)]">
-                  Runs against deterministic sample data — your real portfolio is untouched.
+                  {modalMode === "enable"
+                    ? "Once enabled, it runs on your real holdings, now and every day. The preview here uses sample data."
+                    : "Runs on sample data. Your real portfolio is not read."}
                 </p>
+                {modalPlugin.source === "unverified" && (
+                  <p className="mt-1 text-[12px] font-semibold text-[var(--cv-warning)]">
+                    Unverified: Chavanni has not checked this plugin. Enable it only if you trust who
+                    made it.
+                  </p>
+                )}
               </div>
               <button
                 ref={modalCloseRef}

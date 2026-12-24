@@ -11,7 +11,7 @@ import logging
 import re
 import sqlite3
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal
@@ -345,32 +345,25 @@ def _scrub_ca_summary_dict(data: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _shared_job_summary(summary: Mapping[str, Any]) -> dict[str, Any]:
+    """The part of a job's summary that says nothing about who holds what.
+
+    Counts, tickers and error texts of the other jobs describe every PAN's holdings.
+    """
+    out: dict[str, Any] = {"scoped": True}
+    if summary.get("data_date"):
+        out["data_date"] = summary["data_date"]
+    if summary.get("error"):
+        out["error"] = "Failed."
+    return out
+
+
 def _scrub_restricted_job_row(
     job_name: str, summary_raw: Any, error_raw: Any, status_raw: Any = None
 ) -> tuple[Any, Any, Any]:
     """Ensure PAN-limited tokens never see household-only summaries, paths, or another PAN's errors."""
     if job_name == "propose-corporate-actions":
         return json.dumps({"scoped": True}), None, "ok" if status_raw == "failed" else status_raw
-    if job_name not in ("sync-corporate-actions", "sync-all"):
-        # Household-only jobs (backup paths, alert counts, etc.) must not leak details to PAN-limited tokens.
-        if job_name in ("backup", "evaluate-alerts", "deliver-alerts"):
-            return (
-                json.dumps({"scoped": True}),
-                "Job failed." if error_raw else None,
-                status_raw,
-            )
-        safe_summary = (
-            redact_text_keep_example(summary_raw)
-            if isinstance(summary_raw, str)
-            else summary_raw
-        )
-        safe_error = (
-            redact_text_keep_example(error_raw)[:240]
-            if isinstance(error_raw, str)
-            else error_raw
-        )
-        return safe_summary, safe_error, status_raw
-
     parsed: dict[str, Any] | None = None
     if isinstance(summary_raw, str) and summary_raw.strip():
         try:
@@ -379,6 +372,18 @@ def _scrub_restricted_job_row(
                 parsed = loaded
         except ValueError:
             parsed = None
+
+    if job_name != "sync-corporate-actions":
+        shared = _shared_job_summary(parsed or {})
+        if job_name == "sync-all":
+            for key, part in (parsed or {}).items():
+                if isinstance(part, dict):
+                    shared[key] = (
+                        _scrub_ca_summary_dict(part)
+                        if key == "sync_corporate_actions"
+                        else _shared_job_summary(part)
+                    )
+        return json.dumps(shared), "Job failed." if error_raw else None, status_raw
 
     new_summary = summary_raw
     new_error = error_raw
@@ -406,13 +411,6 @@ def _scrub_restricted_job_row(
             new_error = _scrub_restricted_ca_error(error_raw)
             if status_raw == "failed" and new_error is None:
                 new_status = "ok"
-    elif job_name == "sync-all" and parsed is not None:
-        if isinstance(parsed.get("sync_corporate_actions"), dict):
-            copy = dict(parsed)
-            copy["sync_corporate_actions"] = _scrub_ca_summary_dict(
-                copy["sync_corporate_actions"]
-            )
-            new_summary = json.dumps(copy)
 
     return new_summary, new_error, new_status
 

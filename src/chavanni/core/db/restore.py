@@ -314,30 +314,20 @@ def _finish_running_jobs(staged: Path) -> None:
         conn.close()
 
 
-def _pause_write_mcp_tokens(conn: sqlite3.Connection, now: str) -> None:
-    """Pause active MCP tokens that can submit statements, propose changes, or auto-apply after a restore."""
+def _pause_mcp_tokens(conn: sqlite3.Connection, now: str) -> None:
+    """Pause every active token after a restore.
+
+    The backup can be older than the day a token was revoked, so even a read-only one must not
+    start working again before the owner has looked at it.
+    """
     cols = {
         str(row[1])
         for row in conn.execute("PRAGMA table_info(mcp_tokens)").fetchall()
     }
-    if "permissions" not in cols or "paused_at" not in cols:
+    if "paused_at" not in cols:
         return
-    auto_apply_clause = " OR auto_apply_cas = 1" if "auto_apply_cas" in cols else ""
     conn.execute(
-        f"""
-        UPDATE mcp_tokens
-        SET paused_at = COALESCE(paused_at, ?)
-        WHERE revoked_at IS NULL
-          AND (
-              (
-                  json_valid(permissions)
-                  AND EXISTS (
-                      SELECT 1 FROM json_each(permissions)
-                      WHERE value IN ('submit', 'propose')
-                  )
-              ){auto_apply_clause}
-          )
-        """,
+        "UPDATE mcp_tokens SET paused_at = COALESCE(paused_at, ?) WHERE revoked_at IS NULL",
         (now,),
     )
 
@@ -411,9 +401,8 @@ def finalize_staged_database(
 ) -> None:
     """Finalize a staged, migrated database before saving the live DB or swapping files.
 
-    Marks any in-flight `job_runs` rows as interrupted, pauses active MCP tokens with write
-    permissions (`submit` or `propose`), pauses enabled alert webhooks and user-installed WASM
-    plugins, clears cached plugin cards, and when `post_stage_hook` is provided, runs it inside a
+    Marks any in-flight `job_runs` rows as interrupted, pauses active MCP tokens, pauses enabled
+    alert webhooks and user-installed WASM plugins, clears cached plugin cards, and when `post_stage_hook` is provided, runs it inside a
     single IMMEDIATE transaction on the staged database.
     """
     _finish_running_jobs(staged)
@@ -424,7 +413,7 @@ def finalize_staged_database(
         conn.execute("BEGIN IMMEDIATE")
         try:
             now = datetime.now(UTC).isoformat()
-            _pause_write_mcp_tokens(conn, now)
+            _pause_mcp_tokens(conn, now)
             _pause_alert_webhook(conn, now)
             _pause_user_plugins_and_clear_cards(conn, now)
             if post_stage_hook is not None:

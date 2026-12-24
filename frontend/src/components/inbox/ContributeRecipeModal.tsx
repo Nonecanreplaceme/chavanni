@@ -103,7 +103,7 @@ export const ContributeRecipeModal: React.FC<{
             </h2>
             <p className="text-[12px] text-[var(--cv-ink-muted)] mt-0.5">
               Generates a local <span className="font-mono-code">.toml</span> recipe and a
-              100% made-up sample file from your column headings for{" "}
+              100% made-up sample file from the column headings and buy/sell words of{" "}
               <span className="font-semibold text-[var(--cv-ink)]">
                 {maskPanText(context.fileName)}
               </span>.
@@ -190,8 +190,8 @@ export const ContributeRecipeModal: React.FC<{
         {result && (
           <div className="space-y-3 pt-2 border-t border-[var(--cv-rule)]">
             <div className="text-[12px] text-[var(--cv-ink-muted)]">
-              Review both files below before downloading. No real names, accounts, PANs, dates, or
-              amounts from your statement are included.
+              Review both files below before downloading. They hold your column headings and the
+              usual broker words, but no names, accounts, PANs, dates or amounts from your rows.
             </div>
             <div>
               <div className="text-[12px] font-semibold mb-1 font-mono-code">

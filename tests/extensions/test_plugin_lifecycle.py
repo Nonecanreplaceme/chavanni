@@ -12,16 +12,21 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from chavanni.core.alert_rules import evaluate_alert_rules
 from chavanni.core.analytics.data_health import build_data_health
 from chavanni.core.config import Config
 from chavanni.core.db.connect import connect_rw, write_tx
 from chavanni.core.db.migrate import migrate
 from chavanni.core.db.restore import finalize_staged_database
+from chavanni.core.extensions import plugins as plugins_mod
 from chavanni.core.extensions.plugins import (
+    PluginError,
     install_user_plugin_zip,
+    preview_plugin_on_sample,
     run_all_enabled_plugins,
     set_plugins_global_enabled,
     toggle_plugin,
+    uninstall_user_plugin,
 )
 from chavanni.core.ingest.pipeline import preview_import
 from chavanni.core.ledger.engine import load_ledger
@@ -30,6 +35,7 @@ from chavanni.core.ledger_export import (
     export_ledger_archive,
     parse_ledger_export,
 )
+from chavanni.core.review_queue import enqueue_change_set
 from chavanni.web.app import create_app
 from chavanni.web.auth import create_session, session_cookie_name
 
@@ -159,6 +165,110 @@ outputs = ["cards", "alerts", "proposals"]
         ).fetchone()
         assert review_row is not None
         assert review_row["state"] == "pending"
+
+        # Nor through the built-in alert about that proposal, which repeats the plugin's text.
+        evaluate_alert_rules(conn, cfg)
+        reviews = "SELECT id FROM alerts WHERE rule_id = 'corporate_action_review' ORDER BY id"
+        [about_plugin] = conn.execute(reviews).fetchall()
+        assert conn.execute("SELECT count(*) FROM alert_deliveries").fetchone()[0] == 0
+        # The same alert about anyone else's proposal still reaches the webhook.
+        split = {"action_kind": "SPLIT", "isin": "INE009A01021", "ex_date": "2026-06-01", "ratio_num": "5"}
+        enqueue_change_set(conn, operations=[split], producer="mcp_token:1", producer_label="Agent")
+        evaluate_alert_rules(conn, cfg)
+        sent = conn.execute("SELECT alert_id FROM alert_deliveries").fetchall()
+        assert len(sent) == 1 and sent[0]["alert_id"] != about_plugin["id"]
+    finally:
+        conn.close()
+
+
+def _install(conn, plugin_id: str, output: dict) -> None:
+    manifest = f"""
+schema_version = 1
+id = "{plugin_id}"
+name = "{plugin_id}"
+version = "1.0.0"
+description = "Prints a fixed output"
+views = ["overview"]
+outputs = ["cards", "proposals"]
+"""
+    full = {"schema_version": 1, "cards": [], "alerts": [], "proposals": [], "logs": [], **output}
+    install_user_plugin_zip(conn, _make_plugin_zip(manifest, _make_static_output_wasm(json.dumps(full))))
+
+
+def _split_proposal(quote: str, **op: object) -> dict:
+    split = {"action_kind": "SPLIT", "isin": "INE002A01018", "ex_date": "2026-06-01", "ratio_num": "2", **op}
+    evidence = [{"source": "notice", "quote": quote}]
+    return {"proposals": [{"title": "Split", "retry_key": "k", "operations": [split], "evidence": evidence}]}
+
+
+@pytest.mark.parametrize(
+    ("before", "output"),
+    [
+        (_split_proposal("price 100"), _split_proposal("price 101")),
+        (None, {"cards": [{"key": "c", "title": "\ud800"}]}),
+        (None, {"cards": [{"key": "c", "title": "T", "badge": {"label": "L", "tone": []}}]}),
+        (None, _split_proposal("x", isin=None, instrument_id=2**70)),
+    ],
+    ids=["retry_key used again", "invalid Unicode", "list as a tone", "id over 64 bits"],
+)
+def test_refused_output_is_a_counted_failure_and_others_still_run(
+    tmp_path: Path, before: dict | None, output: dict
+) -> None:
+    cfg = Config.load(data_dir=tmp_path / "data", config_dir=tmp_path / "config")
+    cfg.ensure_dirs()
+    migrate(cfg.db_path)
+    conn = connect_rw(cfg.db_path)
+    try:
+        if before is not None:
+            _install(conn, "a_refused", before)
+            assert toggle_plugin(conn, cfg, "a_refused", enabled=True)[1].ok
+            uninstall_user_plugin(conn, "a_refused")
+        _install(conn, "a_refused", output)
+        _install(conn, "b_fine", {"cards": [{"key": "c", "title": "Fine"}]})
+        _, first = toggle_plugin(conn, cfg, "a_refused", enabled=True)
+        assert first is not None and not first.ok and first.error
+        toggle_plugin(conn, cfg, "b_fine", enabled=True)
+
+        assert run_all_enabled_plugins(cfg) == {"ran": 2, "ok": 1, "failed": 1, "paused": []}
+        assert run_all_enabled_plugins(cfg)["paused"] == ["a_refused"]
+        assert run_all_enabled_plugins(cfg) == {"ran": 1, "ok": 1, "failed": 0, "paused": []}
+    finally:
+        conn.close()
+
+
+def test_a_crash_in_one_plugin_run_does_not_stop_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = Config.load(data_dir=tmp_path / "data", config_dir=tmp_path / "config")
+    cfg.ensure_dirs()
+    migrate(cfg.db_path)
+    conn = connect_rw(cfg.db_path)
+    try:
+        for plugin_id in ("a_crash", "b_fine"):
+            _install(conn, plugin_id, {})
+            toggle_plugin(conn, cfg, plugin_id, enabled=True)
+        run = plugins_mod._execute_plugin_locked
+
+        def crash(conn, config, plugin_id, **kw):
+            if plugin_id == "a_crash":
+                raise RuntimeError("bug")
+            return run(conn, config, plugin_id, **kw)
+
+        monkeypatch.setattr(plugins_mod, "_execute_plugin_locked", crash)
+        assert run_all_enabled_plugins(cfg) == {"ran": 2, "ok": 1, "failed": 1, "paused": []}
+    finally:
+        conn.close()
+
+
+def test_preview_explains_output_that_is_not_valid_unicode(tmp_path: Path) -> None:
+    cfg = Config.load(data_dir=tmp_path / "data", config_dir=tmp_path / "config")
+    cfg.ensure_dirs()
+    migrate(cfg.db_path)
+    conn = connect_rw(cfg.db_path)
+    try:
+        _install(conn, "bad_text", {"cards": [{"key": "c", "title": "\ud800"}]})
+        with pytest.raises(PluginError, match="Unicode"):
+            preview_plugin_on_sample(conn, "bad_text")
     finally:
         conn.close()
 
