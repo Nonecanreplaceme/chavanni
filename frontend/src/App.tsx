@@ -16,6 +16,7 @@ import { useTheme } from "./theme/store";
 import type { InboxSubTab } from "./pages/InboxPage";
 import { bucketLabel } from "./lib/buckets";
 import { panById, panOptionLabel, setKnownPans, splitPanFromHash, splitPanFromSearch } from "./lib/pan";
+import { signInCode, signInWithCode } from "./lib/signInLink";
 import { buildSameOriginUrl } from "./lib/url";
 import { currentFyIst } from "./lib/istDate";
 import { takesTyping } from "./lib/keyboard";
@@ -140,10 +141,11 @@ const LoadingCard: React.FC<{ message: string }> = ({ message }) => (
 // paths such as `//tax` before calling history.replaceState.
 const INITIAL_URL_STATE = (() => {
   if (typeof window === "undefined") {
-    return { panRef: null as string | null, hash: "" };
+    return { panRef: null as string | null, hash: "", signIn: null };
   }
+  const code = signInCode(window.location.hash);
   const fromSearch = splitPanFromSearch(window.location.search);
-  const fromHash = splitPanFromHash(window.location.hash);
+  const fromHash = splitPanFromHash(code ? "" : window.location.hash);
   const panRef = fromSearch.panRef || fromHash.panRef;
   const cleaned = buildSameOriginUrl(window.location.pathname, fromSearch.search, fromHash.hash);
   const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
@@ -154,7 +156,8 @@ const INITIAL_URL_STATE = (() => {
       // Never crash on a hostile pathname; the safe URL builder already normalized it.
     }
   }
-  return { panRef, hash: fromHash.hash };
+  // The code works once, so it is used here and not in an effect, which can run twice.
+  return { panRef, hash: fromHash.hash, signIn: code ? signInWithCode(code) : null };
 })();
 
 const NAV_TABS: readonly NavTab[] = [
@@ -343,7 +346,10 @@ const AppRoot: React.FC = () => {
   const [restoreBanner, setRestoreBanner] = useState<RestoreResponse | null>(null);
   const setBannerError = useCallback((message: string | null) => setBannerErrorState(message), []);
   const { key: themeKey } = useTheme();
-  const { auth, authError, loadAuth } = useAuthStatus(setBannerError);
+  const { auth, authError, signInError, loadAuth } = useAuthStatus(
+    setBannerError,
+    INITIAL_URL_STATE.signIn
+  );
   const dataMode = auth?.data_mode === "sample" ? "sample" : "real";
   useEffect(() => {
     setApiDataMode(dataMode);
@@ -572,6 +578,11 @@ const AppRoot: React.FC = () => {
   const [hashPanTick, setHashPanTick] = useState(0);
   useEffect(() => {
     const onHashChange = () => {
+      if (signInCode(window.location.hash)) {
+        // A sign-in link opened in this tab changes only the hash, so start again with it.
+        window.location.reload();
+        return;
+      }
       const { panRef, hash } = splitPanFromHash(window.location.hash);
       const { search } = splitPanFromSearch(window.location.search);
       const nextUrl = buildSameOriginUrl(window.location.pathname, search, hash);
@@ -996,6 +1007,7 @@ const AppRoot: React.FC = () => {
             hasPasskeys={auth.has_passkeys}
             rpId={auth.rp_id ?? ""}
             webauthnError={auth.webauthn_error ?? null}
+            signInError={signInError}
             scope={auth.scope}
             dataMode={dataMode}
             launchMode={auth.launch_mode ?? "web"}

@@ -894,7 +894,15 @@ def run_job(config: Config, job_name: str) -> JobResult:
                 run_id = int(cur.lastrowid)
 
             try:
-                summary = JOBS[job_name](conn, config)
+                try:
+                    summary = JOBS[job_name](conn, config)
+                except JobAlreadyRunning:
+                    # A job this one starts first is busy in another process, so nothing ran here.
+                    if conn.in_transaction:
+                        conn.rollback()
+                    with write_tx(conn):
+                        conn.execute("DELETE FROM job_runs WHERE id = ?", (run_id,))
+                    raise
                 finished_at = datetime.now(UTC).isoformat()
                 with write_tx(conn):
                     conn.execute(

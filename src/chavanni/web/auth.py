@@ -46,6 +46,9 @@ BOOTSTRAP_TTL = timedelta(minutes=15)
 CHALLENGE_TTL = timedelta(minutes=5)
 START_SIGNIN_TTL = timedelta(seconds=60)
 START_SIGNIN_PREFIX = "chvs_"
+# `chavanni auth create-session` prints a link with such a code. It isn't tied to one server run.
+SIGNIN_LINK_TTL = timedelta(minutes=15)
+SIGNIN_LINK_INSTANCE = "sign-in-link"
 LOCAL_START_HOST = "chavanni.localhost"
 
 _CHALLENGES: dict[str, tuple[bytes, datetime, str, int | None]] = {}
@@ -98,11 +101,12 @@ def issue_start_signin_code(
     instance_id: str,
     *,
     handoff_file: str | None = None,
+    ttl: timedelta = START_SIGNIN_TTL,
 ) -> str:
-    """Create a 60-second single-use local start sign-in code bound to `instance_id`."""
+    """Create a short-lived single-use sign-in code bound to `instance_id`."""
     raw = f"{START_SIGNIN_PREFIX}{secrets.token_urlsafe(32)}"
     now = datetime.now(UTC)
-    exp = now + START_SIGNIN_TTL
+    exp = now + ttl
     with write_tx(conn):
         conn.execute("DELETE FROM start_signin_codes WHERE expires_at <= ?", (now.isoformat(),))
         conn.execute(
@@ -171,7 +175,7 @@ def redeem_start_signin_code(
     user_agent: str | None,
     locks_dir: Path | None = None,
 ) -> SessionInfo | None:
-    """Atomically consume a valid start sign-in code and create a full session."""
+    """Atomically consume a valid sign-in code of `instance_id` and create a full session."""
     cleaned = (code or "").strip()
     if not cleaned.startswith(START_SIGNIN_PREFIX) or not instance_id:
         return None
@@ -699,7 +703,7 @@ def _parse_host_header(value: str | None) -> tuple[str | None, str | None]:
     return raw.lower().rstrip(".") or None, None
 
 
-def _is_ip_address(host: str) -> bool:
+def is_ip_address(host: str) -> bool:
     candidate = host.strip()
     if candidate.startswith("[") and candidate.endswith("]"):
         candidate = candidate[1:-1]
@@ -732,7 +736,7 @@ def _configured_rp_id(config: Config) -> tuple[str | None, str | None]:
             "WebAuthn relying party ID (RP ID) is not configured. Set CHAVANNI_RP_ID to "
             "localhost or your domain name."
         )
-    if ":" in rp_id or "/" in rp_id or "[" in rp_id or _is_ip_address(rp_id):
+    if ":" in rp_id or "/" in rp_id or "[" in rp_id or is_ip_address(rp_id):
         return None, (
             "WebAuthn relying party ID (RP ID) must be a bare host name, not an IP address and "
             "without a port. Set CHAVANNI_RP_ID to localhost or your domain name."
@@ -744,7 +748,7 @@ def _webauthn_rp_id(request: Request, config: Config) -> tuple[str | None, str |
     """Return (rp_id, error) for this request. Never returns an IP address as the RP ID."""
     host, port = _parse_host_header(request.headers.get("host"))
     configured, config_error = _configured_rp_id(config)
-    if host is not None and _is_ip_address(host):
+    if host is not None and is_ip_address(host):
         domain = configured if configured not in (None, "localhost") else None
         return None, _ip_host_error(port, domain)
     if host == "localhost":

@@ -14,6 +14,8 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - Making and restoring encrypted full backups needs much less memory.
 
 ### Fixed
+- **Docker:** a second backup folder that is only inside the container is refused instead of shown as "Healthy", a data folder that can't be written is named with the setting to change, and the log shows the address you set up. **Diagnostics** now includes the lines of a separate scheduler.
+- When you are locked out, `chavanni auth create-session` prints a link that signs you in once. Scripts that need the session ID now use `--id`.
 - A PAN column in a mapped CSV or Excel file is no longer suggested as the account number.
 - Selling or moving every share after a consolidation such as 1:3 no longer leaves a sale of "0.0000" units without a cost.
 - The Tax page says which sales the estimate leaves out and which it counts unverified, and counts each sale once.

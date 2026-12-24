@@ -150,7 +150,7 @@ Passkeys bind to a site address, and WebAuthn requires `localhost` or a domain n
    - `CHAVANNI_COOKIE_SECURE=1` — default Secure `__Host-` cookie
 3. Terminate HTTPS on port 443 and forward to `127.0.0.1:8765`. `deploy/Caddyfile` is a Caddy example using Cloudflare DNS-01 so TLS is issued without proxying LAN traffic through the cloud. It needs a Caddy build with the Cloudflare DNS module and a `CLOUDFLARE_API_TOKEN` with DNS edit rights.
 4. Open the HTTPS URL, register a passkey with the bootstrap token, and save the recovery key.
-5. After a hostname change or restore at a different address, sign in with the recovery key under **Settings → Security & Secrets**, or run `chavanni auth create-session` from a host shell and register a new passkey.
+5. After a hostname change or restore at a different address, sign in with the recovery key under **Settings → Security & Secrets**, or run `chavanni auth create-session` (Docker: `docker compose exec web chavanni auth create-session`), open the link it prints and register a new passkey.
 
 Never expose plain HTTP on a network without a TLS proxy.
 

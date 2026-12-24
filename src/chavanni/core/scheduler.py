@@ -489,7 +489,7 @@ class SchedulerLoop:
         runner: Callable[[Config, str], object] | None = None,
         spawn: Callable[[str, Callable[[], None]], None] | None = None,
         stop_event: threading.Event | None = None,
-        emit_stdout: bool = True,
+        emit_stdout: bool = False,
         retry: bool = True,
     ) -> None:
         self.config = config

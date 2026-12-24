@@ -289,8 +289,9 @@ export const FullBackupCard: React.FC<FullBackupCardProps> = ({
             Security &amp; Secrets, or from a shell on the host run{" "}
             <span className="font-mono-code text-ink">
               uv run chavanni auth create-session
-            </span>{" "}
-            and register a new passkey; old passkeys for the old address stay unusable.
+            </span>
+            , open the link it prints and register a new passkey; old passkeys for the old address
+            stay unusable.
           </p>
         </div>
       )}
