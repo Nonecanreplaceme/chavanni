@@ -289,7 +289,9 @@ export interface InboxPageProps {
   onAlertsStatus?: (activeCount: number, version: string) => void;
   privacy: boolean;
   sampleMode?: boolean;
-  /** Told whether files wait in Import, also when the page is about to be hidden. */
+  /** Whether files wait in Import; kept current even while the page is hidden. */
+  unfinishedRef?: { current: boolean };
+  /** The same, told when the page is in view. */
   onUnfinishedChange?: (unfinished: boolean) => void;
   onNavigateSettings?: () => void;
   onPreview: (formData: FormData) => Promise<ImportPreviewResponse>;

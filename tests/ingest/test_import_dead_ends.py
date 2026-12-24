@@ -59,8 +59,15 @@ def test_a_commit_sent_again_after_a_lost_answer_gets_the_same_answer(tmp_path: 
         changed = send({**body, "include_conflicts": True}).json()
         assert changed["already_imported"] is True and changed["inserted_events"] == 0
         assert changed["import_file_id"] == first.json()["import_file_id"]
-    assert units(conn) == Decimal("10")
-    assert conn.execute("SELECT count(*) FROM import_files").fetchone()[0] == 1
+        assert units(conn) == Decimal("10")
+        assert conn.execute("SELECT count(*) FROM import_files").fetchone()[0] == 1
+
+        # Once the import is undone, "1 row added" is no longer true.
+        import_id = first.json()["import_file_id"]
+        undone = client.post(f"/api/imports/{import_id}/reverse", headers=ORIGIN)
+        assert undone.status_code == 200, undone.text
+        late = send(body)
+        assert late.status_code == 400 and late.json()["detail"]["code"] == "preview_outdated"
     conn.close()
 
 

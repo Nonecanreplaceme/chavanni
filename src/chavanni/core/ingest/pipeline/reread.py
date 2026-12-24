@@ -567,26 +567,20 @@ def _lost_edits(conn: sqlite3.Connection, before: Mapping[int, LostEdit]) -> tup
 def edits_lost_by_undo(conn: sqlite3.Connection, import_file_id: int) -> tuple[LostEdit, ...]:
     """The hand edits that undoing this import would take away; nothing is written.
 
-    If the undo itself would be refused, this raises the same error.
+    If there are any and the undo itself would be refused, this raises the same error.
     """
     before = _edit_effects(conn, ending=".")
     if not before:
         return ()
     # A read transaction, like the undo's own: the replay can take seconds and must not hold up
-    # other writers. The first write is refused if the ledger moved meanwhile; then try once more.
-    for last_try in (False, True):
-        conn.execute("BEGIN")
-        try:
-            reverse_import_in_transaction(conn, import_file_id)
-            after = _edit_effects(conn)
-        except sqlite3.OperationalError:
-            if last_try:
-                raise
-        else:
-            return tuple(value for seq, value in sorted(before.items()) if seq not in after)
-        finally:
-            conn.execute("ROLLBACK")
-    raise AssertionError("unreachable")
+    # other writers.
+    conn.execute("BEGIN")
+    try:
+        reverse_import_in_transaction(conn, import_file_id)
+        after = _edit_effects(conn)
+    finally:
+        conn.execute("ROLLBACK")
+    return tuple(value for seq, value in sorted(before.items()) if seq not in after)
 
 
 def _saved_commit_rows(conn: sqlite3.Connection, import_file_id: int) -> list[sqlite3.Row]:

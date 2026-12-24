@@ -252,7 +252,6 @@ export function useInboxImport({
   const [error, setError] = useState<string | null>(null);
   const [runningJob, setRunningJob] = useState<string | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
-  const [confirmReverseId, setConfirmReverseId] = useState<number | null>(null);
   // What the last undo did: counts, what it decided where nobody was asked, and the note that
   // people/accounts/instruments it created stay.
   const [undoResult, setUndoResult] = useState<UndoResult | null>(null);
@@ -2030,8 +2029,6 @@ export function useInboxImport({
     setRunningJob,
     guideOpen,
     setGuideOpen,
-    confirmReverseId,
-    setConfirmReverseId,
     undoResult,
     setUndoResult,
     confirmLostEdits,

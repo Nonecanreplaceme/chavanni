@@ -222,11 +222,13 @@ function initialTab(): NavTab {
   return fromPath && NAV_TABS.includes(fromPath) ? fromPath : "overview";
 }
 
-let warnBeforeUnload = false;
+// The Inbox keeps this current while it draws, also when hidden, so the browser's question stops
+// as soon as a commit finishes.
+const unfinishedImport = { current: false };
 
 /** A reload the app needs, such as after switching to sample data; the browser must not ask. */
 function reloadApp() {
-  warnBeforeUnload = false;
+  unfinishedImport.current = false;
   window.location.reload();
 }
 
@@ -241,12 +243,10 @@ const AppRoot: React.FC = () => {
   const [tab, setTab] = useState<NavTab>(initialTab);
   // Set by the Inbox while files wait in Import; it keeps the page mounted on other tabs.
   const [inboxUnfinished, setInboxUnfinished] = useState(false);
-  const [restoreCount, setRestoreCount] = useState(0);
   useEffect(() => {
     if (!inboxUnfinished) return;
-    warnBeforeUnload = true;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (warnBeforeUnload) e.preventDefault();
+      if (unfinishedImport.current) e.preventDefault();
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
@@ -854,7 +854,7 @@ const AppRoot: React.FC = () => {
   }, []);
 
   const qualityUi = useMemo(
-    () => ({ privacy, navigate: navigateQualityPath }),
+    () => ({ privacy, navigate: (path: string) => leavePanel(() => navigateQualityPath(path)) }),
     [privacy, navigateQualityPath]
   );
 
@@ -1058,20 +1058,22 @@ const AppRoot: React.FC = () => {
         onQuickAddTransaction={(holding, fdAccountId) => {
           const fdPan = meta?.accounts?.find((account) => account.id === fdAccountId)?.owner_pan;
           if (fdAccountId !== undefined && !fdPan) return;
-          setSelectedInstrumentId(null);
-          setBonusCreditOpen(null);
-          setPendingFmvOpen(false);
-          setManualPrefill({
-            kind: holding.kind,
-            name: holding.name,
-            isin: holding.isin || "",
-            ticker: holding.ticker || "",
-            price: holding.latest_price || "",
-            ...(fdAccountId !== undefined && fdPan ? {
-              fixedDeposit: { instrumentId: holding.instrument_id, accountId: fdAccountId, pan: fdPan },
-            } : {}),
+          leavePanel(() => {
+            setSelectedInstrumentId(null);
+            setBonusCreditOpen(null);
+            setPendingFmvOpen(false);
+            setManualPrefill({
+              kind: holding.kind,
+              name: holding.name,
+              isin: holding.isin || "",
+              ticker: holding.ticker || "",
+              price: holding.latest_price || "",
+              ...(fdAccountId !== undefined && fdPan ? {
+                fixedDeposit: { instrumentId: holding.instrument_id, accountId: fdAccountId, pan: fdPan },
+              } : {}),
+            });
+            setManualPanelOpen(true);
           });
-          setManualPanelOpen(true);
         }}
         onFixedDepositChanged={async (instrumentId) => {
           setSelectedInstrumentId(instrumentId);
@@ -1344,7 +1346,7 @@ const AppRoot: React.FC = () => {
               data={dataHealth}
               privacy={privacy}
               accounts={meta?.accounts || []}
-              onNavigate={navigateQualityPath}
+              onNavigate={(path) => leavePanel(() => navigateQualityPath(path))}
               onChanged={refreshData}
             />
           )}
@@ -1367,19 +1369,23 @@ const AppRoot: React.FC = () => {
                   setSelectedInstrumentId(id);
                 })
               }
-              onOpenManualPanel={() => {
-                setSelectedInstrumentId(null);
-                setPendingFmvOpen(false);
-                setManualPrefill(null);
-                setHoldingsNotice(null);
-                setManualPanelOpen(true);
-              }}
-              onOpenInbox={() => {
-                setSelectedInstrumentId(null);
-                setPendingFmvOpen(false);
-                setManualPanelOpen(false);
-                setTab("inbox");
-              }}
+              onOpenManualPanel={() =>
+                leavePanel(() => {
+                  setSelectedInstrumentId(null);
+                  setPendingFmvOpen(false);
+                  setManualPrefill(null);
+                  setHoldingsNotice(null);
+                  setManualPanelOpen(true);
+                })
+              }
+              onOpenInbox={() =>
+                leavePanel(() => {
+                  setSelectedInstrumentId(null);
+                  setPendingFmvOpen(false);
+                  setManualPanelOpen(false);
+                  setTab("inbox");
+                })
+              }
               onEditEvent={handleEditEvent}
               onDeleteEvent={handleDeleteEvent}
               onBulkDeleteEvents={handleBulkDeleteEvents}
@@ -1395,7 +1401,7 @@ const AppRoot: React.FC = () => {
             <TaxPage
               pans={pans}
               selectedPan={pagePan}
-              onSelectPan={setSelectedPan}
+              onSelectPan={(pan) => leavePanel(() => setSelectedPan(pan))}
               availableFys={
                 meta?.available_fys && meta.available_fys.length > 0
                   ? meta.available_fys
@@ -1411,11 +1417,13 @@ const AppRoot: React.FC = () => {
               sampleMode={dataMode === "sample"}
               themeKey={themeKey}
               onEditEvent={handleEditEvent}
-              onOpenTaxClass={(instrumentId) => {
-                setManualPanelOpen(false);
-                setPendingFmvOpen(false);
-                setSelectedInstrumentId(instrumentId);
-              }}
+              onOpenTaxClass={(instrumentId) =>
+                leavePanel(() => {
+                  setManualPanelOpen(false);
+                  setPendingFmvOpen(false);
+                  setSelectedInstrumentId(instrumentId);
+                })
+              }
               onError={(message) => setBannerError(message)}
             />
           )}
@@ -1623,7 +1631,6 @@ const AppRoot: React.FC = () => {
                 setBannerError(null);
                 setRestoreBanner(res);
                 setInboxUnfinished(false);
-                setRestoreCount((n) => n + 1);
                 resetData();
                 await loadAuth();
                 if (!res.reauth_required) {
@@ -1639,10 +1646,10 @@ const AppRoot: React.FC = () => {
           {/* Unfinished import work stays, asleep, while the person looks at another page. */}
           {((tab === "inbox" && loadedTabs.inbox) || inboxUnfinished) && (
             <React.Activity
-              key={restoreCount}
               mode={tab === "inbox" && loadedTabs.inbox ? "visible" : "hidden"}
             >
             <InboxPage
+              unfinishedRef={unfinishedImport}
               onUnfinishedChange={setInboxUnfinished}
               imports={imports}
               jobs={jobs}

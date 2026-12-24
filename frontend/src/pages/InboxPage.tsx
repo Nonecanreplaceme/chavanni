@@ -31,6 +31,7 @@ export const InboxPage: React.FC<InboxPageProps> = ({
   onRereadImport,
   onCommit,
   onBatchComplete,
+  unfinishedRef,
   onUnfinishedChange,
   onEditsLostByReverse,
   onReverseImport,
@@ -48,6 +49,7 @@ export const InboxPage: React.FC<InboxPageProps> = ({
 
   const unfinished =
     s.batchItems.length > 0 ? hasUnfinishedPreview(s.batchItems) : s.files.length > 0;
+  if (unfinishedRef) unfinishedRef.current = unfinished;
   // No cleanup: hiding the page must not report the work as finished.
   useEffect(() => {
     onUnfinishedChange?.(unfinished);

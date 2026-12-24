@@ -175,6 +175,10 @@ export const InboxPreview: React.FC<{
                     refreshPreview && (
                       <Button onClick={() => void refreshPreview()}>Preview again</Button>
                     )}
+                  {/* A file read again from History isn't in the list of queued files above. */}
+                  {s.files?.length === 0 && !committing && (
+                    <Button onClick={s.clearAllFiles}>Close preview</Button>
+                  )}
                   <Button
                     variant="primary"
                     title={commitBlockedReason || undefined}

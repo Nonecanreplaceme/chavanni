@@ -110,6 +110,7 @@ export const HoldingDetailTransactions: React.FC<{
             )}
 
             <HoldingEventEditForm
+              key={editingEvId}
               detail={detail}
               editingEvId={editingEvId}
               evDraft={evDraft}

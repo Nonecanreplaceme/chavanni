@@ -26,8 +26,6 @@ function state(overrides: Partial<InboxImportState> = {}): InboxImportState {
     batchItems: [],
     error: null,
     setError: () => {},
-    confirmReverseId: null,
-    setConfirmReverseId: () => {},
     undoResult: null,
     setUndoResult: () => {},
     startReread: vi.fn().mockResolvedValue({
@@ -50,11 +48,10 @@ function Harness({
   onEditsLostByReverse?: React.ComponentProps<typeof InboxHistoryTab>["onEditsLostByReverse"];
   onReverseImport?: React.ComponentProps<typeof InboxHistoryTab>["onReverseImport"];
 }) {
-  const [confirmReverseId, setConfirmReverseId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   return (
     <InboxHistoryTab
-      s={state({ confirmReverseId, setConfirmReverseId, error, setError, ...overrides })}
+      s={state({ error, setError, ...overrides })}
       imports={imports}
       onEditsLostByReverse={onEditsLostByReverse}
       onReverseImport={onReverseImport}
@@ -115,7 +112,7 @@ describe("InboxHistoryTab", () => {
         },
       ],
     });
-    let current = state({ confirmReverseId: 7 });
+    let current = state();
     const { rerender } = render(
       <InboxHistoryTab
         s={current}
@@ -124,7 +121,8 @@ describe("InboxHistoryTab", () => {
         onReverseImport={onReverseImport}
       />
     );
-    fireEvent.click(screen.getAllByRole("button", { name: "Reverse import" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Reverse" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reverse import" }));
     await waitFor(() => expect(onReverseImport).toHaveBeenCalledWith(7));
     const result = await onReverseImport.mock.results[0].value;
     current = state({ undoResult: result });

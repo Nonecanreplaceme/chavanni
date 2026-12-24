@@ -11,7 +11,6 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from threading import Lock
 from typing import Annotated
-from weakref import WeakValueDictionary
 
 from fastapi import (
     APIRouter,
@@ -117,16 +116,9 @@ _PREVIEW_CACHE: dict[str, tuple[ImportPreview, bytes, datetime, str, int, Reread
 _PREVIEW_LOCK = Lock()
 _MAX_PREVIEW_CACHE = 128
 # Commits that succeeded, by preview token, with the request that made them. A client that lost the
-# answer asks again and gets the same one. The locks make a retry wait for a commit still running.
+# answer asks again and gets the same one. The lock makes a retry wait for a commit still running.
 _DONE_COMMITS: dict[str, tuple[CommitImportRequest, ImportCommitResponse, str, int]] = {}
-_COMMIT_LOCKS: WeakValueDictionary[str, _CommitLock] = WeakValueDictionary()
-
-
-class _CommitLock:
-    """A lock that disappears with the last request that uses it."""
-
-    def __init__(self) -> None:
-        self.lock = Lock()
+_COMMIT_LOCK = Lock()
 
 
 def clear_preview_cache() -> None:
@@ -791,12 +783,18 @@ def api_import_commit(
     current_mode = data_ctx.mode if data_ctx is not None else "real"
     current_generation = data_ctx.generation if data_ctx is not None else 0
     token = body.preview_token
-    with _PREVIEW_LOCK:
-        running = _COMMIT_LOCKS.setdefault(token, _CommitLock())
-    with running.lock:
+    with _COMMIT_LOCK:
         with _PREVIEW_LOCK:
             done = _DONE_COMMITS.get(token)
-        if done is not None and done[2:] == (current_mode, current_generation):
+        if (
+            done is not None
+            and done[2:] == (current_mode, current_generation)
+            # Undone since: the answer is no longer true, so the file must be previewed again.
+            and conn.execute(
+                "SELECT 1 FROM import_files WHERE id = ? AND status = 'committed'",
+                (done[1].import_file_id,),
+            ).fetchone()
+        ):
             first_body, response = done[:2]
             if body == first_body:
                 return response

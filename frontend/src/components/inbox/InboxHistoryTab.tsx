@@ -32,8 +32,6 @@ export const InboxHistoryTab: React.FC<{
   const {
     error,
     setError,
-    confirmReverseId,
-    setConfirmReverseId,
     undoResult,
     setUndoResult,
     startReread,
@@ -42,6 +40,7 @@ export const InboxHistoryTab: React.FC<{
   const [rereadPassword, setRereadPassword] = useState("");
   const [rereadBusy, setRereadBusy] = useState(false);
   const [replaceWaitingFor, setReplaceWaitingFor] = useState<number | null>(null);
+  const [confirmReverseId, setConfirmReverseId] = useState<number | null>(null);
   const [checkingId, setCheckingId] = useState<number | null>(null);
   const [lostEdits, setLostEdits] = useState<LostEditDetail[]>([]);
 
