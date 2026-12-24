@@ -42,6 +42,28 @@ def stdio_mcp_argv() -> list[str]:
     return [sys.executable, "-I", "-B", "-m", "chavanni", "mcp"]
 
 
+def other_process_restore_error() -> str:
+    """Why an in-app restore can't start, and the way past it for this kind of install."""
+    kind = install_kind()
+    if kind == "app":
+        return (
+            "Another program is using the database, most likely an AI app that runs Chavanni's MCP "
+            "server on this computer. Close it, then restore again here."
+        )
+    if kind == "docker":
+        return (
+            "The scheduler container is using the database. In the folder that holds "
+            "docker-compose.yml, run `docker compose stop scheduler`, restore again here, then run "
+            "`docker compose start scheduler`. If that doesn't help, stop any `chavanni` command "
+            "that is still running."
+        )
+    return (
+        "Another Chavanni process, such as a separate scheduler or a `chavanni` command, is using "
+        "the database. Stop it (the systemd scheduler with `systemctl --user stop "
+        "chavanni-scheduler`), restore again here, then start it again."
+    )
+
+
 def restore_command(path: Path) -> str:
     quoted = shlex.quote(str(path))
     if install_kind() == "docker":

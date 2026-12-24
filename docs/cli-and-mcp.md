@@ -10,6 +10,7 @@ Data commands default to real data and print `Data source: real data (...)`; pas
 | --- | --- |
 | `chavanni migrate [--yes]` | Apply SQLite migrations and enable WAL mode. Existing older databases show versions and backup folder, and ask before upgrading; non-interactive runs need `--yes`. Empty data folders need no prompt. |
 | `chavanni web [--host 127.0.0.1] [--port 8765] [--forwarded-allow-ips ...]` | Serve the SPA, `/api/*`, and Streamable HTTP `/mcp`; prints the local URL. Passkeys require `localhost` or a domain name. |
+| `chavanni start [--port 8765] [--no-browser]` | Run the web app and the scheduler on this computer only, and open your browser signed in. |
 | `chavanni scheduler [--poll-seconds 20]` | Run the database-backed IST scheduler for sync and backup jobs. This is the only scheduler. |
 | `chavanni mcp [--sample] [--read-only] [--http] [--host 127.0.0.1] [--port 8766]` | Run the MCP server over stdio (default: `read`, `submit`, `propose`; pass `--read-only` to restrict to read tools) or standalone Streamable HTTP (`--http`, plain HTTP, loopback by default). |
 | `chavanni mcp-token create [--label ...] [--preset read-only\|submit-only\|ai-agent \| --permission ...] [--expires-in-days N \| --no-expiry] [--pan-id <id> ...]` | Create an MCP / Connected app Bearer token. Default preset is `read-only`; default expiry 365 days / 1 year (range 1–3650); repeat `--pan-id` to limit PANs. |
@@ -18,16 +19,17 @@ Data commands default to real data and print `Data source: real data (...)`; pas
 | `chavanni mcp-token revoke <token_id>` | Permanently revoke a token. |
 | `chavanni pans` | List each PAN's label, opaque `pan_id`, and masked PAN. Read-only. |
 | `chavanni import <file> [--source ...] [--password ...] [--pan ...] [--include-conflicts] [--unmatched-depository add\|skip] [--force-reparse] [--commit]` | Preview (default) or commit a CAS PDF, Zerodha, CDSL Easi file, CSV, `statement-v1` JSON, or Chavanni CSV. `--unmatched-depository` answers all depository questions; `--force-reparse` replaces already imported conflict rows; `--commit` prints the result and runs a foreground price refresh. |
-| `chavanni run <job>` | Run one job: `sync-nav`, `sync-nps-nav`, `sync-bhavcopy`, `sync-corporate-actions`, `propose-corporate-actions`, `sync-historical-nav`, `sync-historical-equity`, `sync-equity-metadata`, `sync-mf-portfolios`, `sync-benchmark`, `sync-all`, or `backup`. |
+| `chavanni run <job>` | Run one job: `sync-nav`, `sync-nps-nav`, `sync-bhavcopy`, `sync-corporate-actions`, `propose-corporate-actions`, `sync-historical-nav`, `sync-historical-equity`, `sync-equity-metadata`, `sync-mf-portfolios`, `sync-benchmark`, `sync-all`, `evaluate-alerts`, `deliver-alerts`, `run-plugins`, or `backup`. |
 | `chavanni backfill-corporate-actions --from YYYY-MM-DD --to YYYY-MM-DD [--delay 0.25]` | Owner-started historical backfill of NSE PR corporate-action archives (requires corporate-action data sync to be enabled; on by default; refuses `--sample`). |
 | `chavanni secret set <name>` / `chavanni secret list` | Store a secret from an interactive prompt (AES-256-GCM encrypted) or list secret names. `list` is read-only. |
 | `chavanni auth bootstrap` / `chavanni auth create-session` | Issue a 15-minute single-use passkey bootstrap token or create a local full session ID. |
+| `chavanni ext test <folder>` | Check a plugin's `manifest.toml` and run it on sample data. |
 | `chavanni export-openapi --output <path>` | Write the FastAPI OpenAPI JSON schema without opening the database. |
 | `chavanni seed-demo` | Seed a made-up two-PAN family portfolio into the **real** ledger unless `--sample` is passed. |
 | `chavanni restore <file> [--yes]` | Replace the database with a checked backup, or restore an encrypted full backup (prompting for passphrase). Current state is saved first, and active MCP tokens are paused until you resume them. |
 | `chavanni backup-encrypted <file> [--overwrite]` | Write a complete encrypted backup (database, master key, config, installation id, raw statements). Alias: `backup-full`. |
 
-**Schema upgrades:** only `migrate` and long-running services (`web`, `scheduler`, `mcp`) upgrade the schema on start. Other commands refuse an out-of-date existing database, exit non-zero, and point to `chavanni migrate`. See [Getting Started](getting-started.md#upgrading).
+**Schema upgrades:** only `migrate` and long-running services (`start`, `web`, `scheduler`, `mcp`) upgrade the schema on start. Other commands refuse an out-of-date existing database, exit non-zero, and point to `chavanni migrate`. See [Getting Started](getting-started.md#upgrading).
 
 `pans`, `secret list`, and `mcp-token list` read only an existing current-schema database and create nothing when missing or older. On a writable folder they may create SQLite `-shm`/`-wal` sidecars beside a current WAL database; on a read-only folder they use immutable reads only when no sidecars exist. `restore` is the explicit recovery path for older backups.
 

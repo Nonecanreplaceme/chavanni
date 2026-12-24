@@ -339,6 +339,7 @@ export const DatabaseBackupCard: React.FC<DatabaseBackupCardProps> = ({
         mode={restoreTarget?.is_bundle ? "bundle" : "db-only"}
         busy={restoreBusy}
         error={restoreError}
+        mayHaveScheduler={showCliCommands}
         onConfirm={handleConfirmRestore}
         onClose={() => {
           setRestoreTarget(null);
