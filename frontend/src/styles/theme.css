@@ -105,8 +105,9 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* Tailwind leaves buttons with the arrow cursor. The systems' base.css sets the same two rules. */
-  :where(button, [role="button"]) {
+  /* Tailwind leaves buttons with the arrow cursor. The systems' base.css covers buttons too, but not
+     switches and checkboxes, which are spans. */
+  :where(button, [role="button"], [role="switch"], [role="checkbox"]) {
     cursor: pointer;
   }
 

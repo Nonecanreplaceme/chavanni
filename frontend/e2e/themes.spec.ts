@@ -78,9 +78,10 @@ test("a saved theme that arrives late leaves a half-filled form alone", async ({
   await expect(page.locator("html")).toHaveClass(/quartz/);
 });
 
-for (const theme of ["passbook", "graphite", "contrast"]) {
+for (const theme of ["passbook", "graphite", "contrast", "quartz", "glaze", "lime", "sodium"]) {
   test(`${theme} shows the hand cursor over everything that can be pressed`, async ({ page }) => {
     await openWith(page, theme, "light", "/#holdings");
+    await expect(page.locator("html")).toHaveAttribute("data-look", theme);
     for (const place of ["/#holdings", "/#settings?tab=system"]) {
       await page.goto(`${server.url}${place}`);
       await expect(page.locator("main").getByRole(place === "/#holdings" ? "tab" : "switch").first()).toBeVisible();
