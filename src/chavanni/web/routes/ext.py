@@ -68,7 +68,11 @@ def plain_validation_text(errors: Sequence[Any]) -> str:
     """FastAPI's list of errors as one line, without the values that were sent."""
     parts = []
     for err in errors:
-        where = ".".join(str(p) for p in err.get("loc", ())[1:])
+        loc = err.get("loc", ())[1:]
+        if err.get("type") == "json_invalid":
+            loc = ()  # only a byte offset
+        # FastAPI adds the type it tried, such as "dict[str,any]"; that is no name the app sent.
+        where = ".".join(str(p) for p in loc if "[" not in str(p))
         text = str(err.get("msg", "Invalid value")).removeprefix("Value error, ").rstrip(".")
         parts.append(f"{where}: {text}." if where else f"{text}.")
     return redact_text_keep_example(" ".join(parts))
@@ -332,7 +336,7 @@ def ext_get_realized_gains(
     include_rows: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=500),
 ) -> dict[str, Any]:
-    """Realized gains and estimated tax for one financial year, such as `2025-26`."""
+    """Realized gains and estimated tax for one financial year."""
     return _call_read(
         _reads(request, scope).get_realized_gains,
         pan=pan_id,
@@ -548,7 +552,10 @@ async def ext_submit_file(
         if unknown_fields:
             raise HTTPException(
                 status_code=400,
-                detail=f"Unknown form field(s): {', '.join(unknown_fields)}.",
+                detail=redact_text_keep_example(
+                    f"Unknown field(s): {', '.join(unknown_fields)}. "
+                    f"Valid fields: {', '.join(_SUBMIT_FILE_FORM)}."
+                ),
             )
         upload = form.get("file")
         if not isinstance(upload, UploadFile):

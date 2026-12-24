@@ -34,7 +34,7 @@ TOOL_ARGS: dict[str, dict] = {
     "get_data_health": {},
     "get_holdings": {},
     "get_unmatched_sales": {},
-    "get_lots": {},
+    "get_lots": {"limit": 500},
     "list_events": {"limit": 500},
     "get_reconcile_status": {},
     "get_job_status": {},

@@ -321,7 +321,7 @@ def test_holdings_lots_tax_and_mcp_agree_on_term_at_boundaries(
 
         mcp = create_mcp_server(cfg)
         res = asyncio.run(mcp.call_tool("get_lots", {"instrument_id": inst}))
-        mcp_lots = [lot for lot in _payload(res)["rows"] if lot["account_label"].endswith(f"H-{label}")]
+        mcp_lots = [lot for lot in _payload(res) if lot["account_label"].endswith(f"H-{label}")]
         assert len(mcp_lots) == 1
 
         terms = {
@@ -335,8 +335,8 @@ def test_holdings_lots_tax_and_mcp_agree_on_term_at_boundaries(
 
 def _payload(res: object) -> list[dict]:
     sc = getattr(res, "structured_content", None)
-    assert isinstance(sc, dict) and "result" in sc
-    return sc["result"]
+    assert isinstance(sc, dict)
+    return sc["rows"]
 
 
 @pytest.mark.parametrize("fees", ["0", "250.50"], ids=["no-fees", "with-fees"])
@@ -379,7 +379,7 @@ def test_mcp_get_lots_unrealized_gain_matches_api_lots(tmp_path: Path, monkeypat
     api = [lot for lot in client.get("/api/lots").json() if lot["instrument_id"] == inst]
     assert len(api) == 1
     res = asyncio.run(create_mcp_server(cfg).call_tool("get_lots", {"instrument_id": inst}))
-    mcp_lots = _payload(res)["rows"]
+    mcp_lots = _payload(res)
     assert len(mcp_lots) == 1
 
     expected = Decimal("12000") - Decimal("10000") - Decimal(fees)

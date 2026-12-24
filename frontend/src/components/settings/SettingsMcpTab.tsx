@@ -359,8 +359,8 @@ export const SettingsMcpTab: React.FC<{
               ))}
             </div>
             <p className="mt-1 text-ink-muted">
-              Leave all unticked to allow every PAN. A limited token cannot see, ask for or send
-              anything about any other PAN.
+              Leave all unticked to allow every PAN. A limited token cannot see, or ask for, any
+              other PAN. A statement it sends for another PAN is marked in the Inbox.
             </p>
           </fieldset>
         </form>

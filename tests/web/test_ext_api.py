@@ -568,6 +568,7 @@ def test_ext_pages_join_up_and_say_when_more_follows(tmp_path: Path) -> None:
         ("overview?panid=x", "pan_id"),
         ("pans?limit=1", "limit"),
         ("lots?limit=9999", "limit"),
+        (f"holdings?pan={PAN_A}", "pan_id"),
     ],
 )
 def test_ext_refuses_what_it_cannot_honour_and_says_what_is_valid(

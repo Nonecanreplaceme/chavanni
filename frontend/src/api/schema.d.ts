@@ -2315,7 +2315,7 @@ export interface paths {
         };
         /**
          * Ext Get Realized Gains
-         * @description Realized gains and estimated tax for one financial year, such as `2025-26`.
+         * @description Realized gains and estimated tax for one financial year.
          */
         get: operations["ext_get_realized_gains_api_ext_realized_gains_get"];
         put?: never;

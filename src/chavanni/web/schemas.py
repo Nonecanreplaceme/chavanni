@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field, StrictBool, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, model_validator
 
 from chavanni.core.settings import MCP_TOKEN_MAX_DAYS
 
@@ -3209,6 +3209,8 @@ class ExtError(BaseModel):
 
 class _ExtRequest(BaseModel):
     """A body in which a misspelt name is refused, so that it can't be ignored without a word."""
+
+    model_config = ConfigDict(extra="forbid")
 
     @model_validator(mode="before")
     @classmethod
