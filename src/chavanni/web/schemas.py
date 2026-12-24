@@ -3857,7 +3857,9 @@ class CorporateActionFeedRowDto(BaseModel):
     source: str
     exchange: str
     trade_date: str
-    ex_date: str
+    ex_date: str | None = Field(
+        default=None, description="Empty when the exchange gave only a record date."
+    )
     record_date: str | None = None
     symbol: str
     series: str

@@ -38,7 +38,8 @@ DEFAULT_CA_GAP_FILL_DAYS = 14
 MAX_BACKFILL_SPAN_DAYS = 366
 
 NO_DATA_DAYS_KEY = "feed_state_nse_ca_no_data_days"
-COVERED_DAYS_KEY = "feed_state_nse_ca_covered_days"
+# A new name when a change here keeps rows that were dropped before, so recent files are read again.
+COVERED_DAYS_KEY = "feed_state_nse_ca_covered_days_2"
 EMPTY_RETRIES_KEY = "feed_state_nse_ca_empty_retries"
 EMPTY_MAX_ATTEMPTS = 3
 
@@ -49,15 +50,16 @@ _SERIES_PRIORITY: dict[str, int] = {"EQ": 0, "BE": 1, "SM": 2, "ST": 3, "BZ": 4}
 _BC_FILENAME_EXACT_RE = re.compile(r"^bc\d{6}\.csv$", re.IGNORECASE)
 _BC_FILENAME_FALLBACK_RE = re.compile(r"^bc.*\.csv$", re.IGNORECASE)
 
-# Structural action detectors (case-insensitive).
+# Structural action detectors (case-insensitive). NSE shortens words and can leave out the space
+# after them: "CNSLDATNRE1 TO RS10", "RIGHTS97:1000".
 _SPLIT_RE = re.compile(
-    r"\b(?:FV\s*SPLT|FVSPLT|FACE\s+VALUE\s+SPLIT|SUB[-\s]?DIVISION|SPLIT|CONSOLIDATION)\b",
+    r"\b(?:FV\s*SPLT|CNSLDATN|(?:FACE\s+VALUE\s+SPLIT|SUB[-\s]?DIVISION|SPLIT|CONSOLIDATION)\b)",
     re.IGNORECASE,
 )
-_BONUS_RE = re.compile(r"\bBONUS\b", re.IGNORECASE)
+_BONUS_RE = re.compile(r"\bBONUS(?![A-Z])", re.IGNORECASE)
 _DEMERGER_RE = re.compile(r"\b(?:DEMERGER|DE-MERGER|SPIN[-\s]?OFF|SPINOFF)\b", re.IGNORECASE)
 _MERGER_RE = re.compile(r"\b(?:MERGER|AMALGAMATION)\b", re.IGNORECASE)
-_RIGHTS_RE = re.compile(r"\b(?:RIGHTS?\s+ISSUE|RIGHTS\b|\bRGTS\b)", re.IGNORECASE)
+_RIGHTS_RE = re.compile(r"\b(?:RIGHTS?\s+ISSUE|(?:RIGHTS|RGHTS|RGTS)(?![A-Z]))", re.IGNORECASE)
 _CAP_RED_RE = re.compile(
     r"\b(?:CAPITAL\s+REDUCTION|REDUCTION\s+OF\s+CAPITAL|FACE\s+VALUE\s+REDUCTION)\b",
     re.IGNORECASE,
@@ -96,6 +98,9 @@ class NseBcRow:
     record_date: date | None
     raw_purpose: str
     event_category: str
+    # NSE gave no ex-date, so `ex_date` holds the record date, which is usually the same day. It is
+    # good enough to find who held the share, not to record the action.
+    ex_date_from_record_date: bool = False
 
 
 def parse_nse_ca_date(raw: str | None) -> date | None:
@@ -244,19 +249,21 @@ def parse_nse_bc_csv(text: str, *, trade_date: date) -> list[NseBcRow]:
         if _is_purely_routine_purpose(purpose):
             continue
         ex_date = parse_nse_ca_date(raw.get(ex_dt_col))
-        if ex_date is None:
-            # Structural announcement without an ex-date yet (e.g. board meeting / pending date).
-            continue
         record_date = parse_nse_ca_date(raw.get(rec_dt_col)) if rec_dt_col else None
+        dated = ex_date or record_date
+        if dated is None:
+            # Announced without any date yet (e.g. board meeting / pending date).
+            continue
         out.append(
             NseBcRow(
                 trade_date=trade_date,
                 symbol=symbol,
                 series=series,
-                ex_date=ex_date,
+                ex_date=dated,
                 record_date=record_date,
                 raw_purpose=purpose,
                 event_category=classify_nse_purpose(purpose),
+                ex_date_from_record_date=ex_date is None,
             )
         )
     return out
@@ -283,6 +290,9 @@ def _fetch_bundle_bhavcopy(
         return rows, None
     except (zipfile.BadZipFile, ValueError) as exc:
         return [], str(exc)
+
+
+_SAME_ACTION = "source = 'nse_pr_bc' AND symbol = ? AND raw_purpose = ?"
 
 
 def _dated_instrument_isin_for_symbol(
@@ -423,9 +433,33 @@ def _resolve_and_store_bc_rows(
             }
             if deduped_series:
                 detail["deduped_series"] = deduped_series
+            only_record_date = all(e[0].ex_date_from_record_date for e in entries)
+            same_action = (
+                primary_row.symbol,
+                primary_row.raw_purpose,
+                primary_row.ex_date.isoformat(),
+                primary_row.record_date.isoformat() if primary_row.record_date else None,
+            )
+            if only_record_date:
+                # A file that gave the ex-date wins, whichever is read first.
+                if conn.execute(
+                    f"SELECT 1 FROM corporate_action_feed WHERE {_SAME_ACTION} "
+                    "AND ? IN (ex_date, record_date) AND NOT coalesce("
+                    "json_extract(detail_json, '$.ex_date_from_record_date'), 0)",
+                    same_action[:3],
+                ).fetchone():
+                    continue
+                detail["ex_date_from_record_date"] = True
+            else:
+                conn.execute(
+                    f"DELETE FROM corporate_action_feed WHERE {_SAME_ACTION} "
+                    "AND ex_date IN (?, ?) "
+                    "AND json_extract(detail_json, '$.ex_date_from_record_date')",
+                    same_action,
+                )
             # Only store bhavcopy prices on the actual ex-date so pre-ex announcement days
             # (~1.0x price ratio) are never mistaken for ex-date price evidence.
-            is_ex_day = trade_date == primary_row.ex_date
+            is_ex_day = trade_date == primary_row.ex_date and not only_record_date
             prev_close_str = (
                 str(bhav_match.prev_close)
                 if is_ex_day and bhav_match is not None and bhav_match.prev_close is not None

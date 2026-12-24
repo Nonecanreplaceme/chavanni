@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import zipfile
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -14,6 +16,7 @@ from chavanni.core.config import Config
 from chavanni.core.db.connect import connect_rw, write_tx
 from chavanni.core.db.migrate import migrate
 from chavanni.core.extensions.corporate_action_proposer import run_corporate_action_proposer
+from chavanni.core.feeds.corporate_actions_nse import ingest_nse_pr_zip_bytes
 from chavanni.core.feeds.corporate_actions_sync import (
     run_corporate_actions_backfill,
     sync_corporate_actions_data,
@@ -37,6 +40,7 @@ from chavanni.core.review_queue import (
 )
 from chavanni.core.settings import create_mcp_token, set_app_settings
 from chavanni.web.app import create_app
+from chavanni.web.auth import create_session, session_cookie_name
 
 
 def _setup(tmp_path: Path):
@@ -545,12 +549,82 @@ def test_format_reconcile_ratio_hint_preserves_integer_trailing_zeros() -> None:
         assert expected_pair in hint, hint
 
 
+def _ingest_consolidation(conn, *, trade_date: date, ex_date: str) -> None:
+    """NSE's row for a ₹1 to ₹10 consolidation, in the file of one day."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(
+            f"bc{trade_date:%d%m%y}.csv",
+            "SERIES,SYMBOL,RECORD_DT,EX_DT,PURPOSE\n"
+            f"EQ,MITTAL,15/12/2026,{ex_date},CNSLDATNRE1 TO RS10\n",
+        )
+    ingest_nse_pr_zip_bytes(
+        conn,
+        trade_date=trade_date,
+        pr_zip_bytes=buf.getvalue(),
+        bhavcopy_rows=[
+            BhavcopyRow(trade_date, "MITTAL", "EQ", "INE997Y01027", Decimal("1.2"), Decimal("1.1"))
+        ],
+    )
+
+
+def test_an_action_with_only_a_record_date_asks_for_details(tmp_path: Path) -> None:
+    cfg, conn = _setup(tmp_path)
+    try:
+        _add_holding(conn, isin="INE997Y01027", symbol="MITTAL")
+        _ingest_consolidation(conn, trade_date=date(2026, 12, 15), ex_date="")
+        run_corporate_action_proposer(conn, as_of=date(2026, 12, 15))
+        # It is in the Inbox, but nothing is proposed: the ex-date is not known.
+        [item] = list_review_items(conn, state="pending")["items"]
+        assert "record date 2026-12-15" in item["title"]
+        [op] = get_review_item(conn, item["id"])["options"][0]["operations"]
+        assert (op["op"], op["notice_kind"]) == ("corporate_action_notice", "UNPARSEABLE")
+
+        client = TestClient(create_app(cfg), base_url="https://localhost")
+        client.cookies.set(session_cookie_name(cfg), create_session(conn).session_id)
+        rows = client.get("/api/corporate-action-feed").json()["rows"]
+        assert [(r["ex_date"], r["record_date"]) for r in rows] == [(None, "2026-12-15")]
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("ex_day", [14, 15])
+@pytest.mark.parametrize("newest_first", [False, True])
+def test_a_file_with_the_ex_date_wins_whichever_is_read_first(
+    tmp_path: Path, newest_first: bool, ex_day: int
+) -> None:
+    _cfg, conn = _setup(tmp_path)
+    try:
+        _add_holding(conn, isin="INE997Y01027", symbol="MITTAL")
+        files = [(date(2026, 12, 11), ""), (date(2026, 12, 14), f"{ex_day}/12/2026")]
+        for trade_date, ex_date in reversed(files) if newest_first else files:
+            _ingest_consolidation(conn, trade_date=trade_date, ex_date=ex_date)
+            run_corporate_action_proposer(conn, as_of=date(2026, 12, 15))
+        # The proposal takes the place of the "needs details" notice.
+        [item] = list_review_items(conn, state="pending")["items"]
+        [op] = get_review_item(conn, item["id"])["options"][0]["operations"]
+        assert (op["action_kind"], op["ratio_num"], op["ratio_den"]) == ("SPLIT", "1", "10")
+        assert op["ex_date"] == f"2026-12-{ex_day}"
+    finally:
+        conn.close()
+
+
+def test_a_newly_recognised_kind_does_not_repeat_a_notice(tmp_path: Path) -> None:
+    _cfg, conn = _setup(tmp_path)
+    try:
+        _add_holding(conn, isin="INE111A01011", symbol="ALPHA")
+        feed = {"symbol": "ALPHA", "isin": "INE111A01011", "raw_purpose": "RGHTS 1:4"}
+        _insert_feed(conn, **feed, event_category="other_unparsed")
+        run_corporate_action_proposer(conn, as_of=date(2026, 12, 23))
+        with write_tx(conn):
+            conn.execute("UPDATE corporate_action_feed SET event_category = 'rights'")
+        run_corporate_action_proposer(conn, as_of=date(2026, 12, 23))
+        assert len(list_review_items(conn, state="pending")["items"]) == 1
+    finally:
+        conn.close()
+
+
 def test_day2_nse_bc_relisting_no_retry_conflict_and_no_preview_churn(tmp_path: Path) -> None:
-    import io
-    import zipfile
-
-    from chavanni.core.feeds.corporate_actions_nse import ingest_nse_pr_zip_bytes
-
     def _pr_zip(name: str, csv_text: str) -> bytes:
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:

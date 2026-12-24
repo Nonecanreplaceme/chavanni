@@ -278,12 +278,15 @@ def get_corporate_action_feed_api(
     )
     rows = conn.execute(
         f"""
-        SELECT id, source, exchange, trade_date, ex_date, record_date, symbol, series,
+        SELECT id, source, exchange, trade_date,
+               CASE WHEN json_extract(detail_json, '$.ex_date_from_record_date') THEN NULL
+                    ELSE ex_date END AS ex_date,
+               record_date, symbol, series,
                scrip_code, isin, new_isin, raw_purpose, event_category, prev_close,
                close_price, source_file, source_url, fetched_at
         FROM corporate_action_feed
         {where_sql}
-        ORDER BY ex_date DESC, id DESC
+        ORDER BY corporate_action_feed.ex_date DESC, id DESC
         LIMIT ?
         """,
         (*params, limit),

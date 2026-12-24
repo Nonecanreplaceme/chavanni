@@ -1198,14 +1198,15 @@ export function useLedgerData({
     setSyncing(true);
     setBannerError(null);
     try {
-      const res = await apiJson<{ summary?: { sync_benchmark?: { error?: string } } }>(
+      const res = await apiJson<{ failed_parts?: { label: string; error: string }[] }>(
         "/api/jobs/sync-all/run",
         { method: "POST" }
       );
       await refreshData();
-      if (res?.summary?.sync_benchmark?.error) {
+      const failed = res?.failed_parts ?? [];
+      if (failed.length > 0) {
         setBannerError(
-          `AMFI & NSE synced, but Nifty 50 benchmark failed: ${res.summary.sync_benchmark.error}`
+          `Some feeds couldn't be updated: ${failed.map((p) => `${p.label} (${p.error})`).join("; ")}. The others were synced.`
         );
       }
     } catch (e) {

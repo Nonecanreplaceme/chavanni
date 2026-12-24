@@ -11,7 +11,12 @@ from fastapi import (
     Request,
 )
 
-from chavanni.core.jobs import JOBS, run_corporate_actions_backfill_job, run_job
+from chavanni.core.jobs import (
+    JOBS,
+    failed_parts,
+    run_corporate_actions_backfill_job,
+    run_job,
+)
 from chavanni.web.auth import (
     require_full_session,
 )
@@ -73,7 +78,10 @@ def trigger_job(job_name: str, request: Request, conn: DbDep) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
-    return {"job_name": res.job_name, "status": res.status, "summary": res.summary}
+    out = {"job_name": res.job_name, "status": res.status, "summary": res.summary}
+    if job_name == "sync-all":
+        out["failed_parts"] = failed_parts(res.summary)
+    return out
 
 
 @router.post("/api/jobs/sync-corporate-actions/backfill", tags=["jobs"])
