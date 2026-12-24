@@ -966,6 +966,8 @@ def test_quitting_while_starting_stops_at_once_and_leaves_no_record(
     cfg = Config.load(data_dir=tmp_path / "data", config_dir=tmp_path / "config")
     cfg.ensure_dirs()
     migrate(cfg.db_path)
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
     child_code = (
         "import pathlib, time; "
         "from chavanni.web.routes import spa; "
@@ -973,7 +975,7 @@ def test_quitting_while_starting_stops_at_once_and_leaves_no_record(
         "from chavanni.cli import start; "
         "start.create_app = lambda *a, **k: time.sleep(60); "
         "from chavanni.cli.main import main; "
-        "main(['start', '--no-browser', '--status-fd', '1'])"
+        f"main(['start', '--no-browser', '--status-fd', '1', '--port', '{port}'])"
     )
     env = {
         **os.environ,
@@ -1216,8 +1218,11 @@ def test_a_program_listening_on_all_addresses_keeps_its_port() -> None:
         listeners.append((socket.AF_INET6, "::"))
     for family, host in listeners:
         with socket.create_server((host, 0), family=family, dualstack_ipv6=host == "::") as other:
+            port = int(other.getsockname()[1])
+            assert start_cli._something_answers(port)  # Linux refuses the bind also without this
             with pytest.raises(start_cli.StartError, match="already in use"):
-                start_cli.bind_loopback_sockets(int(other.getsockname()[1]))
+                start_cli.bind_loopback_sockets(port)
+        assert not start_cli._something_answers(port)
 
 
 @pytest.mark.parametrize(

@@ -45,7 +45,9 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - Alert times are in IST and say so, and messages about a rule's settings use the names on the page.
 - **Sync feeds** and `chavanni run sync-all` carry on when one source fails, and name what wasn't updated. A scheduled sync that fails, for example before Wi-Fi is up, is tried again within minutes.
 - A share consolidation, capital reduction or merger that NSE lists with only a record date now appears in **To review** as "needs details". More of NSE's short forms, such as `CNSLDATN` for a consolidation, are recognised.
-- `chavanni start` and the desktop apps no longer take a port that another program uses. When 8765 is busy they take the next free one, so the address that connected apps saved is less likely to change. Quitting the Mac app while it starts works at once, and being offline or having no permission for the data folder gives a plain message.
+- `chavanni start` and the desktop apps no longer take a port that another program uses. When 8765 is busy they take the next free one, so the address that connected apps saved is less likely to change.
+- Quitting the Mac app while it starts works at once.
+- Checking for updates while offline, and a data folder that Chavanni has no permission for, give a plain message.
 - Buttons, tabs and switches show the hand cursor in every theme, by [Karan Sharma](https://github.com/mr-karan) (#295).
 
 ## [0.5.0] - 2026-12-24

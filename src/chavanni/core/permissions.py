@@ -71,17 +71,17 @@ def open_private_lock_file(path: Path, mode: str = "a") -> IO[str]:
     flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if mode == "w" else os.O_APPEND)
     fd = os.open(path, flags, PRIVATE_FILE_MODE)
     try:
-        _tighten_fd(fd)
+        _tighten_fd(fd, path)
     except OSError as exc:
         log.warning("Could not make %s private (%s).", path, exc.strerror or exc)
     return os.fdopen(fd, mode)
 
 
-def _tighten_fd(fd: int) -> None:
+def _tighten_fd(fd: int, path: Path) -> None:
     st = os.fstat(fd)
     mode = stat.S_IMODE(st.st_mode)
     if mode & _GROUP_OTHER:
-        _require_owner(st)
+        _require_owner(st, path)
         os.fchmod(fd, mode & ~_GROUP_OTHER)
 
 
@@ -100,9 +100,9 @@ def _effective_uid() -> int:
     return os.geteuid()
 
 
-def _require_owner(st: os.stat_result) -> None:
+def _require_owner(st: os.stat_result, path: Path) -> None:
     if st.st_uid != _effective_uid():
-        raise PermissionError(errno.EPERM, "owned by another user")
+        raise PermissionError(errno.EPERM, "owned by another user", str(path))
 
 
 def _tighten(path: Path) -> None:
@@ -113,7 +113,7 @@ def _tighten(path: Path) -> None:
     st = path.stat()
     current = stat.S_IMODE(st.st_mode)
     if current & _GROUP_OTHER:
-        _require_owner(st)
+        _require_owner(st, path)
         os.chmod(path, current & ~_GROUP_OTHER)
 
 
@@ -186,8 +186,11 @@ def harden_owned_paths(
 def plain_error(exc: BaseException) -> str:
     """The error for a person: names the path when Chavanni isn't allowed to use it."""
     if isinstance(exc, OSError) and exc.filename:
+        path = os.fspath(exc.filename)
+        if not os.path.exists(path):  # it couldn't be made, so the folder is what to look at
+            path = os.path.dirname(path) or path
         if exc.errno in (errno.EACCES, errno.EPERM):
-            return f"Chavanni has no permission to use {exc.filename}. Check who owns it and its permissions."
+            return f"Chavanni has no permission to use {path}. Check who owns it and its permissions."
         if exc.errno == errno.EROFS:
-            return f"Chavanni can't change {exc.filename}: the disk is read-only."
+            return f"Chavanni can't change {path}: the disk is read-only."
     return str(exc)

@@ -132,7 +132,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         _main(argv)
     except OSError as exc:
-        if exc.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+        if not exc.filename or exc.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
             raise
         print(f"Error: {plain_error(exc)}", file=sys.stderr)
         raise SystemExit(1) from exc
@@ -414,10 +414,13 @@ def _main(argv: list[str] | None = None) -> None:
             cfg = Config.load_paths()
             recover_restore_journal(cfg)
             cfg = Config.load()  # the recovery may have put another config.toml in place
-    except (RestoreError, ConfigError, OSError) as exc:
-        _emit_start_error_if_needed(plain_error(exc))
-        print(f"Error: {plain_error(exc)}", file=sys.stderr)
+    except (RestoreError, ConfigError) as exc:
+        _emit_start_error_if_needed(str(exc))
+        print(f"Error: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
+    except OSError as exc:
+        _emit_start_error_if_needed(plain_error(exc))
+        raise
 
     if args.sample:
         if args.command in ("auth", "mcp-token"):
@@ -583,10 +586,13 @@ def _main(argv: list[str] | None = None) -> None:
     with ExitStack() as stack:
         try:
             db_lock = stack.enter_context(database_access_lock(cfg))
-        except (DatabaseInUseError, OSError) as exc:
-            _emit_start_error_if_needed(plain_error(exc))
-            print(f"Error: {plain_error(exc)}", file=sys.stderr)
+        except DatabaseInUseError as exc:
+            _emit_start_error_if_needed(str(exc))
+            print(f"Error: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
+        except OSError as exc:
+            _emit_start_error_if_needed(plain_error(exc))
+            raise
         try:
             _run_command(args, cfg, initial_state, db_lock=db_lock)
         except (
