@@ -751,6 +751,11 @@ class OverviewResponse(BaseModel):
     twr_pct: str | None
     twr_annualised: bool
     benchmark_twr_pct: str | None
+    benchmark_label: str | None = Field(
+        default=None,
+        description="What to call the benchmark figures: the total return index, or the price index "
+        "without dividends. None when there is no benchmark to compare with.",
+    )
     xirr_pct: str | None
     xirr_annualised: bool
     xirr_multi_root_warning: bool
@@ -795,6 +800,13 @@ class OverviewResponse(BaseModel):
         default=None,
         description=(
             "Market value of the priced holdings counted in cost_unknown_count; None when that count is 0."
+        ),
+    )
+    fd_snapshot_value: str | None = Field(
+        default=None,
+        description=(
+            "Fixed-deposit balances from statements with no transactions: in net worth, but not in "
+            "invested, gain, XIRR or TWR. None without any."
         ),
     )
     unpriced_count: int = Field(
@@ -1026,6 +1038,14 @@ class LotDto(BaseModel):
     unit_cost: str | None = Field(description="None when the cost is unknown.")
     remaining_cost: str | None = Field(description="None when the cost is unknown.")
     remaining_fees: str | None
+    cost_with_fees: str | None = Field(
+        default=None,
+        description="Cost basis of the lot: remaining_cost plus remaining_fees. None when the cost is unknown.",
+    )
+    paid_cost_with_fees: str | None = Field(
+        default=None,
+        description="cost_with_fees without any bonus-stripping adjustment; lots add up to the holding's cost_basis.",
+    )
     holding_days: int | None = Field(
         description="Days since holding_from; None when the term is unknown."
     )

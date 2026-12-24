@@ -119,9 +119,9 @@ def _inst(
     conn: sqlite3.Connection,
     *,
     kind: str = "equity",
-    isin: str = "INE000A01001",
+    isin: str | None = "INE000A01001",
     name: str = "Sample Share",
-    ticker: str = "SMPL",
+    ticker: str | None = "SMPL",
     amfi_code: str | None = None,
     category: str | None = None,
     sub_category: str | None = None,
@@ -146,6 +146,7 @@ def _event(
     price: str,
     amount: str,
     *,
+    fees: str = "0",
     detail: dict[str, object] | None = None,
     source_kind: str = "manual",
     import_file_id: int | None = None,
@@ -155,7 +156,7 @@ def _event(
         return int(
             conn.execute(
                 "INSERT INTO ledger_events (event_type, account_id, instrument_id, trade_date, quantity, price, amount, fees, currency, source_kind, import_file_id, dedup_key, occurrence_index, detail, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, '0', 'INR', ?, ?, ?, 0, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'INR', ?, ?, ?, 0, ?, ?)",
                 (
                     event_type,
                     acc,
@@ -164,6 +165,7 @@ def _event(
                     qty,
                     price,
                     amount,
+                    fees,
                     source_kind,
                     import_file_id,
                     dedup,
@@ -1312,6 +1314,75 @@ def test_twr_is_an_estimate_when_the_period_starts_without_a_price(tmp_path: Pat
     assert twr("ALL")[1:] == ("exact", [])
     _price(conn, inst, "2025-12-17", "160")
     assert twr("1Y") == ("25.0", "exact", [])
+    conn.close()
+
+
+@pytest.mark.parametrize(
+    ("valued_on", "period", "twr", "xirr"),
+    [
+        ("2026-12-18", "1Y", ["custom_price_history_missing"], []),
+        ("2026-12-18", "ALL", [], []),
+        ("2026-06-18", "ALL", ["custom_price_old"], ["custom_price_old"]),
+    ],
+)
+def test_returns_say_when_a_value_entered_by_hand_is_not_near_the_dates(
+    tmp_path: Path, valued_on: str, period: str, twr: list[str], xirr: list[str]
+) -> None:
+    cfg, conn = _setup(tmp_path)
+    _pan(conn, PAN_A, primary=True)
+    acc = _account(conn, PAN_A)
+    flat = _inst(conn, kind="custom", isin=None, name="Sample Flat", ticker=None)
+    _event(conn, acc, flat, "BUY", "2023-12-18", "1", "1000000", "1000000")
+    _event(conn, acc, flat, "VALUATION", valued_on, "1", "0", "2000000")
+    with _client(cfg, conn) as client:
+        got = client.get(f"/api/overview?period={period}").json()
+    for quality, codes in ((got["twr_quality"], twr), (got["xirr_quality"], xirr)):
+        assert (quality["state"], sorted(_reason_codes(quality))) == ("estimated" if codes else "exact", codes)
+        # A price sync can't fill in a flat's value, so there is no link to it.
+        assert quality["link_path"] is None
+    conn.close()
+
+
+def test_nifty_figures_say_which_index_they_are_and_never_mix_two(tmp_path: Path) -> None:
+    cfg, conn = _setup(tmp_path)
+    _pan(conn, PAN_A, primary=True)
+    acc = _account(conn, PAN_A)
+    inst = _inst(conn)
+    _event(conn, acc, inst, "BUY", "2026-01-05", "100", "100", "10000")
+    _price(conn, inst, "2026-12-17", "110")
+    nifty = _inst(conn, kind="benchmark", isin=None, name="Nifty 50", ticker="NIFTY50")
+
+    def shown() -> tuple[str | None, str | None]:
+        with _client(cfg, conn) as client:
+            got = client.get("/api/overview").json()
+        return got["benchmark_twr_pct"], got["benchmark_label"]
+
+    _price(conn, nifty, "2026-01-05", "25000", source="yahoo_nse")
+    _price(conn, nifty, "2026-12-17", "27500", source="yahoo_nse")
+    assert shown() == ("10.0", "Nifty 50 (no dividends)")
+    _price(conn, nifty, "2026-12-18", "176", source="mfapi_nifty50_tri")
+    assert shown() == (None, None)
+    with write_tx(conn):
+        conn.execute("DELETE FROM prices WHERE source = 'yahoo_nse'")
+    _price(conn, nifty, "2026-01-05", "160", source="mfapi_nifty50_tri")
+    assert shown() == ("10.0", "Nifty 50 TRI")
+    conn.close()
+
+
+def test_lot_costs_add_up_to_the_cost_of_the_holding(tmp_path: Path) -> None:
+    cfg, conn = _setup(tmp_path)
+    _pan(conn, PAN_A, primary=True)
+    acc = _account(conn, PAN_A)
+    inst = _inst(conn)
+    _event(conn, acc, inst, "BUY", "2026-01-05", "1", "2400", "2400", fees="2.50")
+    _event(conn, acc, inst, "BUY", "2026-02-05", "1", "2500", "2500", fees="2.50")
+    _price(conn, inst, "2026-12-17", "2600")
+    with _client(cfg, conn) as client:
+        (holding,) = client.get("/api/holdings").json()
+        web = client.get("/api/lots").json()
+    for lots in (web, _mcp(cfg, "get_lots", {"pan": PAN_A})):
+        assert sorted(lot["cost_with_fees"] for lot in lots) == ["2402.50", "2502.50"]
+        assert sum(Decimal(lot["paid_cost_with_fees"]) for lot in lots) == Decimal(holding["cost_basis"])
     conn.close()
 
 

@@ -1387,6 +1387,12 @@ def create_ext_read_service(
             # with an unknown cost or purchase date (net worth includes the priced ones).
             "cost_unknown_count": totals.cost_unknown_count,
             "cost_unknown_value": f"{to_paisa(totals.cost_unknown_value):.2f}" if totals.cost_unknown_count else None,
+            # Fixed-deposit balances with no transactions: in net worth, not in invested or gain.
+            "fd_snapshot_value": (
+                f"{to_paisa(totals.fd_snapshot_value):.2f}"
+                if totals.fd_snapshot_value is not None
+                else None
+            ),
             "unpriced_count": totals.unpriced_count,
             "xirr_excluded_count": totals.xirr_excluded_count,
             # XIRR also leaves out instruments with a sale that has no known price, a transfer out
@@ -1730,6 +1736,11 @@ def create_ext_read_service(
                     "remaining_units": f"{lot.remaining_units:.4f}",
                     "unit_cost": f"{lot.unit_cost:.4f}" if lot.cost_known else None,
                     "remaining_cost": f"{to_paisa(lot.remaining_cost):.2f}" if lot.cost_known else None,
+                    "remaining_fees": f"{to_paisa(lot.remaining_fees):.2f}" if lot.cost_known else None,
+                    "cost_with_fees": f"{to_paisa(lot.cost_with_fees):.2f}" if lot.cost_known else None,
+                    "paid_cost_with_fees": (
+                        f"{to_paisa(lot.paid_cost_with_fees):.2f}" if lot.cost_known else None
+                    ),
                     "paid_unit_cost": f"{lot.paid_unit_cost:.4f}" if lot.cost_known else None,
                     "paid_remaining_cost": (
                         f"{to_paisa(lot.paid_remaining_cost):.2f}" if lot.cost_known else None

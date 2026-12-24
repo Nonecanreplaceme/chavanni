@@ -19,21 +19,23 @@ export const OverviewPerformanceChart: React.FC<{
   onSelectPeriod: (period: string) => void;
   themeKey: string;
   privacy: boolean;
-}> = ({ series, selectedPeriod, onSelectPeriod, themeKey, privacy }) => {
+  benchmarkLabel?: string | null;
+}> = ({ benchmarkLabel, series, selectedPeriod, onSelectPeriod, themeKey, privacy }) => {
   const [perfMode, setPerfMode] = useState<"twr" | "wealth">("twr");
+  const benchmark = benchmarkLabel ?? "Nifty 50";
   const heroChartOption = useMemo(
-    () => buildHeroChartOption(series, perfMode, privacy),
-    [series, perfMode, privacy]
+    () => buildHeroChartOption(series, perfMode, privacy, benchmark),
+    [series, perfMode, privacy, benchmark]
   );
   return (
           <LedgerChart
             title={
               perfMode === "twr"
-                ? "Time-Weighted Return vs Nifty 50 TRI"
+                ? `Time-Weighted Return vs ${benchmark}`
                 : "Portfolio Growth vs Net Invested"
             }
             subtitle={`Period: ${selectedPeriod} · Daily mark-to-market replay`}
-            ariaSummary="Chart comparing portfolio performance against Nifty 50 TRI and invested capital."
+            ariaSummary={`Chart comparing portfolio performance against ${benchmark} and invested capital.`}
             height={265}
             headingLevel={2}
             themeKey={`${themeKey}-${perfMode}-${privacy}-${selectedPeriod}`}
@@ -57,7 +59,7 @@ export const OverviewPerformanceChart: React.FC<{
                 />
               </div>
             }
-            tableHeaders={["Date", "Portfolio Value (₹)", "Invested (₹)", "TWR %", "Nifty 50 %"]}
+            tableHeaders={["Date", "Portfolio Value (₹)", "Invested (₹)", "TWR %", `${benchmark} %`]}
             tableRows={series.map((p) => [
               p.as_of,
               privacy ? "₹ •••••" : Number(p.portfolio_value).toLocaleString("en-IN"),

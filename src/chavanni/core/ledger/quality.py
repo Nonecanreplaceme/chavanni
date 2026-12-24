@@ -572,6 +572,8 @@ STATE_SEVERITY = {
 PRICE_STALE = "price_stale"
 # TWR only: no price near the start or a cash-flow date of the period, so an older one was used.
 PRICE_HISTORY_MISSING = "price_history_missing"
+# The same for a price the user enters by hand, which no price sync can fill in.
+CUSTOM_PRICE_HISTORY_MISSING = "custom_price_history_missing"
 CLASSIFICATION_GUESSED = "classification_guessed"
 FMV_2018_MISSING = "fmv_2018_missing"
 UNITS_MISMATCH = "units_mismatch"
@@ -758,6 +760,15 @@ _REASON_SPECS: dict[str, ReasonSpec] = {
         "/inbox?tab=jobs",
         "Open Auto-sync & backups",
     ),
+    CUSTOM_PRICE_HISTORY_MISSING: ReasonSpec(
+        CUSTOM_PRICE_HISTORY_MISSING,
+        "Older values missing",
+        "There is no value near some dates in this period, so one from another date was used. "
+        "Enter what it was worth back then to improve this.",
+        ESTIMATED,
+        None,
+        None,
+    ),
     CLASSIFICATION_GUESSED: ReasonSpec(
         CLASSIFICATION_GUESSED,
         "Tax class guessed",
@@ -931,6 +942,7 @@ REASON_ORDER: tuple[str, ...] = (
     UNITS_MISMATCH,
     PRICE_STALE,
     PRICE_HISTORY_MISSING,
+    CUSTOM_PRICE_HISTORY_MISSING,
     CUSTOM_PRICE_OLD,
     FD_BALANCE_ESTIMATED,
     CLASSIFICATION_GUESSED,
@@ -1032,6 +1044,7 @@ _TWR_CODES = (TWR_LEFT_OUT_REASONS - {FD_SNAPSHOT_ONLY}) | frozenset(
         COST_UNKNOWN,
         PRICE_STALE,
         PRICE_HISTORY_MISSING,
+        CUSTOM_PRICE_HISTORY_MISSING,
         CUSTOM_PRICE_OLD,
         FD_BALANCE_ESTIMATED,
         UNITS_MISMATCH,
@@ -3235,7 +3248,7 @@ def returns_quality(
 ) -> Quality:
     """Quality of XIRR or TWR from the one `returns_left_out` rule (#17 decision 2).
 
-    XIRR/TWR carry what `returns_left_out` gives for that figure, plus price_stale and
+    XIRR/TWR carry what `returns_left_out` gives for that figure, plus old prices and
     units_mismatch for what is counted, sold-out holdings included. Nothing tax-only or cost-only spreads here.
     `old_price_ids` are the instruments `TwrSeries` valued with a much older price.
     """
@@ -3262,12 +3275,16 @@ def returns_quality(
         if inst_id in excluded_ids:
             continue
         for r in q.reasons:
-            if r.code == PRICE_STALE:
+            if r.code in (PRICE_STALE, CUSTOM_PRICE_OLD):
                 raw.append(r)
     for inst_id in sorted(set(old_price_ids) - excluded_ids):
         held = holdings_by_id.get(inst_id)
+        by_hand = ledger.instruments[inst_id].kind == "custom"
         raw.append(
-            make_reason(PRICE_HISTORY_MISSING, value=held.market_value if held is not None else None)
+            make_reason(
+                CUSTOM_PRICE_HISTORY_MISSING if by_hand else PRICE_HISTORY_MISSING,
+                value=held.market_value if held is not None else None,
+            )
         )
     counted = {ev.instrument_id for ev in ledger.events} - excluded_ids
     raw.extend(mismatch_reasons(ledger, reconcile_rows, pan=pan, only=counted))
@@ -3289,7 +3306,15 @@ def returns_quality(
         figure_known=figure_known,
     )
     if figure_known and filtered and all(
-        r.code in (PRICE_STALE, PRICE_HISTORY_MISSING, UNITS_MISMATCH) for r in filtered
+        r.code
+        in (
+            PRICE_STALE,
+            CUSTOM_PRICE_OLD,
+            PRICE_HISTORY_MISSING,
+            CUSTOM_PRICE_HISTORY_MISSING,
+            UNITS_MISMATCH,
+        )
+        for r in filtered
     ):
         # Nothing is left out: these instruments count with the units and price the app has.
         note = " ".join(

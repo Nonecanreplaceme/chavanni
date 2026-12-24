@@ -152,6 +152,7 @@ class OverviewData:
     twr_pct: str | None
     twr_annualised: bool
     benchmark_twr_pct: str | None
+    benchmark_label: str | None
     xirr_pct: str | None
     xirr_annualised: bool
     xirr_multi_root_warning: bool
@@ -173,6 +174,7 @@ class OverviewData:
     monthly_cashflows: list[MonthlyCashflowData]
     cost_unknown_count: int
     cost_unknown_value: str | None
+    fd_snapshot_value: str | None
     unpriced_count: int
     xirr_excluded_count: int
     pending_bonus_note: str | None
@@ -606,7 +608,7 @@ def compute_overview(
         chips.append(
             FreshnessChipData(
                 source_kind="sync-benchmark",
-                label="Nifty 50 TRI",
+                label="Nifty 50",
                 last_date=bld.isoformat() if bld else None,
                 age_days=bage,
                 stale=(bage is None or bage > max(nav_thresh, 5)),
@@ -904,6 +906,7 @@ def compute_overview(
         twr_pct=_s(twr_res.twr_pct, 1),
         twr_annualised=twr_res.annualised,
         benchmark_twr_pct=_s(twr_res.benchmark_twr_pct, 1),
+        benchmark_label=twr_res.benchmark_label,
         xirr_pct=_s(xirr_res.rate_pct, 1),
         xirr_annualised=xirr_res.annualised,
         xirr_multi_root_warning=xirr_res.multi_root_warning,
@@ -940,6 +943,7 @@ def compute_overview(
         monthly_cashflows=monthly_cfs,
         cost_unknown_count=totals.cost_unknown_count,
         cost_unknown_value=_s(totals.cost_unknown_value) if totals.cost_unknown_count else None,
+        fd_snapshot_value=_s(totals.fd_snapshot_value),
         unpriced_count=totals.unpriced_count,
         xirr_excluded_count=totals.xirr_excluded_count,
         pending_bonus_note=(
