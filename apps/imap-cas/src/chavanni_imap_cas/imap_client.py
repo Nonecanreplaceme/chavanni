@@ -55,23 +55,28 @@ class ImapScanResult:
     unreadable: int = 0
 
 
+# An "&" that already starts a run of IMAP's modified UTF-7 ("&-" is a plain "&"). A run of whole
+# UTF-16 characters has 3, 6 or 8 base64 digits, or 8 more than that.
+_UTF7_RUN = r"&(?:[A-Za-z0-9+,]{8})*(?:[A-Za-z0-9+,]{3}|[A-Za-z0-9+,]{6})?-"
+
+
 def imap_mailbox_name(folder: str) -> str:
-    """The folder name as an IMAP argument. `imaplib` adds no quotation marks of its own.
+    """The folder name as an IMAP argument: in quotation marks, which `imaplib` doesn't add.
 
-    A name already in quotation marks is sent as it is. Other alphabets are sent in IMAP's modified
-    UTF-7 (RFC 3501, 5.1.3).
+    "&" and other alphabets are sent in IMAP's modified UTF-7 (RFC 3501, 5.1.3), unless the name is
+    already written that way. A name that is already in quotation marks isn't quoted twice.
     """
+
+    def encode(match: re.Match[str]) -> str:
+        text = match.group()
+        if text == "&":
+            return "&-"
+        base64 = binascii.b2a_base64(text.encode("utf-16-be"), newline=False).decode("ascii")
+        return "&" + base64.rstrip("=").replace("/", ",") + "-"
+
     if len(folder) > 1 and folder.startswith('"') and folder.endswith('"'):
-        return folder
-    if not folder.isascii():
-
-        def encode(match: re.Match[str]) -> str:
-            text = match.group()
-            if text == "&":
-                return "&-"
-            base64 = binascii.b2a_base64(text.encode("utf-16-be"), newline=False).decode("ascii")
-            return "&" + base64.rstrip("=").replace("/", ",") + "-"
-
+        folder = re.sub(r"\\(.)", r"\1", folder[1:-1])
+    if not folder.isascii() or "&" in re.sub(_UTF7_RUN, "", folder):
         folder = re.sub(r"&|[^\x20-\x7e]+", encode, folder)
     escaped = folder.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'

@@ -11,6 +11,7 @@ from typing import Any
 import dkim
 import httpx
 import pytest
+from chavanni_imap_cas import imap_client
 from chavanni_imap_cas.config import ImapCasConfig
 from chavanni_imap_cas.dkim_verify import DkimDnsLookupError
 from chavanni_imap_cas.imap_client import imap_mailbox_name
@@ -142,6 +143,7 @@ def test_runner_end_to_end_readonly_imap_idempotent_and_app_runs() -> None:
         transport=transport,
         sleep_fn=lambda _: None,
     )
+    assert ("select", '"INBOX"', True) in fake_imap2.calls
     assert res2.submitted == 0
     assert res2.deduplicated == 1
     assert res2.errors == ()
@@ -449,6 +451,8 @@ def test_runner_preserves_dns_error_and_reports_dkim_rejections(
         ("[Gmail]/All Mail", '"[Gmail]/All Mail"'),
         ('"[Gmail]/All Mail"', '"[Gmail]/All Mail"'),
         ('CAS "old"', '"CAS \\"old\\""'),
+        ("R&D", '"R&-D"'),
+        ('"Entwürfe"', '"Entw&APw-rfe"'),
         ("&AOk-t&AOk-", '"&AOk-t&AOk-"'),  # already in IMAP's own spelling
         ("été & CAS", '"&AOk-t&AOk- &- CAS"'),
         ("~peter/mail/台北/日本語", '"~peter/mail/&U,BTFw-/&ZeVnLIqe-"'),  # RFC 3501
@@ -505,7 +509,32 @@ def test_watch_reports_and_logs_a_failed_check_and_goes_on(
     assert "app-password" not in caplog.text
 
 
-@pytest.mark.parametrize("answer", ["dropped", "a page of another site"])
+def test_one_malformed_mail_does_not_hide_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    priv, txt = _generate_rsa_pair()
+    good = _sign_email(
+        _build_mime_email("donotreply@camsonline.com"), priv_pem=priv, domain=b"camsonline.com"
+    )
+    extract = imap_client.extract_attachments
+
+    def fail_on_the_bad_one(raw: bytes, **kwargs: Any) -> Any:
+        if raw.startswith(b"X-Bad: 1"):
+            raise IndexError("a bug of the email parser")
+        return extract(raw, **kwargs)
+
+    monkeypatch.setattr(imap_client, "extract_attachments", fail_on_the_bad_one)
+    result = run_once(
+        _cfg(),
+        imap_factory=lambda *a, **kw: FakeImapClient({"1": b"X-Bad: 1\r\n" + good, "2": good}),
+        dnsfunc=lambda name, timeout=5.0: txt,
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={"submission_id": 1, "state": "queued"})
+        ),
+        sleep_fn=lambda _: None,
+    )
+    assert (result.submitted, result.errors) == (1, ("unknown_error",))
+
+
+@pytest.mark.parametrize("answer", ["dropped", "garbled", "a page of another site"])
 def test_a_bad_answer_from_chavanni_is_an_error_of_the_check(answer: str) -> None:
     priv, txt = _generate_rsa_pair()
     signed = _sign_email(
@@ -515,6 +544,8 @@ def test_a_bad_answer_from_chavanni_is_an_error_of_the_check(answer: str) -> Non
     def handler(request: httpx.Request) -> httpx.Response:
         if answer == "dropped":  # Chavanni restarted during the request
             raise httpx.RemoteProtocolError("Server disconnected", request=request)
+        if answer == "garbled":
+            raise httpx.DecodingError("not gzip", request=request)
         return httpx.Response(200, text="<html></html>")
 
     result = run_once(
@@ -524,5 +555,5 @@ def test_a_bad_answer_from_chavanni_is_an_error_of_the_check(answer: str) -> Non
         transport=httpx.MockTransport(handler),
         sleep_fn=lambda _: None,
     )
-    code = "submit_network_error" if answer == "dropped" else "submit_http_error"
+    code = "submit_http_error" if answer == "a page of another site" else "submit_network_error"
     assert result.errors == (code,)

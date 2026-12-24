@@ -66,7 +66,8 @@ def check_private_file_permissions(path: Path, *, allow_group_read: bool = False
     try:
         st = path.stat()
     except OSError as exc:
-        raise ConfigError(f"Cannot read secret/config file {path}: {exc}") from exc
+        # Not the path: a secret pasted into a `*_file` setting would be printed.
+        raise ConfigError(f"Cannot open the file ({exc.strerror}).") from exc
     mode = stat.S_IMODE(st.st_mode)
     if mode & 0o007:
         raise ConfigError(
@@ -123,11 +124,11 @@ def _read_private_text(path: Path, *, allow_group_read: bool) -> str:
     except PermissionError as exc:
         uid = f" (user ID {os.getuid()})" if hasattr(os, "getuid") else ""
         raise ConfigError(
-            f"Cannot read {path}: it belongs to another user than the one running this program{uid}. "
+            f"This file belongs to another user than the one running this program{uid}. "
             "In Docker, set `user:` to the owner of the file (see the README)."
         ) from exc
     except (OSError, UnicodeDecodeError) as exc:
-        raise ConfigError(f"Cannot read {path}: {type(exc).__name__}.") from exc
+        raise ConfigError(f"Cannot read the file ({type(exc).__name__}).") from exc
 
 
 class _Settings:
@@ -208,11 +209,13 @@ class _Settings:
     ) -> str:
         path = self.text(section, f"{key}_file", f"{env}_FILE")
         if path:
-            value = _read_private_text(
-                Path(path).expanduser(), allow_group_read=allow_group_read
-            ).strip()
+            file = Path(path).expanduser()
+            try:
+                value = _read_private_text(file, allow_group_read=allow_group_read).strip()
+            except ConfigError as exc:
+                raise ConfigError(f"{section}.{key}_file: {exc}") from exc
             if not value:
-                raise ConfigError(f"The file {path} for {section}.{key}_file is empty.")
+                raise ConfigError(f"{section}.{key}_file: the file is empty.")
             return value
         value = self.text(section, key, env)
         if not value:
@@ -232,7 +235,10 @@ def load_config(
     data: dict[str, Any] = {}
     if config_path is not None:
         p = config_path.expanduser()
-        raw = _read_private_text(p, allow_group_read=allow_group_read)
+        try:
+            raw = _read_private_text(p, allow_group_read=allow_group_read)
+        except ConfigError as exc:
+            raise ConfigError(f"{p}: {exc}") from exc
         try:
             data = tomllib.loads(raw)
         except tomllib.TOMLDecodeError as exc:
@@ -253,7 +259,7 @@ def load_config(
     if not imap_user:
         raise ConfigError("imap.username (or IMAP_USERNAME) is required.")
     folder = settings.text("imap", "folder", "IMAP_FOLDER") or "INBOX"
-    if not folder.isprintable():
+    if re.search(r"[\x00-\x1f\x7f]", folder):
         raise ConfigError("imap.folder must be a name on one line.")
 
     return ImapCasConfig(

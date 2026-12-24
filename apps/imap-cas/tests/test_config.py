@@ -161,6 +161,18 @@ def test_a_file_of_another_user_says_what_to_do_in_docker(tmp_path: Path) -> Non
         load_config(path)
 
 
+def test_secrets_file_wins_and_a_secret_in_its_place_is_not_printed(tmp_path: Path) -> None:
+    secret = tmp_path / "token"
+    secret.write_text("chv_from_the_file\n", encoding="utf-8")
+    os.chmod(secret, 0o600)
+    cfg = load_config(_config(tmp_path, {"chavanni": f'token_file = "{secret}"'}))
+    assert cfg.chavanni_token == "chv_from_the_file"
+
+    with pytest.raises(ConfigError, match="chavanni.token_file") as error:
+        load_config(_config(tmp_path, {"chavanni": 'token_file = "chv_pasted_by_mistake"'}))
+    assert "pasted_by_mistake" not in str(error.value)
+
+
 def test_readme_example_config_loads(tmp_path: Path) -> None:
     readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
     example = readme.split("```toml\n", 1)[1].split("```", 1)[0]

@@ -67,7 +67,7 @@ services:
     command: ["--config", "/run/secrets/imap-cas.toml", "--watch", "--poll-seconds", "900"]
 ```
 
-- **"Cannot read … belongs to another user":** the files are `chmod 600`, so the container must run as their owner. If `id -u` isn't 1000, put `CHAVANNI_UID` and `CHAVANNI_GID` in `.env` as for [Chavanni itself](../../docs/getting-started.md#host-uidgid), or write the numbers in `user:`.
+- **"This file belongs to another user":** the files are `chmod 600`, so the container must run as their owner. If `id -u` isn't 1000, put `CHAVANNI_UID` and `CHAVANNI_GID` in `.env` as for [Chavanni itself](../../docs/getting-started.md#host-uidgid), or write the numbers in `user:`.
 - **Chavanni in the same Compose file:** if you add this service to Chavanni's own `docker-compose.yml`, it can use `url = "http://web:8765"`. Also set `allow_insecure_http = true` under `[chavanni]`, because plain HTTP is refused for any other host than localhost. Mails and the token then stay on Docker's internal network.
 - `docker compose logs chavanni-imap-cas` shows one line for each check, with its errors. A failed check is tried again at the next one.
 

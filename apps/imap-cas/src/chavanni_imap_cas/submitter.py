@@ -71,7 +71,7 @@ class ChavanniSubmitter:
         for attempt in range(1, _MAX_ATTEMPTS + 1):
             try:
                 resp = self._client.request(method, path, **kwargs)
-            except httpx.TransportError as exc:
+            except httpx.RequestError as exc:
                 last_code = "submit_network_error"
                 if attempt < _MAX_ATTEMPTS:
                     self._sleep(float(attempt))
