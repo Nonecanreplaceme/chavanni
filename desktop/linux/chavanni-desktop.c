@@ -2178,7 +2178,10 @@ static void on_tray_watcher_appeared(GDBusConnection *connection,
     (void)connection;
     (void)name;
     (void)name_owner;
-    check_tray_host_in((ChavanniApp *)user_data, 500);
+    ChavanniApp *app = (ChavanniApp *)user_data;
+    if (!app->tray_host_registered) {
+        check_tray_host_in(app, 500);
+    }
 }
 
 static void on_tray_watcher_vanished(GDBusConnection *connection,
