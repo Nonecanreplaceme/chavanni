@@ -1332,7 +1332,17 @@ def retry_alert_delivery(
     return out
 
 
-def _serialize_alert_row(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+def _source_label(source: str, plugin_names: Mapping[str, str]) -> str:
+    if source == BUILTIN_SOURCE:
+        return "Built-in rule"
+    plugin_id = source.removeprefix("plugin:")
+    name = plugin_names.get(plugin_id)
+    return f"{name} (plugin)" if name else f"Removed plugin ({plugin_id})"
+
+
+def _serialize_alert_row(
+    conn: sqlite3.Connection, row: sqlite3.Row, plugin_names: Mapping[str, str]
+) -> dict[str, Any]:
     deliv = conn.execute(
         """
         SELECT id, channel, status, attempt_count, max_attempts, next_attempt_at,
@@ -1361,6 +1371,7 @@ def _serialize_alert_row(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str
     return {
         "id": int(row["id"]),
         "source": str(row["source"]),
+        "source_label": _source_label(str(row["source"]), plugin_names),
         "dedup_key": str(row["dedup_key"]),
         "rule_id": row["rule_id"],
         "severity": str(row["severity"]),
@@ -1384,7 +1395,9 @@ def get_alert(conn: sqlite3.Connection, alert_id: int) -> dict[str, Any] | None:
     row = conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
     if row is None:
         return None
-    return _serialize_alert_row(conn, row)
+    from chavanni.core.extensions.plugins import plugin_names
+
+    return _serialize_alert_row(conn, row, plugin_names(conn))
 
 
 def list_alerts(conn: sqlite3.Connection, *, state: str = "active") -> dict[str, Any]:
@@ -1415,8 +1428,11 @@ def list_alerts(conn: sqlite3.Connection, *, state: str = "active") -> dict[str,
         """
     ).fetchone()
     active_count, other_count, version = alerts_status(conn)
+    from chavanni.core.extensions.plugins import plugin_names
+
+    names = plugin_names(conn) if any(str(r["source"]) != BUILTIN_SOURCE for r in rows) else {}
     return {
-        "alerts": [_serialize_alert_row(conn, r) for r in rows],
+        "alerts": [_serialize_alert_row(conn, r, names) for r in rows],
         "counts": counts,
         "active_alert_count": active_count,
         "other_alert_count": other_count,

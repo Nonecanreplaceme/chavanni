@@ -10,8 +10,8 @@ Three recipes ship bundled (disabled or enabled from **Settings → Extensions �
 
 ## Make a recipe from a file
 
-1. Upload the broker export in **Inbox → Import** until the preview shows unmapped columns.
-2. Open **Contribute this format**. Chavanni generates a local `.toml` recipe and a 100% made-up sample file from the column headings and the broker's words for purchases, sales and order states. Other words in rows you left out, such as "Transfer to" a person, aren't copied. Nothing is uploaded.
+1. Upload the broker export in **Inbox → Import**, match its columns by hand and commit the import.
+2. Click **Contribute this format**, which then appears on the same page. It is gone once you leave Inbox. Chavanni generates a local `.toml` recipe and a 100% made-up sample file from the column headings and the broker's words for purchases, sales and order states. Other words in rows you left out, such as "Transfer to" a person, aren't copied. Nothing is uploaded.
 3. Inspect and edit the TOML if needed, then save it in your own repo.
 4. Load it via **Settings → Extensions → Broker Recipes → Load .toml recipe**.
 
@@ -60,7 +60,7 @@ Required mappings: one `date`; at least one of `name` / `isin` / `ticker`; at le
 
 `status_words` values are only `use` or `leave_out`; `words` values are only `buy`, `sell`, or `leave_out`. Type words like `switch`, `dividend`, `bonus`, and `split` are restricted and can only be `leave_out`.
 
-Recipe files are limited to 64 KiB. `id` must be 2–64 lowercase letters, digits, hyphens, or underscores. Recipes may not contain PAN-shaped text or control characters.
+Recipe files are limited to 64 KiB. `id` must be 2–64 lowercase letters, digits, hyphens, or underscores. A recipe is refused if a PAN-shaped text is anywhere in the file, comments too, or if it has control characters or marks that reverse text.
 
 ## Test and use it
 

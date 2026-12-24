@@ -114,6 +114,15 @@ def discover_bundled_plugins() -> dict[str, InstalledPlugin]:
     return found
 
 
+def plugin_names(conn: sqlite3.Connection) -> dict[str, str]:
+    """Name by id of every installed plugin, without reading the plugins themselves."""
+    names = {p.manifest.id: p.manifest.name for p in discover_bundled_plugins().values()}
+    for row in conn.execute("SELECT id, manifest_toml FROM user_plugins").fetchall():
+        with contextlib.suppress(ManifestError):
+            names[str(row["id"])] = parse_manifest_toml(str(row["manifest_toml"])).name
+    return names
+
+
 def list_installed_plugins(conn: sqlite3.Connection) -> list[InstalledPlugin]:
     """Return bundled + valid user-installed plugins (bundled IDs always take precedence)."""
     bundled = discover_bundled_plugins()
@@ -374,7 +383,11 @@ def preview_plugin_on_sample(
         validated = validate_plugin_output(exec_res.output, manifest=plugin.manifest)
     except (WasmSandboxError, PluginContractError) as exc:
         # Preview failures NEVER increment consecutive_failures.
-        raise PluginError(redact_text(str(exc)), status_code=422) from exc
+        printed = exc.stderr_excerpt if isinstance(exc, WasmSandboxError) else exec_res.stderr_excerpt
+        raise PluginError(
+            redact_text(str(exc)) + (f"\n\nIt printed:\n{printed}" if printed else ""),
+            status_code=422,
+        ) from exc
 
     return {
         "plugin_id": plugin.manifest.id,
@@ -574,6 +587,7 @@ def _execute_plugin_locked(
     run_error: str | None = None
     duration_ms = 0
     fuel_consumed = 0
+    stderr = ""
     try:
         exec_res = run_wasm_plugin(
             plugin_id=plugin.manifest.id,
@@ -584,10 +598,12 @@ def _execute_plugin_locked(
         )
         duration_ms = exec_res.duration_ms
         fuel_consumed = exec_res.fuel_consumed
+        stderr = exec_res.stderr_excerpt
         validated = validate_plugin_output(exec_res.output, manifest=plugin.manifest)
     except WasmSandboxError as exc:
         duration_ms = exc.duration_ms
         fuel_consumed = exc.fuel_consumed
+        stderr = exc.stderr_excerpt
         run_error = redact_text(str(exc))[:500]
     except PluginContractError as exc:
         run_error = redact_text(str(exc))[:500]
@@ -602,6 +618,7 @@ def _execute_plugin_locked(
         run_date=run_date,
         duration_ms=duration_ms,
         fuel_consumed=fuel_consumed,
+        stderr=stderr,
     )
     try:
         return save(validated=validated, run_error=run_error)
@@ -621,6 +638,7 @@ def _save_plugin_run(
     run_date: date,
     duration_ms: int,
     fuel_consumed: int,
+    stderr: str,
     validated: dict[str, Any] | None,
     run_error: str | None,
 ) -> PluginRunOutcome:
@@ -684,6 +702,7 @@ def _save_plugin_run(
                     last_run_duration_ms = ?,
                     last_run_fuel = ?,
                     last_error = ?,
+                    last_logs_json = ?,
                     input_version = ?,
                     updated_at = ?
                 WHERE plugin_id = ?
@@ -696,6 +715,8 @@ def _save_plugin_run(
                     duration_ms,
                     fuel_consumed,
                     run_error or "Execution failed.",
+                    # Kept out of the error, which other pages show: it can name holdings.
+                    json.dumps(stderr.splitlines()[-50:], ensure_ascii=False),
                     input_version,
                     finished_iso,
                     plugin_id,

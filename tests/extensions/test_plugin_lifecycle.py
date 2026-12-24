@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from chavanni.core.alert_rules import evaluate_alert_rules
-from chavanni.core.alerts import dismiss_alert
+from chavanni.core.alerts import dismiss_alert, list_alerts
 from chavanni.core.analytics.data_health import build_data_health
 from chavanni.core.config import Config
 from chavanni.core.db.connect import connect_rw, write_tx
@@ -270,6 +270,43 @@ label = "Note"
 type = "string"
 default = ""
 """
+
+
+_PRINTS_AND_CRASHES = """
+(module
+  (import "wasi_snapshot_preview1" "fd_write" (func $fd_write (param i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "\\08\\00\\00\\00\\0e\\00\\00\\00")
+  (data (i32.const 8) "secret holding")
+  (func (export "_start") (drop (call $fd_write (i32.const 2) (i32.const 0) (i32.const 1) (i32.const 32))) unreachable))
+"""
+
+
+def test_what_a_crashed_plugin_printed_is_only_in_its_logs_and_preview(ledger) -> None:
+    cfg, conn = ledger
+    _install(conn, "p1", {})
+    with write_tx(conn):
+        conn.execute("UPDATE user_plugins SET wasm_blob = ?", (_wat_to_wasm(_PRINTS_AND_CRASHES),))
+    toggle_plugin(conn, cfg, "p1", enabled=True)
+    for _ in range(2):
+        run_all_enabled_plugins(cfg)
+    state = dict(conn.execute("SELECT * FROM plugin_state WHERE plugin_id = 'p1'").fetchone())
+    assert json.loads(state.pop("last_logs_json")) == ["secret holding"]
+    assert state["paused_at"] and "unreachable" in state["last_error"]
+    assert "secret" not in str(state)
+
+    with pytest.raises(PluginError, match="(?s)unreachable.*secret holding") as failed:
+        preview_plugin_on_sample(conn, "p1")
+    assert failed.value.status_code == 422
+
+
+def test_alerts_name_the_plugin_they_come_from(ledger) -> None:
+    cfg, conn = ledger
+    _install(conn, "p1", _alerts("a"))
+    toggle_plugin(conn, cfg, "p1", enabled=True)
+    assert [a["source_label"] for a in list_alerts(conn)["alerts"]] == ["p1 (plugin)"]
+    uninstall_user_plugin(conn, "p1")
+    assert [a["source_label"] for a in list_alerts(conn, state="all")["alerts"]] == ["Removed plugin (p1)"]
 
 
 def test_replacing_a_plugin_keeps_settings_that_still_fit(ledger) -> None:

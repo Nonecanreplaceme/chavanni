@@ -6,6 +6,7 @@ import io
 import json
 import stat
 import zipfile
+from dataclasses import fields
 from datetime import date
 from pathlib import Path
 
@@ -20,8 +21,9 @@ from chavanni.core.extensions.manifest import (
     parse_plugin_zip,
     validate_plugin_settings,
 )
-from chavanni.core.extensions.views import build_plugin_views
+from chavanni.core.extensions.views import build_plugin_views, build_sample_plugin_views
 from chavanni.core.extensions.wasm_runner import WASM_MAGIC
+from chavanni.core.ledger.models import Instrument, classify_asset_label
 
 VALID_MANIFEST = """
 schema_version = 1
@@ -118,6 +120,61 @@ def test_zip_upload_hardening() -> None:
     bomb_zip = _make_zip([("manifest.toml", VALID_MANIFEST.encode(), None), ("plugin.wasm", bomb_bytes, None)])
     with pytest.raises(ManifestError, match="decompressed size"):
         parse_plugin_zip(bomb_zip, bundled_ids=set())
+
+
+def test_a_zip_made_on_a_mac_installs() -> None:
+    hidden = [(f"__MACOSX/._{n}", b"x", None) for n in range(9)] + [(".DS_Store", b"x", None)]
+    files = [("manifest.toml", VALID_MANIFEST.encode(), None), ("plugin.wasm", WASM_MAGIC, None)]
+    assert parse_plugin_zip(_make_zip(hidden + files), bundled_ids=set()).manifest.id == "custom_demo"
+
+    folder = [(f"demo/{name}", data, mode) for name, data, mode in [(".DS_Store", b"x", None), *files]]
+    with pytest.raises(ManifestError, match="not the folder"):
+        parse_plugin_zip(_make_zip(folder), bundled_ids=set())
+
+
+def test_a_damaged_zip_is_refused() -> None:
+    wasm = WASM_MAGIC + bytes(range(256)) * 8
+    good = _make_zip([("manifest.toml", VALID_MANIFEST.encode(), None), ("plugin.wasm", wasm, None)])
+    # Past the second file's header, inside its data.
+    at = good.index(b"plugin.wasm") + 60
+    damaged = good[:at] + bytes([good[at] ^ 0xFF]) + good[at + 1 :]
+    with pytest.raises(ManifestError, match="damaged"):
+        parse_plugin_zip(damaged, bundled_ids=set())
+
+
+@pytest.mark.parametrize("version", ["1.0.0-rc.1+b5", "1.0.0+b-5", "01.0.0"])
+def test_versions_accepted(version: str) -> None:
+    assert parse_manifest_toml(VALID_MANIFEST.replace("1.0.0", version)).version == version
+
+
+@pytest.mark.parametrize("version", ["1.0", "v1.0.0", "1.0.0+a+b"])
+def test_versions_refused(version: str) -> None:
+    with pytest.raises(ManifestError, match="three numbers"):
+        parse_manifest_toml(VALID_MANIFEST.replace("1.0.0", version))
+
+
+def test_a_refused_setting_is_named_by_its_label() -> None:
+    manifest = parse_manifest_toml(
+        VALID_MANIFEST
+        + '\n[[settings]]\nkey = "mode"\nlabel = "Drift mode"\ntype = "string"\ndefault = ""\n'
+        + '\n[[settings]]\nkey = "pct"\nlabel = "Drift limit"\ntype = "decimal"\ndefault = "1"\n'
+    )
+    for values, label in [({"mode": 3}, "Drift mode"), ({"pct": "x"}, "Drift limit")]:
+        with pytest.raises(ManifestError, match=f"^Setting '{label}'"):
+            validate_plugin_settings(manifest, values)
+
+
+def test_sample_holdings_use_the_values_of_real_ones() -> None:
+    """An author tests on the sample, so it must not show a bucket or label the app never sends."""
+    sample = build_sample_plugin_views(["holdings", "overview"])
+    for item in sample["holdings"]["items"]:
+        unset = dict.fromkeys(f.name for f in fields(Instrument))
+        real = Instrument(**{**unset, "name": item["name"], "kind": item["kind"], "metadata": {}})
+        assert item["bucket"] == real.bucket
+        if item["kind"] != "mutual_fund":  # a fund's label also depends on its tax class
+            assert item["allocation_label"] == classify_asset_label(item["kind"], "")
+    labels = {item["allocation_label"] for item in sample["holdings"]["items"]}
+    assert labels == {row["label"] for row in sample["overview"]["allocation_rows"]}
 
 
 def test_scientific_notation_rejected_in_manifest_and_settings() -> None:
