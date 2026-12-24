@@ -29,11 +29,14 @@ test("a tab older than the server offers a reload and never reloads by itself", 
   expect(await page.evaluate(() => "sameTab" in window), "it must not reload by itself").toBe(true);
 
   // What sticks below the top bar, such as an open panel, moves down with the notice.
-  const heights = await page.getByRole("banner").evaluate((header) => ({
-    header: header.getBoundingClientRect().height,
-    known: parseFloat(getComputedStyle(header).getPropertyValue("--cv-top-bar")),
-  }));
-  expect(Math.abs(heights.header - heights.known)).toBeLessThan(1);
+  const heightError = () =>
+    page.getByRole("banner").evaluate((header) =>
+      Math.abs(
+        header.getBoundingClientRect().height -
+          parseFloat(getComputedStyle(header).getPropertyValue("--cv-top-bar"))
+      )
+    );
+  await expect.poll(heightError).toBeLessThan(1);
 
   updated = false; // the reload gets the page files that the server has
   const third = answered();
