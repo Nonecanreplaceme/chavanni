@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import binascii
 import email
 import email.policy
 import imaplib
@@ -51,6 +52,29 @@ class ImapScanResult:
     messages: tuple[FetchedMessage, ...]
     skipped_too_large: int
     skipped_attachments_too_large: int
+    unreadable: int = 0
+
+
+def imap_mailbox_name(folder: str) -> str:
+    """The folder name as an IMAP argument. `imaplib` adds no quotation marks of its own.
+
+    A name already in quotation marks is sent as it is. Other alphabets are sent in IMAP's modified
+    UTF-7 (RFC 3501, 5.1.3).
+    """
+    if len(folder) > 1 and folder.startswith('"') and folder.endswith('"'):
+        return folder
+    if not folder.isascii():
+
+        def encode(match: re.Match[str]) -> str:
+            text = match.group()
+            if text == "&":
+                return "&-"
+            base64 = binascii.b2a_base64(text.encode("utf-16-be"), newline=False).decode("ascii")
+            return "&" + base64.rstrip("=").replace("/", ",") + "-"
+
+        folder = re.sub(r"&|[^\x20-\x7e]+", encode, folder)
+    escaped = folder.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
 
 
 def _imap_since_date(lookback_days: int, *, now: datetime | None = None) -> str:
@@ -150,7 +174,7 @@ def fetch_matching_messages(
             )
     except ssl.SSLError as exc:
         raise ImapFetchError("imap_tls_error", "IMAP TLS verification failed.") from exc
-    except OSError as exc:
+    except (OSError, imaplib.IMAP4.error) as exc:  # IMAP4.error: refused or dropped at the greeting
         raise ImapFetchError("imap_connect_failed", "Could not connect to IMAP server.") from exc
 
     try:
@@ -160,12 +184,18 @@ def fetch_matching_messages(
                 raise ImapFetchError("imap_auth_failed", "IMAP authentication failed.")
         except ImapFetchError:
             raise
+        except (OSError, imaplib.IMAP4.abort) as exc:
+            raise ImapFetchError(
+                "imap_connect_failed", "The IMAP server closed the connection during login."
+            ) from exc
         except Exception as exc:  # noqa: BLE001
-            raise ImapFetchError("imap_auth_failed", "IMAP authentication failed.") from exc
+            raise ImapFetchError(
+                "imap_auth_failed", "IMAP authentication failed. Check the username and password."
+            ) from exc
 
         # Strictly read-only EXAMINE (`readonly=True`); never modifies \Seen or deletes mail.
         try:
-            typ, _ = client.select(config.imap_folder, readonly=True)
+            typ, _ = client.select(imap_mailbox_name(config.imap_folder), readonly=True)
             if typ != "OK":
                 raise ImapFetchError("imap_folder_error", "Could not open IMAP folder read-only.")
         except ImapFetchError:
@@ -192,6 +222,7 @@ def fetch_matching_messages(
         messages: list[FetchedMessage] = []
         skipped_too_large = 0
         skipped_att_large = 0
+        unreadable = 0
 
         for uid in uid_list:
             try:
@@ -231,12 +262,16 @@ def fetch_matching_messages(
                 skipped_too_large += 1
                 continue
 
-            atts, att_large = extract_attachments(
-                raw_msg,
-                allowed_extensions=config.allowed_extensions,
-                max_attachment_bytes=config.max_attachment_bytes,
-                max_attachments=config.max_attachments_per_message,
-            )
+            try:
+                atts, att_large = extract_attachments(
+                    raw_msg,
+                    allowed_extensions=config.allowed_extensions,
+                    max_attachment_bytes=config.max_attachment_bytes,
+                    max_attachments=config.max_attachments_per_message,
+                )
+            except Exception:  # noqa: BLE001 - one malformed mail must not hide the others
+                unreadable += 1
+                continue
             skipped_att_large += att_large
             if atts:
                 messages.append(FetchedMessage(uid=uid, raw_bytes=raw_msg, attachments=atts))
@@ -246,6 +281,7 @@ def fetch_matching_messages(
             messages=tuple(messages),
             skipped_too_large=skipped_too_large,
             skipped_attachments_too_large=skipped_att_large,
+            unreadable=unreadable,
         )
     finally:
         try:

@@ -71,7 +71,7 @@ class ChavanniSubmitter:
         for attempt in range(1, _MAX_ATTEMPTS + 1):
             try:
                 resp = self._client.request(method, path, **kwargs)
-            except (httpx.TimeoutException, httpx.NetworkError) as exc:
+            except httpx.TransportError as exc:
                 last_code = "submit_network_error"
                 if attempt < _MAX_ATTEMPTS:
                     self._sleep(float(attempt))
@@ -120,12 +120,17 @@ class ChavanniSubmitter:
             data=data,
             files={"file": (filename, content, media_type)},
         )
-        body = resp.json()
-        return SubmitReceipt(
-            submission_id=int(body["submission_id"]),
-            state=str(body.get("state") or "queued"),
-            deduplicated=bool(body.get("deduplicated", False)),
-        )
+        try:
+            body = resp.json()
+            return SubmitReceipt(
+                submission_id=int(body["submission_id"]),
+                state=str(body.get("state") or "queued"),
+                deduplicated=bool(body.get("deduplicated", False)),
+            )
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise SubmitError(
+                "submit_http_error", "The answer isn't from Chavanni. Check chavanni.url."
+            ) from exc
 
     def report_app_run(
         self,

@@ -35,6 +35,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - A preview that expired is read again when you press Commit, instead of asking you to start over. If the connection drops during a commit, pressing Commit again shows what was added.
 - **Read this file again** also works in **Import**, for a file you added again and for people who don't keep statement files, and it is the place to add rows that were skipped as possible duplicates.
 - `chavanni import` names each row it skipped as a possible duplicate and how to add it.
+- **Mail fetcher** (`chavanni-imap-cas`) opens folders with spaces or other alphabets in their names, keeps running with `--watch` when the mail server or Chavanni drops the connection, logs each check, and names a mistake in its config file instead of ignoring it.
 - Buttons, tabs and switches show the hand cursor in every theme, by [Karan Sharma](https://github.com/mr-karan) (#295).
 
 ## [0.5.0] - 2026-12-24

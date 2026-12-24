@@ -59,6 +59,11 @@ def run_once(
     dkim_skip_reasons: Counter[str] = Counter()
     skipped_too_large = 0
 
+    def failed(code: str, message: str) -> None:
+        if code not in errors:
+            errors.append(code)
+            log.error("%s", message)
+
     with ChavanniSubmitter(config, transport=transport, sleep_fn=sleep_fn) as submitter:
         try:
             scan = fetch_matching_messages(config, imap_factory=imap_factory, now=now)
@@ -68,6 +73,9 @@ def run_once(
                 errors.append("message_too_large")
             if scan.skipped_attachments_too_large:
                 errors.append("attachment_too_large")
+
+            if scan.unreadable:
+                failed("unknown_error", f"{scan.unreadable} malformed message(s) could not be read.")
 
             for msg in scan.messages:
                 attachments_found += len(msg.attachments)
@@ -112,16 +120,14 @@ def run_once(
                             submitted += 1
                             submitted_for_review += int(dkim_res.review_only)
                     except SubmitError as exc:
-                        if exc.code not in errors:
-                            errors.append(exc.code)
+                        failed(exc.code, str(exc))
                         if exc.code == "submit_auth_failed":
                             raise
-        except ImapFetchError as exc:
-            if exc.code not in errors:
-                errors.append(exc.code)
-        except SubmitError as exc:
-            if exc.code not in errors:
-                errors.append(exc.code)
+        except (ImapFetchError, SubmitError) as exc:
+            failed(exc.code, str(exc))
+        except Exception as exc:  # noqa: BLE001 - report it, and let --watch go on
+            # Only the type: the text or a traceback could hold part of a mail.
+            failed("unknown_error", f"The scan stopped on an unexpected {type(exc).__name__}.")
 
         if submitted_for_review:
             log.info(
@@ -148,6 +154,16 @@ def run_once(
         except SubmitError:
             log.warning("Could not report run summary to Chavanni.")
 
+    log.log(
+        logging.WARNING if errors else logging.INFO,
+        "Scan complete: checked=%d attachments=%d submitted=%d deduplicated=%d dkim_skipped=%d errors=%s",
+        messages_checked,
+        attachments_found,
+        submitted,
+        deduplicated,
+        skipped_dkim_failed,
+        ",".join(errors) or "none",
+    )
     return CycleSummary(
         messages_checked=messages_checked,
         attachments_found=attachments_found,

@@ -39,6 +39,10 @@ allowed_senders = [
 submit_on_dkim_failure = false
 ```
 
+- `folder` is the name your mail server uses, such as `"[Gmail]/All Mail"`. Spaces and other alphabets are fine.
+- `allowed_senders` takes a domain (`"@camsonline.com"`), a domain with its subdomains (`"@*.camsonline.com"`) or one address.
+- A misspelt setting or a wrong kind of value stops the app with a message that names it. Settings you leave out use the values above.
+
 ## Running
 
 ### Cron (single scan)
@@ -54,12 +58,18 @@ services:
   chavanni-imap-cas:
     build: ./apps/imap-cas
     restart: unless-stopped
+    # The user that owns the three files below. Rootless Docker or Podman: "0:0".
+    user: "${CHAVANNI_UID:-1000}:${CHAVANNI_GID:-1000}"
     volumes:
       - ./imap-cas.toml:/run/secrets/imap-cas.toml:ro
       - ./chavanni_token:/run/secrets/chavanni_submit_token:ro
       - ./imap_app_password:/run/secrets/imap_app_password:ro
     command: ["--config", "/run/secrets/imap-cas.toml", "--watch", "--poll-seconds", "900"]
 ```
+
+- **"Cannot read … belongs to another user":** the files are `chmod 600`, so the container must run as their owner. If `id -u` isn't 1000, put `CHAVANNI_UID` and `CHAVANNI_GID` in `.env` as for [Chavanni itself](../../docs/getting-started.md#host-uidgid), or write the numbers in `user:`.
+- **Chavanni in the same Compose file:** if you add this service to Chavanni's own `docker-compose.yml`, it can use `url = "http://web:8765"`. Also set `allow_insecure_http = true` under `[chavanni]`, because plain HTTP is refused for any other host than localhost. Mails and the token then stay on Docker's internal network.
+- `docker compose logs chavanni-imap-cas` shows one line for each check, with its errors. A failed check is tried again at the next one.
 
 ### systemd Timer
 

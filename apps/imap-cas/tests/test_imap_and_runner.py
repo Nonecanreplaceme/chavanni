@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import imaplib
 import json
 import logging
 from dataclasses import replace
@@ -12,7 +13,8 @@ import httpx
 import pytest
 from chavanni_imap_cas.config import ImapCasConfig
 from chavanni_imap_cas.dkim_verify import DkimDnsLookupError
-from chavanni_imap_cas.runner import CycleSummary, run_once
+from chavanni_imap_cas.imap_client import imap_mailbox_name
+from chavanni_imap_cas.runner import CycleSummary, run_once, run_watch
 from chavanni_imap_cas.submitter import deterministic_retry_key
 from pytest import LogCaptureFixture
 from test_dkim import _GMAIL_TWO_DKIM_PASSES, _build_mime_email, _generate_rsa_pair, _sign_email
@@ -435,6 +437,92 @@ def test_runner_preserves_dns_error_and_reports_dkim_rejections(
     assert result.submitted == 0
     assert result.skipped_dkim_failed == 1
     assert result.errors == ("dkim_dns_error",)
-    assert caplog.messages == [
+    assert caplog.messages[:-1] == [
         "DKIM skipped messages by reason: dkim_dns_error=1, dkim_domain_unaligned=1"
     ]
+
+
+@pytest.mark.parametrize(
+    ("folder", "sent"),
+    [
+        ("INBOX", '"INBOX"'),
+        ("[Gmail]/All Mail", '"[Gmail]/All Mail"'),
+        ('"[Gmail]/All Mail"', '"[Gmail]/All Mail"'),
+        ('CAS "old"', '"CAS \\"old\\""'),
+        ("&AOk-t&AOk-", '"&AOk-t&AOk-"'),  # already in IMAP's own spelling
+        ("été & CAS", '"&AOk-t&AOk- &- CAS"'),
+        ("~peter/mail/台北/日本語", '"~peter/mail/&U,BTFw-/&ZeVnLIqe-"'),  # RFC 3501
+    ],
+)
+def test_folder_name_is_sent_as_one_imap_argument(folder: str, sent: str) -> None:
+    assert imap_mailbox_name(folder) == sent
+
+
+def _refuse_at_greeting(*_a: Any, **_kw: Any) -> Any:
+    raise imaplib.IMAP4.error("* BYE Too many simultaneous connections")
+
+
+class _LoginFails(FakeImapClient):
+    def __init__(self, error: Exception) -> None:
+        super().__init__({})
+        self.error = error
+
+    def login(self, user: str, password: str):
+        raise self.error
+
+
+@pytest.mark.parametrize(
+    ("connect", "code"),
+    [
+        (_refuse_at_greeting, "imap_connect_failed"),
+        (lambda *a, **kw: _LoginFails(imaplib.IMAP4.abort("EOF")), "imap_connect_failed"),
+        (lambda *a, **kw: _LoginFails(imaplib.IMAP4.error("[AUTH] no")), "imap_auth_failed"),
+        (lambda *a, **kw: _LoginFails(RuntimeError("app-password")), "imap_auth_failed"),
+        (lambda *a, **kw: 1 / 0, "unknown_error"),
+    ],
+)
+def test_watch_reports_and_logs_a_failed_check_and_goes_on(
+    connect: Any, code: str, monkeypatch: pytest.MonkeyPatch, caplog: LogCaptureFixture
+) -> None:
+    reported: list[list[str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        reported.append(json.loads(request.read())["errors"])
+        return httpx.Response(200, json={"recorded": True})
+
+    client = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client", lambda **kw: client(**{**kw, "transport": httpx.MockTransport(handler)})
+    )
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", connect)
+    waits: list[float] = []
+    with caplog.at_level(logging.INFO, logger="chavanni_imap_cas"):
+        run_watch(_cfg(), poll_seconds=900, max_cycles=2, sleep_fn=waits.append)
+
+    assert reported == [[code], [code]]
+    assert waits == [900.0]
+    assert sum(f"errors={code}" in m for m in caplog.messages) == 2
+    assert "app-password" not in caplog.text
+
+
+@pytest.mark.parametrize("answer", ["dropped", "a page of another site"])
+def test_a_bad_answer_from_chavanni_is_an_error_of_the_check(answer: str) -> None:
+    priv, txt = _generate_rsa_pair()
+    signed = _sign_email(
+        _build_mime_email("donotreply@camsonline.com"), priv_pem=priv, domain=b"camsonline.com"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if answer == "dropped":  # Chavanni restarted during the request
+            raise httpx.RemoteProtocolError("Server disconnected", request=request)
+        return httpx.Response(200, text="<html></html>")
+
+    result = run_once(
+        _cfg(),
+        imap_factory=lambda *a, **kw: FakeImapClient({"1": signed}),
+        dnsfunc=lambda name, timeout=5.0: txt,
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    )
+    code = "submit_network_error" if answer == "dropped" else "submit_http_error"
+    assert result.errors == (code,)

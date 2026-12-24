@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -95,3 +97,76 @@ def test_log_redacting_filter_scrubs_tokens_pans_and_passwords() -> None:
     assert "chv_abcdef1234567890" not in rec.msg
     assert "ABCDE1234F" not in rec.msg
     assert "my-super-imap-pass" not in rec.msg
+
+
+_SECTIONS = {
+    "chavanni": 'url = "http://127.0.0.1:8787"\ntoken = "chv_test_secret_123456"',
+    "imap": 'host = "imap.example.com"\nusername = "user@example.com"\npassword = "app-password"',
+    "filter": "",
+}
+
+
+def _config(tmp_path: Path, extra: dict[str, str]) -> Path:
+    sections = {**_SECTIONS, **{k: "" for k in extra if k not in _SECTIONS}}
+    return _write_cfg(
+        tmp_path,
+        "\n".join(f"[{name}]\n{body}\n{extra.get(name, '')}" for name, body in sections.items()),
+    )
+
+
+@pytest.mark.parametrize(
+    ("section", "line", "named"),
+    [
+        ("filter", 'allowed_senders = "someone@example.com"', "filter.allowed_senders"),
+        ("filter", "allowed_senders = []", "filter.allowed_senders"),
+        ("filter", 'allowed_senders = ["@example.com", 5]', "filter.allowed_senders"),
+        ("filter", 'submit_on_dkim_failure = "false"', "filter.submit_on_dkim_failure"),
+        ("filter", "lookback_days = 0", "filter.lookback_days"),
+        ("filter", "lookback_day = 7", "lookback_day"),
+        ("filters", "lookback_days = 7", "filters"),
+        ("imap", 'port = "abc"', "imap.port"),
+        ("imap", "port = true", "imap.port"),
+        ("imap", "folder = 5", "imap.folder"),
+        ("imap", 'folder = "INBOX\\r\\nLOGOUT"', "imap.folder"),
+        ("chavanni", 'allow_insecure_http = "no"', "chavanni.allow_insecure_http"),
+    ],
+)
+def test_a_config_mistake_is_named(tmp_path: Path, section: str, line: str, named: str) -> None:
+    with pytest.raises(ConfigError, match=re.escape(named)):
+        load_config(_config(tmp_path, {section: line}))
+
+
+def test_environment_numbers_and_switches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _config(tmp_path, {})
+    for name in ("IMAP_PORT", "IMAP_LOOKBACK_DAYS", "CHAVANNI_ALLOW_INSECURE_HTTP", "IMAP_FOLDER"):
+        monkeypatch.setenv(name, "")  # Compose passes an unset variable as empty
+    cfg = load_config(path)
+    assert (cfg.imap_port, cfg.lookback_days, cfg.imap_folder) == (993, 14, "INBOX")
+    assert cfg.allow_insecure_http is False
+
+    monkeypatch.setenv("IMAP_PORT", "1993")
+    monkeypatch.setenv("CHAVANNI_ALLOW_INSECURE_HTTP", "Yes")
+    cfg = load_config(path)
+    assert (cfg.imap_port, cfg.allow_insecure_http) == (1993, True)
+    monkeypatch.setenv("IMAP_PORT", "abc")
+    with pytest.raises(ConfigError, match="IMAP_PORT"):
+        load_config(path)
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="needs a normal user")
+def test_a_file_of_another_user_says_what_to_do_in_docker(tmp_path: Path) -> None:
+    path = _config(tmp_path, {})
+    os.chmod(path, 0o200)  # not readable, as in a container that runs as another user
+    with pytest.raises(ConfigError, match="`user:`"):
+        load_config(path)
+
+
+def test_readme_example_config_loads(tmp_path: Path) -> None:
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    example = readme.split("```toml\n", 1)[1].split("```", 1)[0]
+    for name in ("chavanni_submit_token", "imap_app_password"):
+        secret = tmp_path / name
+        secret.write_text("made-up-secret", encoding="utf-8")
+        os.chmod(secret, 0o600)
+    cfg = load_config(_write_cfg(tmp_path, example.replace("/run/secrets", str(tmp_path))))
+    assert list(cfg.allowed_senders) == tomllib.loads(example)["filter"]["allowed_senders"]
