@@ -320,6 +320,10 @@ class MetaResponse(BaseModel):
 
 class DataModeResponse(BaseModel):
     data_mode: str = Field(description="real or sample")
+    page_build: str | None = Field(
+        default=None,
+        description="Name of the web app's current page files; an open tab with another one is old.",
+    )
     sample_database_path: str | None = Field(
         default=None, description="Where the disposable sample database lives, when active."
     )

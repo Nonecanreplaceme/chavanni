@@ -59,6 +59,8 @@ export interface AppShellProps {
   dataMode?: "real" | "sample";
   sampleMode?: boolean;
   onLeaveSample?: () => void | Promise<void>;
+  /** Set when the server has newer page files than this tab. */
+  onReloadForUpdate?: () => void;
   onOpenCommandPalette: () => void;
   onOpenShortcuts: () => void;
   onPrefetchBucket?: (bucket: string) => void;
@@ -128,6 +130,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   dataMode = "real",
   sampleMode = dataMode === "sample",
   onLeaveSample,
+  onReloadForUpdate,
   onOpenCommandPalette,
   onOpenShortcuts,
   onPrefetchBucket,
@@ -520,6 +523,18 @@ export const AppShell: React.FC<AppShellProps> = ({
               onClick={() => void onLeaveSample?.()}
             >
               Leave
+            </Button>
+          </div>
+        )}
+        {onReloadForUpdate && (
+          <div
+            role="status"
+            aria-label="Update"
+            className="px-3 sm:px-6 py-1.5 border-t border-rule bg-surface-raised text-sm text-ink flex items-center justify-between gap-2"
+          >
+            <span className="min-w-0">Chavanni was updated. Reload to use the new version.</span>
+            <Button size="sm" onClick={onReloadForUpdate}>
+              Reload
             </Button>
           </div>
         )}
