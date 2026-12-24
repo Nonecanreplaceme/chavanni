@@ -501,6 +501,47 @@ def test_direct_channel_never_auto_applies_and_disabled_token_records_reason(
         conn.close()
 
 
+def test_a_statement_that_takes_out_a_saved_purchase_waits_for_a_person(tmp_path: Path) -> None:
+    env = _setup_known_folio_env(tmp_path)
+    client, conn = env["client"], env["conn"]
+    try:
+        sip = {"amount": "10,000.00", "units": "100.000", "nav": "100.0000"}
+        both = _build_month_pdf(
+            opening="0.000",
+            closing="0.000",
+            period="01-Jan-2025 To 28-Feb-2025",
+            txns=[
+                SyntheticTxn(
+                    date="10-Jan-2025", description="Purchase - SIP", balance="100.000", **sip
+                ),
+                SyntheticTxn(
+                    date="02-Feb-2025",
+                    description="Purchase Reversal",
+                    amount="(10,000.00)",
+                    units="(100.000)",
+                    nav="100.0000",
+                    balance="0.000",
+                ),
+            ],
+        )
+        resp = client.post(
+            "/api/ext/submit/file",
+            headers={"Authorization": f"Bearer {env['tok_auto']}"},
+            data={
+                "channel": "email",
+                "email_dkim_passed": "true",
+                "email_from_domain": "mfcentral.com",
+                "email_sender_domain": "mfcentral.com",
+            },
+            files={"file": ("feb_cas.pdf", both, "application/pdf")},
+        )
+        assert resp.status_code == 200
+        assert list_review_items(conn, state="pending")["pending_count"] == 1
+        assert conn.execute("SELECT count(*) FROM import_files").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
 def test_six_scheme_monthly_cas_auto_applies_and_manual_undo_blocks_reapply(
     tmp_path: Path,
 ) -> None:

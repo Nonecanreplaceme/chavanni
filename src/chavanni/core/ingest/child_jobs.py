@@ -85,6 +85,7 @@ def statement_to_jsonable(statement: ParsedStatement) -> dict[str, Any]:
             k: _encode_dataclass(v) for k, v in statement.instruments.items()
         },
         "events": [_encode_dataclass(e) for e in statement.events],
+        "cancelled": [_encode_dataclass(e) for e in statement.cancelled],
         "snapshots": [_encode_dataclass(s) for s in statement.snapshots],
         "warnings": list(statement.warnings),
         "column_mapping": encode_scalar(statement.column_mapping),
@@ -105,6 +106,7 @@ def statement_from_jsonable(data: dict[str, Any]) -> ParsedStatement:
             for k, v in (data.get("instruments") or {}).items()
         },
         events=[_decode_dataclass(ParsedEvent, e) for e in (data.get("events") or [])],
+        cancelled=[_decode_dataclass(ParsedEvent, e) for e in (data.get("cancelled") or [])],
         snapshots=[
             _decode_dataclass(ParsedSnapshot, s) for s in (data.get("snapshots") or [])
         ],

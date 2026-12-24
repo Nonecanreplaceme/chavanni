@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -203,6 +204,9 @@ class ParsedStatement:
     events: list[ParsedEvent]
     snapshots: list[ParsedSnapshot]
     warnings: list[str] = field(default_factory=list)
+    # Transactions that this statement itself reverses, and the reversals: not rows of this file, but
+    # another statement that ended in between, or began there, has one without the other.
+    cancelled: list[ParsedEvent] = field(default_factory=list)
     # The column mapping used for a mapped CSV/XLSX file (issue #40), never row contents.
     column_mapping: dict[str, Any] | None = None
     recipe: AppliedRecipe | None = None
@@ -367,6 +371,9 @@ class ImportPreview:
     password_protected: bool = False
     unlocked_by_saved_secret: bool = False
     existing_account_ids: dict[str, int] = field(default_factory=dict)
+    # See `ParsedStatement.cancelled`, and the saved transactions a commit takes out for them.
+    cancelled: list[ParsedEvent] = field(default_factory=list)
+    cancelled_event_ids: tuple[int, ...] = ()
 
     @property
     def blocking_warnings(self) -> list[str]:
@@ -458,6 +465,32 @@ def _opt_date(text: object) -> date | None:
     return date.fromisoformat(str(text)) if text else None
 
 
+def _event_to_json(e: ParsedEvent) -> dict[str, Any]:
+    return {
+        **dataclasses.asdict(e),
+        "trade_date": e.trade_date.isoformat(),
+        "settle_date": e.settle_date.isoformat() if e.settle_date else None,
+        "quantity": str(e.quantity),
+        "price": str(e.price),
+        "amount": str(e.amount),
+        "fees": str(e.fees),
+    }
+
+
+def _event_from_json(e: dict[str, Any]) -> ParsedEvent:
+    return ParsedEvent(
+        **{
+            **e,
+            "trade_date": date.fromisoformat(e["trade_date"]),
+            "settle_date": _opt_date(e["settle_date"]),
+            "quantity": Decimal(e["quantity"]),
+            "price": Decimal(e["price"]),
+            "amount": Decimal(e["amount"]),
+            "fees": Decimal(e["fees"]),
+        }
+    )
+
+
 def statement_to_json(
     accounts: list[ParsedAccount],
     instruments: dict[str, ParsedInstrument],
@@ -465,6 +498,7 @@ def statement_to_json(
     snapshots: list[ParsedSnapshot],
     *,
     transcribed_by_agent: bool = False,
+    cancelled: Iterable[ParsedEvent] = (),
 ) -> dict[str, Any]:
     """A parsed statement as JSON with exact Decimal and date text, for replaying an import."""
     return {
@@ -479,18 +513,8 @@ def statement_to_json(
             for a in accounts
         ],
         "instruments": {k: dataclasses.asdict(i) for k, i in instruments.items()},
-        "events": [
-            {
-                **dataclasses.asdict(e),
-                "trade_date": e.trade_date.isoformat(),
-                "settle_date": e.settle_date.isoformat() if e.settle_date else None,
-                "quantity": str(e.quantity),
-                "price": str(e.price),
-                "amount": str(e.amount),
-                "fees": str(e.fees),
-            }
-            for e in events
-        ],
+        "events": [_event_to_json(e) for e in events],
+        **({"cancelled": [_event_to_json(e) for e in cancelled]} if cancelled else {}),
         "snapshots": [
             {
                 **dataclasses.asdict(s),
@@ -533,20 +557,8 @@ def statement_from_json(
             )
             for k, i in data["instruments"].items()
         },
-        events=[
-            ParsedEvent(
-                **{
-                    **e,
-                    "trade_date": date.fromisoformat(e["trade_date"]),
-                    "settle_date": _opt_date(e["settle_date"]),
-                    "quantity": Decimal(e["quantity"]),
-                    "price": Decimal(e["price"]),
-                    "amount": Decimal(e["amount"]),
-                    "fees": Decimal(e["fees"]),
-                }
-            )
-            for e in data["events"]
-        ],
+        events=[_event_from_json(e) for e in data["events"]],
+        cancelled=[_event_from_json(e) for e in data.get("cancelled") or ()],
         snapshots=[
             ParsedSnapshot(
                 **{

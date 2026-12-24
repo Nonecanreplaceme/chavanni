@@ -932,6 +932,34 @@ def _parse_cas_pdf_local(data: bytes, *, password: str | None = None) -> ParsedS
     return dataclasses.replace(stmt, password_protected=pw_protected)
 
 
+def _cancelled_event(
+    account_key: str,
+    instrument_key: str,
+    event_type: str,
+    trade_date: date,
+    quantity: Decimal,
+    amount: Decimal,
+) -> ParsedEvent:
+    """One side of a transaction that the statement itself reverses (`ParsedStatement.cancelled`)."""
+    return ParsedEvent(
+        account_key=account_key,
+        instrument_key=instrument_key,
+        event_type=event_type,
+        trade_date=trade_date,
+        settle_date=None,
+        quantity=quantity,
+        price=Decimal("0"),
+        amount=amount,
+        dedup_key=compute_dedup_key(
+            event_type=event_type,
+            instrument_key=instrument_key,
+            trade_date=trade_date,
+            quantity=quantity,
+            amount=amount,
+        ),
+    )
+
+
 def _parse_mf_cas(
     cas_data: dict[str, Any],
     *,
@@ -951,6 +979,7 @@ def _parse_mf_cas(
     accounts_by_key: dict[str, ParsedAccount] = {}
     instruments: dict[str, ParsedInstrument] = {}
     events: list[ParsedEvent] = []
+    cancelled: list[ParsedEvent] = []
     snapshots: list[ParsedSnapshot] = []
     warnings: list[str] = list(cas_data.get("parse_warnings") or [])
     seen_occ_by_acc: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
@@ -1124,13 +1153,24 @@ def _parse_mf_cas(
                             ):
                                 matched_idx = idx
                                 break
+                        rev_mapped = "TRANSFER_OUT" if signed_units < Decimal("0") else "TRANSFER_IN"
                         if matched_idx is not None:
                             staged[matched_idx][6] = True
+                            if signed_units != Decimal("0"):
+                                _, undone, _, undone_date, _, undone_amt, _ = staged[matched_idx]
+                                for kind, day, amount in (
+                                    (undone, undone_date, abs(undone_amt)),
+                                    (rev_mapped, t_date, abs_amt),
+                                ):
+                                    cancelled.append(
+                                        _cancelled_event(
+                                            acc_key, inst_key, kind, day, abs(signed_units), amount
+                                        )
+                                    )
                             warnings.append(
                                 f"Matched and cancelled {raw_type_str} on {t_date.isoformat()} in folio {folio_no} ({scheme_name})."
                             )
                         else:
-                            rev_mapped = "TRANSFER_OUT" if signed_units < Decimal("0") else "TRANSFER_IN"
                             warnings.append(
                                 f"Unmatched {raw_type_str} ({signed_units} units) on {t_date.isoformat()} in folio {folio_no} "
                                 f"recorded as non-taxable {rev_mapped}."
@@ -1386,4 +1426,5 @@ def _parse_mf_cas(
         events=events,
         snapshots=snapshots,
         warnings=warnings,
+        cancelled=cancelled,
     )

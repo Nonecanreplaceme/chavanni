@@ -569,7 +569,10 @@ def evaluate_cas_auto_apply(
         return False, True, []
 
     # Invariant 3 (complete transaction state & blocking warnings check).
-    if any(d.status != "new" or d.skipped_before for d in preview.diff_events):
+    # A statement that takes out a saved transaction is for a person to see first.
+    if preview.cancelled_event_ids or any(
+        d.status != "new" or d.skipped_before for d in preview.diff_events
+    ):
         reasons.append("non_new_transactions")
     if preview.depository_groups or preview.settled_depository:
         reasons.append("depository_questions")

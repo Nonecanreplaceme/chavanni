@@ -76,14 +76,21 @@ from chavanni.core.ingest.pipeline.common import (
     _best_conflict_assignment,
     _covering_folio_duplicates,
     _cross_source_conflicts,
+    _depository_copies,
     _find_existing_instrument,
     _is_depository_event,
     _RunOutcome,
     _same_day_conflicts,
     _same_dedup_conflict_from_other_source,
     _stored_dedup_keys,
+    _suppressed_count_for_dedup,
     _user_suppressed_count_for_dedup,
+    cancelled_rows_text,
+    dedup_sources,
+    edited_cancelled_rows_text,
+    edited_rows_cancelled_by_statement,
     number_repeated_rows,
+    rows_cancelled_by_statement,
 )
 from chavanni.core.ledger.action_notes import share_action_statement_notes
 from chavanni.core.ledger.cash import CASH_LEDGER_KINDS, FIXED_DEPOSIT_KIND
@@ -472,6 +479,62 @@ def _normalise_file_kinds(
     return parsed
 
 
+def _accounts_with_these_trades(
+    conn: sqlite3.Connection,
+    parsed: ParsedStatement,
+    matching: parser_registry.AccountMatching,
+    *,
+    chosen: Collection[str],
+    confirmations: Mapping[str, str],
+) -> tuple[dict[str, int], str | None]:
+    """The account that already has a tradebook's trades, when its file name led to another one.
+
+    A tradebook names its account only in the file name, so a renamed copy would become a second
+    account with every trade twice. A trade number belongs to one account. Returns the accounts to
+    file under, and what to tell the user.
+    """
+    for acc in parsed.accounts:
+        key = acc.account_key
+        own_id = matching.existing_acc_ids.get(key)
+        if key in chosen or (own_id is not None and acc.external_id != "ZERODHA-PRIMARY"):
+            continue
+        keys = [
+            ev.dedup_key
+            for ev in parsed.events
+            if ev.account_key == key and str(ev.detail.get("trade_id") or "").strip()
+        ]
+        holders = conn.execute(
+            """
+            SELECT a.id, a.kind, a.institution, a.external_id, a.owner_pan
+            FROM accounts a
+            WHERE a.status = 'active' AND a.id IN (
+                SELECT le.account_id FROM ledger_events le
+                WHERE le.source_kind = 'zerodha_tradebook' AND le.event_type != 'REVERSAL'
+                  AND le.dedup_key IN (SELECT value FROM json_each(?))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM ledger_events rev
+                      WHERE rev.event_type = 'REVERSAL' AND rev.related_event_id = le.id
+                  )
+            )
+            ORDER BY a.id
+            """,
+            (json.dumps(keys),),
+        ).fetchall()
+        if not holders or own_id in {int(h["id"]) for h in holders}:
+            continue
+        labels = [format_account_label(h["institution"], h["external_id"], h["kind"]) for h in holders]
+        owner = holders[0]["owner_pan"]
+        if len(holders) == 1 and confirmations.get(key, owner) == owner:
+            return {key: int(holders[0]["id"])}, (
+                f"The same trades are already in {labels[0]}, so this file goes there."
+            )
+        return {}, (
+            f"Trades in this file are already in {' and '.join(labels)}. Link the file to "
+            f"{'one of these accounts' if len(labels) > 1 else 'that account'}, or they will be counted twice."
+        )
+    return {}, None
+
+
 def preview_import(
     conn: sqlite3.Connection,
     raw_bytes: bytes,
@@ -559,14 +622,30 @@ def preview_statement(
     overrides = clean_account_overrides(conn, account_overrides)
     pins = clean_account_overrides(conn, account_pins)
     acc_by_key = {a.account_key: a for a in parsed.accounts}
-    matching = parser_registry.match_accounts(
-        conn,
-        parsed,
-        confirmations,
-        overrides,
-        account_pins=pins,
-        joint_primary_account_ids=joint_primary_account_ids,
-    )
+
+    def _match_accounts() -> parser_registry.AccountMatching:
+        return parser_registry.match_accounts(
+            conn,
+            parsed,
+            confirmations,
+            overrides,
+            account_pins=pins,
+            joint_primary_account_ids=joint_primary_account_ids,
+        )
+
+    matching = _match_accounts()
+    info_notes: list[str] = []
+    if parsed.source_kind == "zerodha_tradebook":
+        found_pins, account_note = _accounts_with_these_trades(
+            conn, parsed, matching, chosen={*overrides, *pins}, confirmations=confirmations
+        )
+        if found_pins:
+            pins = {**pins, **found_pins}
+            matching = _match_accounts()
+        if account_note:
+            warnings.append(account_note)
+            if found_pins:
+                info_notes.append(account_note)
     assumed_pan = matching.assumed_pan
     unconfirmed = matching.unconfirmed
     existing_acc_ids = matching.existing_acc_ids
@@ -696,12 +775,12 @@ def preview_statement(
         return dedup_cache[key]
 
     def _suppressed_with_key(acc_id: int, dedup_key: str) -> int:
-        """How many rows of this source and dedup key the user deleted or edited."""
+        """How many rows of this source and dedup key are to stay out."""
         if not _is_stored_key(acc_id, dedup_key):
             return 0
         key = (acc_id, dedup_key)
         if key not in suppressed_cache:
-            suppressed_cache[key] = _user_suppressed_count_for_dedup(
+            suppressed_cache[key] = _suppressed_count_for_dedup(
                 conn, parsed.source_kind, acc_id, dedup_key
             )
         return suppressed_cache[key]
@@ -743,6 +822,7 @@ def preview_statement(
     cross_source_conflict_cache: dict[tuple[object, ...], list[sqlite3.Row]] = {}
     used_conflict_ids: set[int] = set()
     linked_duplicate_rows: dict[int, int] = {}
+    removed_copy_rows: set[int] = set()
     linked_group_rows_cache: dict[tuple[int, tuple[int, ...]], list[sqlite3.Row]] = {}
 
     def _same_trade_row(ev: object, row: sqlite3.Row) -> bool:
@@ -805,6 +885,7 @@ def preview_statement(
                 return row
         return None
 
+    same_sources = dedup_sources(parsed.source_kind)
     # Ordinary duplicates (including a row of the same file under the old ISIN) are matched
     # before a linked-ISIN duplicate, so one held row is claimed by at most one file row.
     for ev in parsed.events:
@@ -816,7 +897,7 @@ def preview_statement(
         active_matches = [
             r
             for r in _rows_with_key(acc_id, ev.dedup_key)
-            if r["source_kind"] == parsed.source_kind
+            if r["source_kind"] in same_sources
         ]
         if ev.occurrence_index < len(active_matches):
             used_conflict_ids.add(int(active_matches[ev.occurrence_index]["id"]))
@@ -869,7 +950,7 @@ def preview_statement(
         if acc_id is not None:
             all_matches = _rows_with_key(acc_id, ev.dedup_key)
             active_matches = [
-                r for r in all_matches if r["source_kind"] == parsed.source_kind
+                r for r in all_matches if r["source_kind"] in same_sources
             ]
             if ev.occurrence_index < len(active_matches):
                 used_conflict_ids.add(int(active_matches[ev.occurrence_index]["id"]))
@@ -906,6 +987,21 @@ def preview_statement(
             if cover_rows:
                 used_conflict_ids.add(int(cover_rows[0]["id"]))
                 continue
+        if ev.detail.get("cdsl_depository_txn") and inst_row is not None and acc_id is not None:
+            copy = next(
+                (
+                    (int(row["id"]), removed)
+                    for row, removed in _depository_copies(conn, acc_id, ev, inst_group or ())
+                    if int(row["id"]) not in used_conflict_ids
+                ),
+                None,
+            )
+            if copy is not None:
+                used_conflict_ids.add(copy[0])
+                if copy[1]:
+                    removed_copy_rows.add(row_idx)
+                else:
+                    linked_duplicate_rows[row_idx] = copy[0]
         # Depository rows are settled against broker trades by the settlement rule, not matched
         # row by row here (issue #14).
         if inst_row is None or is_opening_only or ev.detail.get("cdsl_depository_txn"):
@@ -1102,7 +1198,7 @@ def preview_statement(
         if acc_id is not None:
             all_matches = _rows_with_key(acc_id, ev.dedup_key)
             active_matches = [
-                r for r in all_matches if r["source_kind"] == parsed.source_kind
+                r for r in all_matches if r["source_kind"] in same_sources
             ]
             if ev.occurrence_index < len(active_matches):
                 status = "duplicate"
@@ -1114,7 +1210,15 @@ def preview_statement(
                     acc_id, ev.dedup_key
                 ):
                     status = "duplicate"
-                    reason = "Previously deleted or edited by user"
+                    reason = (
+                        "Previously deleted or edited by user"
+                        if ev.occurrence_index
+                        < len(active_matches)
+                        + _user_suppressed_count_for_dedup(
+                            conn, parsed.source_kind, acc_id, ev.dedup_key
+                        )
+                        else "Reversed later, as another imported statement shows"
+                    )
                 else:
                     matched_other = _same_dedup_conflict_from_other_source(
                         parsed.source_kind, ev, all_matches
@@ -1169,6 +1273,10 @@ def preview_statement(
             held_id = linked_duplicate_rows[row_idx]
             status = "duplicate"
             reason = f"Matches existing ledger event #{held_id}."
+        if status == "new" and row_idx in removed_copy_rows:
+            status = "duplicate"
+            covering_duplicate = True  # nothing held to check again at commit
+            reason = "Previously deleted or edited by user"
         if status == "new" and row_idx in picked:
             named, from_own_account = picked[row_idx]
             own_rows, other_rows = clash_rows[row_idx]
@@ -1289,7 +1397,6 @@ def preview_statement(
             f"{', '.join(names)} (manage in Settings → System & Backups)."
         )
 
-    info_notes: list[str] = []
     settled_depository, depository_groups, diff_events = _preview_depository_groups(
         conn,
         parsed=parsed,
@@ -1311,6 +1418,21 @@ def preview_statement(
         confirmations=confirmations,
         account_pins=pins,
     )
+
+    cancelled = [e for e in parsed.cancelled if e.account_key not in secondary_joint_keys]
+    cancelled_rows = (
+        rows_cancelled_by_statement(
+            conn, parsed.source_kind, parsed.events, cancelled, existing_acc_ids
+        )
+        if not already_imported
+        else []
+    )
+    if cancelled_rows:
+        warnings.append(cancelled_rows_text(conn, cancelled_rows))
+    if edited_rows := edited_rows_cancelled_by_statement(
+        conn, parsed.source_kind, cancelled, existing_acc_ids
+    ):
+        warnings.append(edited_cancelled_rows_text(conn, edited_rows))
 
     # Rows repeat the same reasons, names and labels: each text is redacted once.
     redacted: dict[str, str] = {}
@@ -1373,6 +1495,8 @@ def preview_statement(
         recipe=parsed.recipe,
         account_pins=dict(pins),
         transcribed_by_agent=parsed.transcribed_by_agent,
+        cancelled=cancelled,
+        cancelled_event_ids=tuple(int(row["id"]) for row in cancelled_rows),
     )
 
 def _dry_run_import(

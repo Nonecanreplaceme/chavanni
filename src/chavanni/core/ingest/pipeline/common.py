@@ -7,7 +7,7 @@ import heapq
 import json
 import sqlite3
 from collections import Counter, defaultdict
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
@@ -22,6 +22,7 @@ from chavanni.core.ingest.depository import (
     DEPOSITORY_EVENT_TYPES,
     CapturedState,
     StoredSettlement,
+    qty_text,
 )
 from chavanni.core.ingest.models import (
     GroupSnapshot,
@@ -37,6 +38,9 @@ from chavanni.core.ledger.quality import (
 )
 from chavanni.core.ledger.settlement import (
     DEPOSITORY_TXN_KEY,
+    KIND_UNCLEAR,
+    KIND_UNKNOWN,
+    classify_narration,
 )
 from chavanni.core.secrets import mask_pan
 
@@ -282,7 +286,7 @@ def _has_active_history(
 
 
 def _stored_dedup_keys(conn: sqlite3.Connection, account_id: int) -> set[str]:
-    """Every dedup key the account has a row for, active or not, read in one query.
+    """Every dedup key the account has a row for, active, reversed or cancelled by a statement.
 
     A key that is not here has no held, suppressed or conflicting row, so a large file does not
     need a query for each of its new rows.
@@ -292,7 +296,205 @@ def _stored_dedup_keys(conn: sqlite3.Connection, account_id: int) -> set[str]:
         for row in conn.execute(
             "SELECT DISTINCT dedup_key FROM ledger_events WHERE account_id = ?", (account_id,)
         )
-    }
+    } | set(_cancelled_counts(conn, account_id))
+
+
+# CAMS, KFintech and MFCentral print the same registrar records, and one parser reads them all: an
+# equal row from any of them is the same transaction.
+_FOLIO_CAS_SOURCES = ("cas_cams", "cas_kfintech", "cas_mfcentral")
+
+
+def dedup_sources(source_kind: str) -> tuple[str, ...]:
+    """The source kinds whose rows with one dedup key are the same row as this kind's."""
+    return _FOLIO_CAS_SOURCES if source_kind in _FOLIO_CAS_SOURCES else (source_kind,)
+
+
+def _cancelled_counts(
+    conn: sqlite3.Connection, account_id: int, dedup_key: str | None = None
+) -> dict[str, int]:
+    """Dedup key -> how many rows with it an imported statement shows as reversed (issue #264).
+
+    The most in one statement, not the sum: two statements that both cover the reversal list the
+    same one. See `ParsedStatement.cancelled`.
+    """
+    out: dict[str, int] = {}
+    for row in conn.execute(
+        """
+        SELECT j.key, j.value FROM import_files f,
+               json_each(f.summary, '$.cancelled."' || :account || '"') j
+        WHERE f.status = 'committed' AND f.source_kind IN (SELECT value FROM json_each(:kinds))
+          AND (:key IS NULL OR j.key = :key)
+        """,
+        {
+            "account": int(account_id),
+            "kinds": json.dumps(_FOLIO_CAS_SOURCES),
+            "key": dedup_key,
+        },
+    ):
+        out[str(row[0])] = max(out.get(str(row[0]), 0), int(row[1]))
+    return out
+
+
+def rows_cancelled_by_statement(
+    conn: sqlite3.Connection,
+    source_kind: str,
+    events: Iterable[ParsedEvent],
+    cancelled: Iterable[ParsedEvent],
+    account_ids: Mapping[str, int],
+) -> list[sqlite3.Row]:
+    """Saved rows that this statement shows as reversed, so a commit takes them out.
+
+    The purchase came with a statement that ended before its reversal (or the reversal with one that
+    began after the purchase). Of equal rows, as many stay as this statement keeps itself.
+    """
+    dropped: Counter[tuple[int, str]] = Counter()
+    for ev in cancelled:
+        if ev.account_key in account_ids:
+            dropped[(account_ids[ev.account_key], ev.dedup_key)] += 1
+    if not dropped:
+        return []
+    kept: Counter[tuple[int, str]] = Counter()
+    for ev in events:
+        if ev.account_key in account_ids:
+            kept[(account_ids[ev.account_key], ev.dedup_key)] += 1
+    out: list[sqlite3.Row] = []
+    for (acc_id, key), count in dropped.items():
+        held = _active_events_for_dedup(conn, source_kind, acc_id, key)
+        extra = min(count, len(held) - kept[(acc_id, key)])
+        if extra > 0:
+            out.extend(held[-extra:])
+    return out
+
+
+def edited_rows_cancelled_by_statement(
+    conn: sqlite3.Connection,
+    source_kind: str,
+    cancelled: Iterable[ParsedEvent],
+    account_ids: Mapping[str, int],
+) -> list[sqlite3.Row]:
+    """Rows the user made by editing one that this statement shows as reversed. They stay."""
+    keys = {(account_ids[e.account_key], e.dedup_key) for e in cancelled if e.account_key in account_ids}
+    return [
+        row
+        for acc_id, key in sorted(keys)
+        for original in _user_suppressed_events_for_dedup(conn, source_kind, acc_id, key)
+        for row in conn.execute(
+            """
+            SELECT le.id, le.quantity, le.trade_date FROM ledger_events le
+            WHERE le.source_kind = 'manual_edit' AND le.related_event_id = ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM ledger_events rev
+                  WHERE rev.event_type = 'REVERSAL' AND rev.related_event_id = le.id
+              )
+            """,
+            (int(original["id"]),),
+        )
+    ]
+
+
+def _rows_text(conn: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> str:
+    """The first few of these saved rows in words: units, name, day and the file they came from."""
+    said = []
+    for row in rows[:5]:
+        name, filename = conn.execute(
+            "SELECT i.name, f.filename FROM ledger_events le "
+            "JOIN instruments i ON i.id = le.instrument_id "
+            "LEFT JOIN import_files f ON f.id = le.import_file_id WHERE le.id = ?",
+            (int(row["id"]),),
+        ).fetchone()
+        said.append(
+            f"{qty_text(Decimal(row['quantity']))} units of {name} on {row['trade_date']}"
+            + (f" (from {filename})" if filename else "")
+        )
+    if len(rows) > len(said):
+        said.append(f"{len(rows) - len(said)} more")
+    return "; ".join(said)
+
+
+def cancelled_rows_text(conn: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> str:
+    """Says which saved rows an import takes out because its statement shows them as reversed."""
+    return (
+        "This statement shows these saved transactions were reversed, as when a SIP payment "
+        f"fails, so importing it takes them out: {_rows_text(conn, rows)}."
+    )
+
+
+def edited_cancelled_rows_text(conn: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> str:
+    return (
+        "This statement shows these transactions were reversed, but you edited them, so they stay: "
+        f"{_rows_text(conn, rows)}. If they were reversed, delete them in Holdings → Ledger events."
+    )
+
+
+# A row (`le`, of the file `f`) that the user deleted or edited during its import's current commit.
+# Not one that an undo released (`ledger_released` of the file's summary): the file's rows without
+# it are what a fresh import of the remaining files would have made.
+_REMOVED_BY_USER_SQL = """
+    f.status = 'committed'
+    AND le.id > json_extract(f.summary, '$.ledger_id_floor')
+    AND NOT EXISTS (
+        SELECT 1 FROM json_each(f.summary, '$.ledger_released') j WHERE j.value = le.id
+    )
+    AND EXISTS (
+        SELECT 1 FROM ledger_events rev
+        WHERE rev.event_type = 'REVERSAL'
+          AND rev.related_event_id = le.id
+          AND (
+              json_extract(rev.detail, '$.user_deleted') = 1
+              OR json_extract(rev.detail, '$.user_edited') = 1
+              OR json_extract(rev.detail, '$.isin_link_id') IS NOT NULL
+          )
+    )
+"""
+
+
+def _depository_copies(
+    conn: sqlite3.Connection,
+    account_id: int,
+    ev: ParsedEvent,
+    group_ids: Sequence[int],
+) -> list[tuple[sqlite3.Row, bool]]:
+    """Saved CDSL rows that are this row in CDSL's other format; True if the user removed the row.
+
+    DPC9 rows have no settlement number, and may have a price; UDiFF and CSV rows are the other way
+    round. So the keys differ, but not the day, the direction and the units.
+    """
+    marks = ",".join("?" for _ in group_ids)
+    active = (
+        "NOT EXISTS (SELECT 1 FROM ledger_events rev "
+        "WHERE rev.event_type = 'REVERSAL' AND rev.related_event_id = le.id)"
+    )
+    out: list[tuple[sqlite3.Row, bool]] = []
+    settlement = str(ev.detail.get("settlement_id") or "").strip()
+    for row in conn.execute(
+        f"""
+        SELECT le.id, le.quantity, le.amount, le.detail, {active} AS active
+        FROM ledger_events le
+        LEFT JOIN import_files f ON f.id = le.import_file_id
+        WHERE le.source_kind = 'cdsl_dpc9' AND le.account_id = ?
+          AND le.instrument_id IN ({marks})
+          AND le.trade_date = ? AND le.event_type = ? AND le.dedup_key != ?
+          AND json_extract(le.detail, '$.cdsl_depository_txn') = 1
+          AND ({active} OR ({_REMOVED_BY_USER_SQL}))
+        ORDER BY le.id
+        """,
+        (account_id, *group_ids, ev.trade_date.isoformat(), ev.event_type, ev.dedup_key),
+    ):
+        detail = _detail_dict(row["detail"])
+        theirs = str(detail.get("settlement_id") or "").strip()
+        known = {classify_narration(ev.detail), classify_narration(detail)} - {
+            KIND_UNCLEAR,
+            KIND_UNKNOWN,
+        }
+        amount = abs(Decimal(row["amount"]))
+        if (
+            abs(Decimal(row["quantity"])) == abs(ev.quantity)
+            and not (settlement and theirs)
+            and len(known) < 2
+            and not (amount and ev.amount and amount != abs(ev.amount))
+        ):
+            out.append((row, not row["active"]))
+    return out
 
 
 def _active_events_for_dedup(
@@ -303,9 +505,11 @@ def _active_events_for_dedup(
 ) -> list[sqlite3.Row]:
     return conn.execute(
         """
-        SELECT le.id, le.import_file_id, le.trade_date, le.quantity, le.amount, le.price
+        SELECT le.id, le.import_file_id, le.trade_date, le.quantity, le.amount, le.price,
+               le.event_type, le.instrument_id
         FROM ledger_events le
-        WHERE le.source_kind = ? AND le.account_id = ? AND le.dedup_key = ?
+        WHERE le.source_kind IN (SELECT value FROM json_each(?))
+          AND le.account_id = ? AND le.dedup_key = ?
           AND le.event_type != 'REVERSAL'
           AND NOT EXISTS (
               SELECT 1 FROM ledger_events rev
@@ -313,7 +517,7 @@ def _active_events_for_dedup(
           )
         ORDER BY le.occurrence_index ASC, le.id ASC
         """,
-        (source_kind, account_id, dedup_key),
+        (json.dumps(dedup_sources(source_kind)), account_id, dedup_key),
     ).fetchall()
 
 
@@ -354,8 +558,9 @@ def _same_dedup_conflict_from_other_source(
     second purchase. Occurrence numbers keep two identical trades two: two equal rows in the new
     file against one in the ledger give one conflict and one new row.
     """
-    same_source = [r for r in active_matches if r["source_kind"] == source_kind]
-    others = [r for r in active_matches if r["source_kind"] != source_kind]
+    same = dedup_sources(source_kind)
+    same_source = [r for r in active_matches if r["source_kind"] in same]
+    others = [r for r in active_matches if r["source_kind"] not in same]
     if not others:
         return None
     slot = int(ev.occurrence_index) - len(same_source)
@@ -370,34 +575,17 @@ def _user_suppressed_events_for_dedup(
     account_id: int,
     dedup_key: str,
 ) -> list[sqlite3.Row]:
-    """Original events edited or deleted during their import's current commit.
-
-    Not those an undo released (`ledger_released` of the file's summary): the file's rows without
-    them are what a fresh import of the remaining files would have made.
-    """
+    """Original events edited or deleted during their import's current commit."""
     return conn.execute(
-        """
+        f"""
         SELECT le.id, le.import_file_id FROM ledger_events le
         JOIN import_files f ON f.id = le.import_file_id
-        WHERE le.source_kind = ? AND le.account_id = ? AND le.dedup_key = ?
-          AND le.event_type != 'REVERSAL' AND f.status = 'committed'
-          AND le.id > json_extract(f.summary, '$.ledger_id_floor')
-          AND NOT EXISTS (
-              SELECT 1 FROM json_each(f.summary, '$.ledger_released') j WHERE j.value = le.id
-          )
-          AND EXISTS (
-              SELECT 1 FROM ledger_events rev
-              WHERE rev.event_type = 'REVERSAL'
-                AND rev.related_event_id = le.id
-                AND (
-                    json_extract(rev.detail, '$.user_deleted') = 1
-                    OR json_extract(rev.detail, '$.user_edited') = 1
-                    OR json_extract(rev.detail, '$.isin_link_id') IS NOT NULL
-                )
-          )
+        WHERE le.source_kind IN (SELECT value FROM json_each(?))
+          AND le.account_id = ? AND le.dedup_key = ?
+          AND le.event_type != 'REVERSAL' AND {_REMOVED_BY_USER_SQL}
         ORDER BY le.occurrence_index ASC, le.id ASC
         """,
-        (source_kind, account_id, dedup_key),
+        (json.dumps(dedup_sources(source_kind)), account_id, dedup_key),
     ).fetchall()
 
 
@@ -405,6 +593,17 @@ def _user_suppressed_count_for_dedup(
     conn: sqlite3.Connection, source_kind: str, account_id: int, dedup_key: str
 ) -> int:
     return len(_user_suppressed_events_for_dedup(conn, source_kind, account_id, dedup_key))
+
+
+def _suppressed_count_for_dedup(
+    conn: sqlite3.Connection, source_kind: str, account_id: int, dedup_key: str
+) -> int:
+    """How many equal rows stay out: the user removed them, or another statement reverses them."""
+    count = _user_suppressed_count_for_dedup(conn, source_kind, account_id, dedup_key)
+    if source_kind in _FOLIO_CAS_SOURCES:
+        count += _cancelled_counts(conn, account_id, dedup_key).get(dedup_key, 0)
+    return count
+
 
 def _same_day_conflicts(
     conn: sqlite3.Connection,
