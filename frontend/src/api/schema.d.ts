@@ -2893,6 +2893,12 @@ export interface components {
              */
             launch_mode: "start" | "web";
             /**
+             * Is Desktop App
+             * @description True for the Mac or Linux app, which has no `chavanni` command.
+             * @default false
+             */
+            is_desktop_app: boolean;
+            /**
              * Has Legacy Passkeys
              * @default false
              */
@@ -9077,6 +9083,11 @@ export interface components {
             mcp_http_url: string;
             /** Mcp Stdio Command */
             mcp_stdio_command: string;
+            /**
+             * Mcp Stdio Argv
+             * @description The same command as separate parts, for an AI app's config file.
+             */
+            mcp_stdio_argv: string[];
             /** Preferences */
             preferences: {
                 [key: string]: string;

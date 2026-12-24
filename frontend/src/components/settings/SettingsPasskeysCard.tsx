@@ -44,8 +44,7 @@ export const SettingsPasskeysCard: React.FC<{
 
             {launchMode === "start" && (
               <p className="text-[12px] text-[var(--cv-ink-muted)] leading-relaxed">
-                Passkeys are optional in local mode (
-                <code className="font-mono-code text-[var(--cv-ink)]">chavanni start</code>). Your
+                Passkeys are optional here, as Chavanni runs only on this computer. Your
                 computer&apos;s account login and disk encryption are the local security boundary.
                 Adding a passkey also creates a recovery key.
               </p>

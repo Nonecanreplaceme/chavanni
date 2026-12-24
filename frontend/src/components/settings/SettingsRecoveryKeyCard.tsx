@@ -39,7 +39,7 @@ export const SettingsRecoveryKeyCard: React.FC<{
                 : recoveryKeyStatus?.used_at
                   ? `Your recovery key was used on ${formatIstDate(recoveryKeyStatus.used_at)} and no longer works. Create a new one so you are not locked out if you lose your passkeys.`
                   : launchMode === "start"
-                    ? "A recovery key is created automatically if you add a passkey, and you can always sign in locally by running chavanni start."
+                    ? "A recovery key is created automatically if you add a passkey, and you can always sign in on this computer by opening Chavanni again."
                     : "You have no recovery key. Create one so you are not locked out if you lose your passkeys."}{" "}
               A new key replaces the old one, which then stops working. Keep it somewhere safe,
               away from this computer.

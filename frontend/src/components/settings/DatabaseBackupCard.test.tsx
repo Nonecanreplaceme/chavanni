@@ -17,6 +17,7 @@ function makeSummary(overrides: Partial<SettingsSummaryResponse> = {}): Settings
     mcp_http_enabled: false,
     mcp_http_url: "http://localhost:8765/mcp",
     mcp_stdio_command: "uv run chavanni mcp",
+    mcp_stdio_argv: ["uv", "run", "chavanni", "mcp"],
     preferences: {},
     dismissed_notes_count: 0,
     backups: [

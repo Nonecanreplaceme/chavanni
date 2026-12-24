@@ -965,6 +965,7 @@ export const App: React.FC = () => {
             scope={auth.scope}
             dataMode={dataMode}
             launchMode={auth.launch_mode ?? "web"}
+            isDesktopApp={Boolean(auth.is_desktop_app)}
             hasLegacyPasskeys={Boolean(auth.has_legacy_passkeys)}
             themeMode={themeMode}
             onCycleTheme={cycleTheme}
