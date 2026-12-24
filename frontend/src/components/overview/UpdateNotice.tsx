@@ -19,12 +19,7 @@ function savedLater(): string | null {
   }
 }
 
-const INSTALL_STEP: Record<"mac" | "deb" | "tar", React.ReactNode> = {
-  mac: (
-    <>
-      Open the downloaded file, drag Chavanni to Applications and choose <strong>Replace</strong>.
-    </>
-  ),
+const INSTALL_STEP: Record<"deb" | "tar", React.ReactNode> = {
   deb: <>Double-click the downloaded file to install it.</>,
   tar: (
     <>
@@ -33,7 +28,30 @@ const INSTALL_STEP: Record<"mac" | "deb" | "tar", React.ReactNode> = {
   ),
 };
 
-function AppSteps({ update, kind }: { update: Update; kind: "mac" | "deb" | "tar" }) {
+function MacSteps({ update }: { update: Update }) {
+  return (
+    <div className="space-y-3">
+      <ol className="list-decimal space-y-3 pl-5">
+        <li>Click the Chavanni icon in the menu bar, at the top of the screen.</li>
+        <li>
+          Choose <strong>Check for updates…</strong>
+        </li>
+        <li>
+          Choose <strong>Update and restart</strong>. Chavanni closes and opens again by itself.
+        </li>
+      </ol>
+      <p className="text-sm">
+        If that doesn't work,{" "}
+        <a className="text-accent underline" href={update.download_url ?? update.release_url}>
+          download {update.version}
+        </a>
+        , quit Chavanni and install it over the old one.
+      </p>
+    </div>
+  );
+}
+
+function AppSteps({ update, kind }: { update: Update; kind: "deb" | "tar" }) {
   return (
     <ol className="list-decimal space-y-3 pl-5">
       <li>
@@ -42,7 +60,7 @@ function AppSteps({ update, kind }: { update: Update; kind: "mac" | "deb" | "tar
         </a>
       </li>
       <li>
-        <strong>Quit Chavanni</strong> from its icon in the {kind === "mac" ? "menu bar" : "system tray"}.
+        <strong>Quit Chavanni</strong> from its icon in the system tray.
         Closing this page isn't enough.
       </li>
       <li>{INSTALL_STEP[kind]}</li>
@@ -167,6 +185,8 @@ export const UpdateNotice: React.FC = () => {
           <p>Your data stays. Chavanni saves a backup before it changes anything.</p>
           {update.kind === "docker" || update.kind === "source" ? (
             <CommandSteps update={update} />
+          ) : update.kind === "mac" ? (
+            <MacSteps update={update} />
           ) : (
             <AppSteps update={update} kind={update.kind} />
           )}

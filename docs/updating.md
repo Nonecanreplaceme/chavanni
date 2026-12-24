@@ -11,6 +11,10 @@ When a new version is out, **Summary** says so and shows the steps for your comp
 
 ## Update the Mac or Linux app
 
+**On a Mac,** click the Chavanni icon in the menu bar and choose **Check for updates…**, then **Update and restart**. Chavanni closes and opens again by itself.
+
+**On Linux,** or on a Mac with 0.5.0 or older:
+
 1. **Quit Chavanni** from its icon in the menu bar (Mac) or system tray (Linux). Closing the browser tab isn't enough.
 2. **Download the new version** from the [latest release](https://github.com/shantanugoel/chavanni/releases/latest).
 3. **Install it over the old one:**

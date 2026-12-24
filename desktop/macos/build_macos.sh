@@ -213,24 +213,56 @@ if [[ -f "$LIBPYTHON" ]]; then
   fi
 fi
 
-# 8. Compile native Swift launcher
-echo "==> Compiling ChavanniLauncher.swift (arm64-apple-macos13.0)..."
+# 8. Get Sparkle, which installs updates. The checksum pins the exact release.
+SPARKLE_VERSION="2.11.1"
+SPARKLE_SHA256="d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98"
+SPARKLE_ARCHIVE="$REPO_ROOT/dist/cache/Sparkle-$SPARKLE_VERSION.tar.xz"
+sparkle_is_intact() {
+  echo "$SPARKLE_SHA256  $SPARKLE_ARCHIVE" | shasum -a 256 --check --status 2>/dev/null
+}
+if ! sparkle_is_intact; then
+  echo "==> Downloading Sparkle $SPARKLE_VERSION..."
+  mkdir -p "$(dirname "$SPARKLE_ARCHIVE")"
+  curl --fail --location --silent --show-error --output "$SPARKLE_ARCHIVE" \
+    "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
+  if ! sparkle_is_intact; then
+    echo "Error: $SPARKLE_ARCHIVE does not have the expected checksum." >&2
+    exit 1
+  fi
+fi
+SPARKLE_DIR="$STAGE_DIR/sparkle"
+mkdir -p "$SPARKLE_DIR" "$APP_DIR/Contents/Frameworks"
+tar -xJf "$SPARKLE_ARCHIVE" -C "$SPARKLE_DIR"
+SPARKLE_FRAMEWORK="$APP_DIR/Contents/Frameworks/Sparkle.framework"
+cp -a "$SPARKLE_DIR/Sparkle.framework" "$SPARKLE_FRAMEWORK"
+cp "$SPARKLE_DIR/LICENSE" "$APP_DIR/Contents/Resources/Sparkle-LICENSE.txt"
+# Headers are for compiling, and the XPC services are only for sandboxed apps.
+for unneeded in XPCServices Headers PrivateHeaders Modules; do
+  rm -rf "${SPARKLE_FRAMEWORK:?}/$unneeded" "${SPARKLE_FRAMEWORK:?}/Versions/B/$unneeded"
+done
+
+# 9. Compile native Swift launcher
+echo "==> Compiling the launcher (arm64-apple-macos13.0)..."
 swiftc -O \
   -target arm64-apple-macos13.0 \
   -framework Cocoa \
   -framework ServiceManagement \
+  -F "$SPARKLE_DIR" \
+  -framework Sparkle \
+  -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
   "$SCRIPT_DIR/ChavanniLauncher.swift" \
+  "$SCRIPT_DIR/ChavanniUpdater.swift" \
   -o "$APP_DIR/Contents/MacOS/Chavanni"
 
-# 9. Generate icons into Contents/Resources
+# 10. Generate icons into Contents/Resources
 echo "==> Generating macOS app and tray icons..."
 "$REPO_ROOT/desktop/scripts/generate_icons.sh" --macos --out-dir "$APP_DIR/Contents/Resources"
 
-# 10. Render Info.plist
+# 11. Render Info.plist
 echo "==> Rendering Info.plist (v$VERSION)..."
 sed "s/@VERSION@/$VERSION/g" "$SCRIPT_DIR/Info.plist.template" > "$APP_DIR/Contents/Info.plist"
 
-# 11. Code Signing (inside-out; hardened runtime + timestamp only for non-adhoc builds)
+# 12. Code Signing (inside-out; hardened runtime + timestamp only for non-adhoc builds)
 # Hardened runtime enforces Library Validation, which rejects loading ad-hoc signed Python
 # C extensions (.so/.dylib) because ad-hoc signatures have no Team ID.
 xattr -cr "$APP_DIR"
@@ -254,13 +286,16 @@ done < <(find "$BUNDLED_PY_ROOT" -type f -print0)
 
 echo "    Signed $SIGNED_COUNT Mach-O binaries inside Contents/Resources/Python"
 
+for sparkle_part in Versions/B/Autoupdate Versions/B/Updater.app ""; do
+  codesign "${CODESIGN_ARGS[@]}" "$SPARKLE_FRAMEWORK/$sparkle_part"
+done
 codesign "${CODESIGN_ARGS[@]}" "$APP_DIR/Contents/MacOS/Chavanni"
 codesign "${CODESIGN_ARGS[@]}" "$APP_DIR"
 
 echo "==> Verifying code signature..."
 codesign --verify --deep --strict --verbose=2 "$APP_DIR"
 
-# 12. Create and sign DMG
+# 13. Create and sign DMG
 DMG_NAME="Chavanni-${VERSION}-macos-arm64.dmg"
 DMG_PATH="$OUTPUT_DIR/$DMG_NAME"
 rm -f "$DMG_PATH"
@@ -300,7 +335,7 @@ if [[ "$ADHOC" -eq 0 ]]; then
   codesign --verify --verbose=2 "$DMG_PATH"
 fi
 
-# 13. Optional notarization & stapling
+# 14. Optional notarization & stapling
 if [[ "$NOTARIZE" -eq 1 ]]; then
   echo "==> Submitting DMG for Apple notarization..."
   NOTARY_ARGS=()

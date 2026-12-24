@@ -8,6 +8,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - **Seven built-in themes**, each in light and dark: Passbook (the default), Graphite, Quartz, Glaze, Lime, Sodium and High contrast. Pick one from the **Theme** button or **Settings → Sync & Backups**. By [Vijay Singh](https://github.com/vijayksingh) (#248), with Graphite following a design by [ayush-that](https://github.com/ayush-that) (#205).
 - **Encrypted second backup folder:** set a passphrase in **Settings → Sync & Backups** and copies in that folder become encrypted full backups that restore on a new computer with only the passphrase.
 - **Update notice:** **Summary** says when a new version is out and shows how to update the way you installed Chavanni, including Docker and source installs. Docker and source installs now also ask GitHub about once a day; `CHAVANNI_NO_UPDATE_CHECK=1` turns that off.
+- **Mac app: update in one click.** Choose **Update and restart** from the menu bar icon, and Chavanni downloads the new version, closes and opens again. If you have 0.5.0, install this version by hand once.
 - **Original statements:** choose not to keep imported statement files, and delete the ones already saved.
 - **Sample data** shows more of the app: trades and a bonus wait in the Inbox to approve, reject or undo, with a fixed deposit, a plugin card and alerts.
 - **Settings → Sync & Backups** can change after how many days corporate-action announcements count as old.
