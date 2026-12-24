@@ -9,6 +9,7 @@ import re
 import stat
 import tomllib
 import zipfile
+import zlib
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -65,7 +66,7 @@ ALLOWED_SETTING_KEYS: frozenset[str] = frozenset(
 )
 
 PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,39}$")
-VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$")
+VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
 SETTING_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 WASM_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.wasm$")
 _PLAIN_DECIMAL_RE = re.compile(r"^-?[0-9]+(?:\.[0-9]+)?$")
@@ -129,43 +130,43 @@ class PluginManifest:
 
 def _clean_text(value: Any, *, field: str, min_len: int, max_len: int, redact: bool = False) -> str:
     if not isinstance(value, str):
-        raise ManifestError(f"Manifest field '{field}' must be a string.")
+        raise ManifestError(f"{field} must be text.")
     if _CONTROL_CHARS_RE.search(value):
-        raise ManifestError(f"Manifest field '{field}' cannot contain control characters.")
+        raise ManifestError(f"{field} cannot contain control characters.")
     cleaned = redact_text(value.strip()) if redact else value.strip()
     if len(cleaned) < min_len or len(cleaned) > max_len:
         raise ManifestError(
-            f"Manifest field '{field}' must be {min_len}..{max_len} characters."
+            f"{field} must be {min_len}..{max_len} characters."
         )
     return cleaned
 
 
 def _parse_finite_decimal(raw: Any, *, field: str) -> Decimal:
     if isinstance(raw, bool):
-        raise ManifestError(f"Field '{field}' must be a decimal number, not boolean.")
+        raise ManifestError(f"{field} must be a decimal number, not boolean.")
     if isinstance(raw, float) and not math.isfinite(raw):
-        raise ManifestError(f"Field '{field}' must be finite.")
+        raise ManifestError(f"{field} must be finite.")
     text = str(raw).strip()
     if not text or not _PLAIN_DECIMAL_RE.fullmatch(text):
         raise ManifestError(
-            f"Field '{field}' must be a plain decimal number (scientific notation is not allowed)."
+            f"{field} must be a plain decimal number (scientific notation is not allowed)."
         )
     unsigned = text.lstrip("-")
     int_part, _, frac_part = unsigned.partition(".")
     if len(int_part) + len(frac_part) > _MAX_DECIMAL_TOTAL_DIGITS:
         raise ManifestError(
-            f"Field '{field}' exceeds maximum precision ({_MAX_DECIMAL_TOTAL_DIGITS} digits)."
+            f"{field} exceeds maximum precision ({_MAX_DECIMAL_TOTAL_DIGITS} digits)."
         )
     if len(frac_part) > _MAX_DECIMAL_FRAC_DIGITS:
         raise ManifestError(
-            f"Field '{field}' exceeds maximum decimal places ({_MAX_DECIMAL_FRAC_DIGITS})."
+            f"{field} exceeds maximum decimal places ({_MAX_DECIMAL_FRAC_DIGITS})."
         )
     try:
         dec = Decimal(text)
     except InvalidOperation as exc:
-        raise ManifestError(f"Field '{field}' is not a valid decimal number.") from exc
+        raise ManifestError(f"{field} is not a valid decimal number.") from exc
     if not dec.is_finite():
-        raise ManifestError(f"Field '{field}' must be finite.")
+        raise ManifestError(f"{field} must be finite.")
     return dec
 
 
@@ -179,7 +180,7 @@ def _format_decimal_str(dec: Decimal) -> str:
 
 def _parse_int(raw: Any, *, field: str) -> int:
     if isinstance(raw, bool) or not isinstance(raw, int):
-        raise ManifestError(f"Field '{field}' must be an integer.")
+        raise ManifestError(f"{field} must be an integer.")
     return raw
 
 
@@ -192,7 +193,7 @@ def _parse_setting_spec(raw: Any, seen_keys: set[str]) -> PluginSettingSpec:
             f"Unsupported key(s) in [[settings]]: {', '.join(sorted(unknown))}."
         )
 
-    key = _clean_text(raw.get("key"), field="settings.key", min_len=1, max_len=48)
+    key = _clean_text(raw.get("key"), field="Manifest field 'settings.key'", min_len=1, max_len=48)
     if not SETTING_KEY_RE.fullmatch(key):
         raise ManifestError(
             f"Setting key '{key}' must match ^[a-z][a-z0-9_]{{0,47}}$."
@@ -201,7 +202,7 @@ def _parse_setting_spec(raw: Any, seen_keys: set[str]) -> PluginSettingSpec:
         raise ManifestError(f"Duplicate setting key '{key}'.")
     seen_keys.add(key)
 
-    label = _clean_text(raw.get("label"), field=f"settings.{key}.label", min_len=1, max_len=60, redact=True)
+    label = _clean_text(raw.get("label"), field=f"Manifest field 'settings.{key}.label'", min_len=1, max_len=60, redact=True)
     stype = raw.get("type")
     if stype not in ALLOWED_SETTING_TYPES:
         raise ManifestError(
@@ -210,15 +211,15 @@ def _parse_setting_spec(raw: Any, seen_keys: set[str]) -> PluginSettingSpec:
 
     help_text: str | None = None
     if "help" in raw and raw["help"] is not None:
-        help_text = _clean_text(raw["help"], field=f"settings.{key}.help", min_len=1, max_len=160, redact=True)
+        help_text = _clean_text(raw["help"], field=f"Manifest field 'settings.{key}.help'", min_len=1, max_len=160, redact=True)
 
     if "default" not in raw:
         raise ManifestError(f"Setting '{key}' is missing a 'default' value.")
 
     if stype == "decimal":
-        default_dec = _parse_finite_decimal(raw["default"], field=f"settings.{key}.default")
-        min_dec = _parse_finite_decimal(raw["min"], field=f"settings.{key}.min") if "min" in raw else None
-        max_dec = _parse_finite_decimal(raw["max"], field=f"settings.{key}.max") if "max" in raw else None
+        default_dec = _parse_finite_decimal(raw["default"], field=f"Manifest field 'settings.{key}.default'")
+        min_dec = _parse_finite_decimal(raw["min"], field=f"Manifest field 'settings.{key}.min'") if "min" in raw else None
+        max_dec = _parse_finite_decimal(raw["max"], field=f"Manifest field 'settings.{key}.max'") if "max" in raw else None
         if min_dec is not None and max_dec is not None and min_dec > max_dec:
             raise ManifestError(f"Setting '{key}' has min > max.")
         if min_dec is not None and default_dec < min_dec:
@@ -236,9 +237,9 @@ def _parse_setting_spec(raw: Any, seen_keys: set[str]) -> PluginSettingSpec:
         )
 
     if stype == "integer":
-        default_int = _parse_int(raw["default"], field=f"settings.{key}.default")
-        min_int = _parse_int(raw["min"], field=f"settings.{key}.min") if "min" in raw else None
-        max_int = _parse_int(raw["max"], field=f"settings.{key}.max") if "max" in raw else None
+        default_int = _parse_int(raw["default"], field=f"Manifest field 'settings.{key}.default'")
+        min_int = _parse_int(raw["min"], field=f"Manifest field 'settings.{key}.min'") if "min" in raw else None
+        max_int = _parse_int(raw["max"], field=f"Manifest field 'settings.{key}.max'") if "max" in raw else None
         if min_int is not None and max_int is not None and min_int > max_int:
             raise ManifestError(f"Setting '{key}' has min > max.")
         if min_int is not None and default_int < min_int:
@@ -273,12 +274,12 @@ def _parse_setting_spec(raw: Any, seen_keys: set[str]) -> PluginSettingSpec:
         options: list[str] = []
         seen_opts: set[str] = set()
         for opt in raw_options:
-            clean_opt = _clean_text(opt, field=f"settings.{key}.options", min_len=1, max_len=60, redact=True)
+            clean_opt = _clean_text(opt, field=f"Manifest field 'settings.{key}.options'", min_len=1, max_len=60, redact=True)
             if clean_opt in seen_opts:
                 raise ManifestError(f"Select setting '{key}' has duplicate option '{clean_opt}'.")
             seen_opts.add(clean_opt)
             options.append(clean_opt)
-        default_str = _clean_text(raw["default"], field=f"settings.{key}.default", min_len=1, max_len=60, redact=True)
+        default_str = _clean_text(raw["default"], field=f"Manifest field 'settings.{key}.default'", min_len=1, max_len=60, redact=True)
         if default_str not in seen_opts:
             raise ManifestError(f"Select setting '{key}' default must be one of its options.")
         return PluginSettingSpec(
@@ -291,10 +292,10 @@ def _parse_setting_spec(raw: Any, seen_keys: set[str]) -> PluginSettingSpec:
         )
 
     # stype == "string"
-    max_len = _parse_int(raw.get("max_length", 80), field=f"settings.{key}.max_length")
+    max_len = _parse_int(raw.get("max_length", 80), field=f"Manifest field 'settings.{key}.max_length'")
     if max_len < 1 or max_len > 200:
         raise ManifestError(f"String setting '{key}' max_length must be 1..200.")
-    default_str = _clean_text(raw["default"], field=f"settings.{key}.default", min_len=0, max_len=max_len, redact=True)
+    default_str = _clean_text(raw["default"], field=f"Manifest field 'settings.{key}.default'", min_len=0, max_len=max_len, redact=True)
     return PluginSettingSpec(
         key=key,
         label=label,
@@ -337,19 +338,19 @@ def parse_manifest_toml(raw_toml: str | bytes) -> PluginManifest:
     if schema_version != 1 or isinstance(schema_version, bool):
         raise ManifestError("manifest.toml must set schema_version = 1.")
 
-    plugin_id = _clean_text(data.get("id"), field="id", min_len=2, max_len=40)
+    plugin_id = _clean_text(data.get("id"), field="Manifest field 'id'", min_len=2, max_len=40)
     if not PLUGIN_ID_RE.fullmatch(plugin_id):
         raise ManifestError(
             f"Plugin id '{plugin_id}' must match ^[a-z0-9][a-z0-9_-]{{1,39}}$."
         )
 
-    name = _clean_text(data.get("name"), field="name", min_len=1, max_len=80, redact=True)
-    version = _clean_text(data.get("version"), field="version", min_len=1, max_len=40)
+    name = _clean_text(data.get("name"), field="Manifest field 'name'", min_len=1, max_len=80, redact=True)
+    version = _clean_text(data.get("version"), field="Manifest field 'version'", min_len=1, max_len=40)
     if not VERSION_RE.fullmatch(version):
-        raise ManifestError(f"Plugin version '{version}' must be semver (e.g. 1.0.0).")
-    description = _clean_text(data.get("description"), field="description", min_len=1, max_len=300, redact=True)
+        raise ManifestError(f"Plugin version '{version}' must be three numbers, such as 1.0.0 or 1.0.0-beta.1.")
+    description = _clean_text(data.get("description"), field="Manifest field 'description'", min_len=1, max_len=300, redact=True)
     author = (
-        _clean_text(data["author"], field="author", min_len=1, max_len=80, redact=True)
+        _clean_text(data["author"], field="Manifest field 'author'", min_len=1, max_len=80, redact=True)
         if "author" in data and data["author"] is not None
         else "Unknown"
     )
@@ -408,26 +409,27 @@ def parse_manifest_toml(raw_toml: str | bytes) -> PluginManifest:
 
 def check_plugin_setting(spec: PluginSettingSpec, raw_val: Any) -> str | int | bool:
     """One setting's normalized value; raises `ManifestError` when its type or limits refuse it."""
+    subject = f"Setting '{spec.label}'"
     if spec.type == "decimal":
-        dec = _parse_finite_decimal(raw_val, field=spec.key)
+        dec = _parse_finite_decimal(raw_val, field=subject)
         if spec.min_value is not None and dec < Decimal(str(spec.min_value)):
-            raise ManifestError(f"Setting '{spec.label}' must be at least {spec.min_value}.")
+            raise ManifestError(f"{subject} must be at least {spec.min_value}.")
         if spec.max_value is not None and dec > Decimal(str(spec.max_value)):
-            raise ManifestError(f"Setting '{spec.label}' must be at most {spec.max_value}.")
+            raise ManifestError(f"{subject} must be at most {spec.max_value}.")
         return _format_decimal_str(dec)
     elif spec.type == "integer":
         if isinstance(raw_val, bool):
-            raise ManifestError(f"Setting '{spec.label}' must be an integer.")
+            raise ManifestError(f"{subject} must be an integer.")
         if isinstance(raw_val, int):
             iv = raw_val
         elif isinstance(raw_val, str) and re.fullmatch(r"-?[0-9]+", raw_val.strip()):
             iv = int(raw_val.strip())
         else:
-            raise ManifestError(f"Setting '{spec.label}' must be an integer.")
+            raise ManifestError(f"{subject} must be an integer.")
         if spec.min_value is not None and iv < int(spec.min_value):
-            raise ManifestError(f"Setting '{spec.label}' must be at least {spec.min_value}.")
+            raise ManifestError(f"{subject} must be at least {spec.min_value}.")
         if spec.max_value is not None and iv > int(spec.max_value):
-            raise ManifestError(f"Setting '{spec.label}' must be at most {spec.max_value}.")
+            raise ManifestError(f"{subject} must be at most {spec.max_value}.")
         return iv
     elif spec.type == "boolean":
         if isinstance(raw_val, bool):
@@ -435,17 +437,17 @@ def check_plugin_setting(spec: PluginSettingSpec, raw_val: Any) -> str | int | b
         elif isinstance(raw_val, str) and raw_val.strip().lower() in ("true", "false"):
             return raw_val.strip().lower() == "true"
         else:
-            raise ManifestError(f"Setting '{spec.label}' must be true or false.")
+            raise ManifestError(f"{subject} must be true or false.")
     elif spec.type == "select":
-        text = _clean_text(raw_val, field=spec.key, min_len=1, max_len=60)
+        text = _clean_text(raw_val, field=subject, min_len=1, max_len=60)
         if text not in spec.options:
             raise ManifestError(
-                f"Setting '{spec.label}' must be one of: {', '.join(spec.options)}."
+                f"{subject} must be one of: {', '.join(spec.options)}."
             )
         return text
     else:  # string
         max_len = spec.max_length or 80
-        text = _clean_text(raw_val, field=spec.key, min_len=0, max_len=max_len)
+        text = _clean_text(raw_val, field=subject, min_len=0, max_len=max_len)
         return redact_text(text)
 
 
@@ -490,6 +492,13 @@ class ParsedPluginArchive:
 
 
 def _read_zip_member_bounded(zf: zipfile.ZipFile, info: zipfile.ZipInfo, max_bytes: int) -> bytes:
+    try:
+        return _read_bounded(zf, info, max_bytes)
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError) as exc:
+        raise ManifestError(f"'{info.filename}' in the ZIP is damaged. Make the ZIP again.") from exc
+
+
+def _read_bounded(zf: zipfile.ZipFile, info: zipfile.ZipInfo, max_bytes: int) -> bytes:
     with zf.open(info, "r") as fh:
         chunks: list[bytes] = []
         total = 0
@@ -522,11 +531,19 @@ def parse_plugin_zip(
         raise ManifestError("Uploaded file is not a valid ZIP archive.") from exc
 
     with zf:
-        infos = zf.infolist()
+        # What macOS adds to a ZIP, and the author can't see.
+        infos = [
+            info
+            for info in zf.infolist()
+            if info.filename.split("/")[0] != "__MACOSX"
+            and info.filename.split("/")[-1] != ".DS_Store"
+            and not info.filename.split("/")[-1].startswith("._")
+        ]
         if not infos:
             raise ManifestError("Plugin archive is empty.")
         if len(infos) > 10:
             raise ManifestError("Plugin archive contains too many entries (max 10).")
+        names = {info.filename for info in infos}
 
         seen_names: set[str] = set()
         files: dict[str, zipfile.ZipInfo] = {}
@@ -550,6 +567,8 @@ def parse_plugin_zip(
                     f"Archive member '{name}' is not a regular file (unsupported file type)."
                 )
             if "/" in name:
+                if f"{name.split('/')[0]}/manifest.toml" in names:
+                    raise ManifestError("Zip manifest.toml and the .wasm file themselves, not the folder they are in.")
                 raise ManifestError(
                     f"Archive member '{name}' must be at the root of the ZIP (no subdirectories)."
                 )

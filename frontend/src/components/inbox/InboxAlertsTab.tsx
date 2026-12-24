@@ -1177,7 +1177,7 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
             const busy = busyAlertId === alert.id;
             const d = alert.delivery;
             return (
-              <Card key={alert.id} className="p-4 space-y-2.5">
+              <Card key={alert.id} className="p-4 space-y-2.5 wrap-anywhere">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -1190,7 +1190,7 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
                         </Badge>
                       )}
                       <span className="text-xs text-ink-muted">
-                        {alert.source === "builtin:alert_rules" ? "Built-in rule" : alert.source}
+                        {alert.source_label}
                       </span>
                       <span className="text-xs text-ink-muted">
                         · {formatIst(alert.updated_at)}

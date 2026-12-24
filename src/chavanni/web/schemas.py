@@ -4164,6 +4164,7 @@ class AlertDeliveryDto(BaseModel):
 class AlertDto(BaseModel):
     id: int
     source: str
+    source_label: str
     dedup_key: str
     rule_id: str | None = None
     severity: Literal["info", "warning", "action"]

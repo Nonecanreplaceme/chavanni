@@ -2841,6 +2841,8 @@ export interface components {
             id: number;
             /** Source */
             source: string;
+            /** Source Label */
+            source_label: string;
             /** Dedup Key */
             dedup_key: string;
             /** Rule Id */
