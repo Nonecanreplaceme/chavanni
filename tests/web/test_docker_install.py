@@ -145,7 +145,7 @@ def test_sign_in_link_expires_and_is_not_the_desktop_app_code(cfg: Config) -> No
 @pytest.mark.parametrize(
     ("mode", "host", "port", "seconds_ago", "expected"),
     [
-        ("web", "100.64.0.7", 9000, 5, "http://100.64.0.7:9000"),
+        ("web", "192.0.2.7", 9000, 5, "http://192.0.2.7:9000"),
         ("start", "127.0.0.1", 8770, 5, "http://chavanni.localhost:8770"),
         ("start", "127.0.0.1", 1, 3600, "http://localhost:8765"),  # killed an hour ago
     ],
