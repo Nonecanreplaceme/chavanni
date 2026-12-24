@@ -226,7 +226,8 @@ def test_custom_webhook_gets_a_link_a_phone_can_open_and_the_owners_authority(
     tmp_path, monkeypatch, own_network
 ):
     cfg, conn = _make_cfg(tmp_path)
-    cfg = replace(cfg, public_origin="https://nas.tailb1234c.test")
+    own_address = "https://nas.tailb1234c.test"  # looks like a PAN - privacy-scan: allow
+    cfg = replace(cfg, public_origin=own_address)
     ca_file = cfg.config_dir / "webhook-ca.pem"
     ca_file.write_text("made up")
     sent = []
@@ -264,8 +265,8 @@ def test_custom_webhook_gets_a_link_a_phone_can_open_and_the_owners_authority(
     finally:
         conn.close()
     assert [body["open"] for body, _ in sent] == [
-        "https://nas.tailb1234c.test/inbox?tab=alerts",
-        "https://nas.tailb1234c.test/tax",
+        f"{own_address}/inbox?tab=alerts",
+        f"{own_address}/tax",
     ]
     # Services on the internet are checked against the public authorities only.
     assert {policy.extra_ca_file for _, policy in sent} == {ca_file if own_network else None}

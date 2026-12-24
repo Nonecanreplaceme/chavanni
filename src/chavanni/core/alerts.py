@@ -720,7 +720,7 @@ def _outbound_link(config: Config, link: str) -> str:
 
 
 def _without_own_address(config: Config, payload: bytes) -> bytes:
-    """What the privacy guard reads. A host name such as `tailb1234c` can look like part of a PAN."""
+    """What the privacy guard reads. A host name can look like a PAN."""
     return payload.replace(config.public_origin.encode(), b"") if config.public_origin else payload
 
 
