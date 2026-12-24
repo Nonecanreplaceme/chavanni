@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from chavanni.core.db.connect import EARLY_SCHEMA_VERSION
 from chavanni.core.db.connect import SCHEMA_VERSION as CURRENT_SCHEMA_VERSION
 from chavanni.core.db.migrate import MIGRATIONS_DIR as REAL_MIGRATIONS_DIR
 
@@ -21,6 +22,11 @@ CREATE TABLE migration_next_test (
     note TEXT NOT NULL DEFAULT ''
 ) STRICT;
 """
+
+
+def schema_after(version: int) -> int:
+    """The number of the migration after `version`; the one that old data uses is skipped."""
+    return version + 2 if version + 1 == EARLY_SCHEMA_VERSION else version + 1
 
 
 def real_migration_files() -> list[tuple[int, Path]]:
@@ -112,7 +118,7 @@ def next_migration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> NextMigra
     mig_dir.mkdir()
     for sql_file in REAL_MIGRATIONS_DIR.glob("*.sql"):
         shutil.copy(sql_file, mig_dir / sql_file.name)
-    target = CURRENT_SCHEMA_VERSION + 1
+    target = schema_after(CURRENT_SCHEMA_VERSION)
     migration_name = f"{target:03d}_test.sql"
     (mig_dir / migration_name).write_text(SYNTHETIC_MIGRATION_SQL, encoding="utf-8")
     for module in (connect_mod, migrate_mod, restore_mod, cli_main):

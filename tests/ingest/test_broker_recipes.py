@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from chavanni.core.config import Config
-from chavanni.core.db.connect import SCHEMA_VERSION, connect_rw
+from chavanni.core.db.connect import EARLY_SCHEMA_VERSION, SCHEMA_VERSION, connect_rw
 from chavanni.core.db.migrate import migrate
 from chavanni.core.ingest.file_guidance import UnknownFileError
 from chavanni.core.ingest.models import IngestionError, RecipeAmbiguousError
@@ -522,18 +522,23 @@ def test_ledger_archive_roundtrip_and_v2_backward_compat(tmp_path: Path) -> None
         assert json.loads(raw_disabled) == ["groww_stocks_order_history"]
 
         # Simulate a schema v2 archive without broker_recipes.csv -> must import cleanly!
-        buf = io.BytesIO()
-        with zipfile.ZipFile(io.BytesIO(archive_bytes), "r") as zin, zipfile.ZipFile(
-            buf, "w", compression=zipfile.ZIP_DEFLATED
-        ) as zout:
-            for item in zin.infolist():
-                if item.filename == "broker_recipes.csv":
-                    continue
-                data = zin.read(item.filename)
-                if item.filename == "manifest.csv":
-                    data = data.replace(f",{SCHEMA_VERSION},".encode(), b",2,")
-                zout.writestr(item.filename, data)
-        v2_bytes = buf.getvalue()
+        def older_archive(schema: int) -> bytes:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(io.BytesIO(archive_bytes), "r") as zin, zipfile.ZipFile(
+                buf, "w", compression=zipfile.ZIP_DEFLATED
+            ) as zout:
+                for item in zin.infolist():
+                    if item.filename == "broker_recipes.csv":
+                        continue
+                    data = zin.read(item.filename)
+                    if item.filename == "manifest.csv":
+                        data = data.replace(f",{SCHEMA_VERSION},".encode(), f",{schema},".encode())
+                    zout.writestr(item.filename, data)
+            return buf.getvalue()
+
+        # 0.1.0 and 0.2.0 wrote 11 for what is now schema 1.
+        assert parse_ledger_export(older_archive(EARLY_SCHEMA_VERSION)).schema_version == "1"
+        v2_bytes = older_archive(2)
         parsed_v2 = parse_ledger_export(v2_bytes)
         assert parsed_v2.tables["broker_recipes"] == []
         prev_v2 = preview_import(conn3, v2_bytes, "export_v2.zip")

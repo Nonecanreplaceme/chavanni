@@ -58,7 +58,9 @@ from chavanni.core.db.connect import (
     SCHEMA_VERSION,
     DatabaseNeedsRecoveryError,
     has_sidecars,
+    read_schema_version,
     run_read_only,
+    schema_version,
 )
 from chavanni.core.permissions import ensure_private_dir, private_database_files, private_file
 
@@ -237,7 +239,8 @@ def _read_stable_header(db_path: Path) -> tuple[os.stat_result, bytes] | None:
 
 def _decode_user_version(header: bytes) -> int:
     # SQLite's PRAGMA user_version is a signed 32-bit integer.
-    return int.from_bytes(header[_USER_VERSION_OFFSET : _USER_VERSION_OFFSET + 4], "big", signed=True)
+    raw = header[_USER_VERSION_OFFSET : _USER_VERSION_OFFSET + 4]
+    return schema_version(int.from_bytes(raw, "big", signed=True))
 
 
 def _sqlite_inspection_error(db_path: Path, exc: sqlite3.Error) -> MigrationError:
@@ -319,7 +322,7 @@ def _inspect_with_sqlite(db_path: Path) -> DatabaseInspection:
     """Read version and schema with plain `?mode=ro` (required when sidecars may exist)."""
 
     def read(conn: sqlite3.Connection) -> tuple[int, int]:
-        version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        version = read_schema_version(conn)
         tables = int(conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0])
         return version, tables
 
@@ -411,7 +414,7 @@ def _backup_problem(candidate: Path, version: int) -> str | None:
         problems = integrity_problems(bconn)
         if problems:
             return "integrity_check: " + "; ".join(problems)
-        found = int(bconn.execute("PRAGMA user_version").fetchone()[0])
+        found = read_schema_version(bconn)
         if found != version:
             return f"it is at schema version {found}, not {version}"
         return None
@@ -500,7 +503,7 @@ def _pre_migration_backup(
     # `conn` holds the write lock.
     side: sqlite3.Connection | None = None
     try:
-        actual = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        actual = read_schema_version(conn)
         if actual >= new:
             return None
         if actual != old:
@@ -614,7 +617,7 @@ def _apply_one(
         conn.execute("BEGIN IMMEDIATE")
     try:
         # Re-read under the write lock: a concurrent `chavanni` start may have migrated already.
-        if int(conn.execute("PRAGMA user_version").fetchone()[0]) >= version:
+        if read_schema_version(conn) >= version:
             conn.execute("ROLLBACK")
             return False
         before, before_shown = _fk_violations(conn)
@@ -716,7 +719,7 @@ def _migrate(
     # journal_mode cannot change inside a transaction, so it is set before any migration.
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
-    current = int(conn.execute("PRAGMA user_version").fetchone()[0])
+    current = read_schema_version(conn)
     start = current
 
     pending = _pending(current, MIGRATIONS_DIR)
@@ -765,7 +768,7 @@ def _migrate(
             try:
                 _apply_one(conn, version, sql_file, statements, None if warned else preexisting)
             except (sqlite3.Error, ForeignKeyCheckError) as exc:
-                at = int(conn.execute("PRAGMA user_version").fetchone()[0])
+                at = read_schema_version(conn)
                 where = f" A backup taken before migrating is at {backup_path}." if backup_path else ""
                 detail = str(exc).rstrip(".")
                 raise MigrationError(
@@ -787,14 +790,14 @@ def _migrate(
             # Fingerprints for versions the database has moved past can never match again, even
             # when a later migration in this run failed (the database is then part-way up).
             try:
-                reached = int(conn.execute("PRAGMA user_version").fetchone()[0])
+                reached = read_schema_version(conn)
                 if reached > start:
                     _drop_stale_fingerprints(backups_root, reached)
             except (OSError, sqlite3.Error):
                 pass  # cleanup only; never hide the migration's own outcome
 
     conn.execute("PRAGMA foreign_keys = ON")
-    current = int(conn.execute("PRAGMA user_version").fetchone()[0])
+    current = read_schema_version(conn)
     if current != SCHEMA_VERSION:
         raise MigrationError(f"Expected schema version {SCHEMA_VERSION}, got {current}")
     return current

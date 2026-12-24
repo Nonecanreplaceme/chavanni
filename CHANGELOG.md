@@ -14,6 +14,8 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - Making and restoring encrypted full backups needs much less memory.
 
 ### Fixed
+- Data made with 0.1.0 or 0.2.0 can be upgraded and its backups restored. Before, Chavanni called it too new.
+- **Command line:** a busy database, a full disk or a read-only folder gives one clear line, and `mcp-token revoke` no longer says "not found" for a token that is still active. `chavanni --version` is new, and `chavanni import --source` lists what it accepts.
 - **Docker:** a second backup folder that is only inside the container is refused instead of shown as "Healthy", a data folder that can't be written is named with the setting to change, and the log shows the address you set up. **Diagnostics** now includes the lines of a separate scheduler.
 - When you are locked out, `chavanni auth create-session` prints a link that signs you in once. Scripts that need the session ID now use `--id`.
 - A PAN column in a mapped CSV or Excel file is no longer suggested as the account number.

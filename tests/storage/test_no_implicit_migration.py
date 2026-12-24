@@ -23,6 +23,7 @@ from chavanni.core.db.connect import SCHEMA_VERSION, connect_ro, run_read_only
 from chavanni.core.db.migrate import MigrationError, inspect_database, migrate
 from chavanni.core.secrets import list_secret_names
 from chavanni.core.settings import list_mcp_tokens
+from tests.conftest import schema_after
 
 
 def _version(db_path: Path) -> int:
@@ -431,7 +432,7 @@ def test_migrate_refuses_newer_or_corrupt_database_without_creating_a_lock(
         migrate(db)
         conn = sqlite3.connect(str(db))
         try:
-            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+            conn.execute(f"PRAGMA user_version = {schema_after(SCHEMA_VERSION)}")
             conn.commit()
         finally:
             conn.close()

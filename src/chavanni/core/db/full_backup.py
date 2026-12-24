@@ -44,6 +44,7 @@ from chavanni.core.db.atomic_restore import (
     validate_db_bytes,
 )
 from chavanni.core.db.backup import BackupError, fsync_dir, integrity_problems, run_backup
+from chavanni.core.db.connect import read_schema_version
 from chavanni.core.db.restore import DatabaseAccessLock, RestoreError
 from chavanni.core.installation import installation_id
 from chavanni.core.permissions import PRIVATE_FILE_MODE
@@ -439,7 +440,7 @@ def _write_full_backup(
         "format": FULL_BACKUP_FORMAT,
         "format_version": FULL_BACKUP_FORMAT_VERSION,
         "created_at": datetime.now(UTC).isoformat(),
-        "schema_version": int(conn.execute("PRAGMA user_version").fetchone()[0]),
+        "schema_version": read_schema_version(conn),
         "includes_master_key": master_key is not None,
         "includes_config": config_bytes is not None,
         "imports": [rel for rel, _path in imports],
