@@ -448,3 +448,71 @@ def test_failed_sync_nps_nav_keeps_3_day_staleness_limit(tmp_path):
         assert nps_alerts[0]["figure_unknown"] is False
     finally:
         conn.close()
+
+
+def _concentration_rule(conn: sqlite3.Connection, max_pct: str, *, enabled: bool = True) -> None:
+    update_alert_rule(
+        conn,
+        "holding_concentration",
+        enabled=enabled,
+        severity="warning",
+        config={"max_pct": max_pct, "scope": "family"},
+    )
+
+
+def test_a_dismissed_alert_returns_only_after_its_problem_cleared(tmp_path):
+    cfg, conn = _setup_db(tmp_path)
+
+    def active() -> list[int]:
+        evaluate_alert_rules(conn, cfg, today=date(2026, 3, 10))
+        return [
+            a["id"]
+            for a in list_alerts(conn)["alerts"]
+            if a["rule_id"] == "holding_concentration" and not a["figure_unknown"]
+        ]
+
+    try:
+        _pan_id, acc_id, inst_id = _seed_basic_equity(conn)
+        _concentration_rule(conn, "60")
+        [alert_id] = active()
+        dismiss_alert(conn, alert_id)
+        assert active() == []
+
+        # Turning the rule off and on, or a missing price, says nothing about the problem.
+        _concentration_rule(conn, "60", enabled=False)
+        assert active() == []
+        _concentration_rule(conn, "60")
+        with write_tx(conn):
+            [price] = conn.execute("SELECT * FROM prices WHERE instrument_id = ?", (inst_id,)).fetchall()
+            conn.execute("DELETE FROM prices")
+        assert active() == []
+        with write_tx(conn):
+            conn.execute(
+                "INSERT INTO prices (instrument_id, as_of, price, source) VALUES (?, ?, ?, ?)",
+                (inst_id, price["as_of"], price["price"], price["source"]),
+            )
+        assert active() == []
+
+        # A second holding brings it to 50%; without that it is 100% again.
+        now = "2026-01-01T00:00:00Z"
+        with write_tx(conn):
+            other = conn.execute(
+                "INSERT INTO instruments (isin, name, kind) VALUES ('INE009A01021', 'Other', 'equity')"
+            ).lastrowid
+            conn.execute(
+                "INSERT INTO prices (instrument_id, as_of, price, source) "
+                "VALUES (?, '2026-03-10', '200', 'nse_bhavcopy')",
+                (other,),
+            )
+            conn.execute(
+                "INSERT INTO ledger_events (source_kind, dedup_key, event_type, trade_date, "
+                "account_id, instrument_id, quantity, price, amount, fees, detail, created_at) "
+                "VALUES ('manual', 'k2', 'BUY', '2024-01-11', ?, ?, '100', '100', '10000', '0', '{}', ?)",
+                (acc_id, other, now),
+            )
+        assert active() == []
+        with write_tx(conn):
+            conn.execute("UPDATE prices SET price = '1' WHERE instrument_id = ?", (other,))
+        assert active() == [alert_id]
+    finally:
+        conn.close()

@@ -277,6 +277,10 @@ class MetaResponse(BaseModel):
         default=0,
         description="Number of active alerts in Inbox -> Alerts.",
     )
+    other_alert_count: int = Field(
+        default=0,
+        description="Active alerts that aren't about an item waiting in To review.",
+    )
     alerts_version: str = Field(
         default="",
         description="Content version of Inbox alerts, deliveries, and webhook config.",
@@ -303,6 +307,10 @@ class DataModeResponse(BaseModel):
     active_alert_count: int = Field(
         default=0,
         description="Number of active alerts in Inbox -> Alerts.",
+    )
+    other_alert_count: int = Field(
+        default=0,
+        description="Active alerts that aren't about an item waiting in To review.",
     )
     alerts_version: str = Field(
         default="",
@@ -4166,6 +4174,7 @@ class AlertsListResponse(BaseModel):
     alerts: list[AlertDto]
     counts: dict[str, int]
     active_alert_count: int
+    other_alert_count: int
     alerts_version: str
     webhook_enabled: bool
     webhook_paused: bool
@@ -4183,6 +4192,7 @@ class AlertRunResponse(BaseModel):
     resolved: int
     enqueued_deliveries: int
     active_alert_count: int
+    other_alert_count: int
     alerts_version: str
 
 

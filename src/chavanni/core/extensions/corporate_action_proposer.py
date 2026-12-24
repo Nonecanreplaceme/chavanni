@@ -18,6 +18,7 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from typing import Any
 
+from chavanni.core.alerts import close_review_item_alert
 from chavanni.core.change_sets import all_ops_already_recorded, change_set_dedup_key
 from chavanni.core.clock import now_utc, today_ist
 from chavanni.core.db.connect import write_tx
@@ -151,18 +152,26 @@ def _drop_replaced_notices(
         return
     now = now_utc().isoformat()
     with write_tx(conn):
-        conn.execute(
+        replaced = conn.execute(
             f"""
             UPDATE review_items
             SET state = 'rejected', error = 'Replaced by a newer item', updated_at = ?, resolved_at = ?
             WHERE state = 'pending' AND producer = ? AND dedup_key IN ({",".join("?" * len(keys))})
+            RETURNING id
             """,
             (now, now, PRODUCER, *keys),
-        )
+        ).fetchall()
+        for item in replaced:
+            close_review_item_alert(conn, int(item["id"]))
 
 
 def _notice_name(notice_kind: str, row: sqlite3.Row) -> str:
-    known = {"split": "Split or consolidation", "bonus": "Bonus", "split_and_bonus": "Split and bonus"}
+    known = {
+        "split": "Split or consolidation",
+        "bonus": "Bonus",
+        "split_and_bonus": "Split and bonus",
+        "other_unparsed": "Corporate action",
+    }
     return known.get(str(row["event_category"])) or notice_kind.replace("_", " ").title()
 
 

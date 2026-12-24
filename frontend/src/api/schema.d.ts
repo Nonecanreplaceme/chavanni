@@ -2916,6 +2916,8 @@ export interface components {
             enqueued_deliveries: number;
             /** Active Alert Count */
             active_alert_count: number;
+            /** Other Alert Count */
+            other_alert_count: number;
             /** Alerts Version */
             alerts_version: string;
         };
@@ -2936,6 +2938,8 @@ export interface components {
             };
             /** Active Alert Count */
             active_alert_count: number;
+            /** Other Alert Count */
+            other_alert_count: number;
             /** Alerts Version */
             alerts_version: string;
             /** Webhook Enabled */
@@ -4595,6 +4599,12 @@ export interface components {
              * @default 0
              */
             active_alert_count: number;
+            /**
+             * Other Alert Count
+             * @description Active alerts that aren't about an item waiting in To review.
+             * @default 0
+             */
+            other_alert_count: number;
             /**
              * Alerts Version
              * @description Content version of Inbox alerts, deliveries, and webhook config.
@@ -6856,6 +6866,12 @@ export interface components {
              * @default 0
              */
             active_alert_count: number;
+            /**
+             * Other Alert Count
+             * @description Active alerts that aren't about an item waiting in To review.
+             * @default 0
+             */
+            other_alert_count: number;
             /**
              * Alerts Version
              * @description Content version of Inbox alerts, deliveries, and webhook config.

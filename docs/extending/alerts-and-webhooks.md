@@ -10,11 +10,13 @@ Open **Inbox → Alerts**. Five fixed typed rules are available. Toggle each on/
 | --- | --- | --- |
 | **112A headroom left** | Unused Section 112A LTCG tax-free headroom is above your threshold | Minimum headroom (INR), optional MM-DD window start/end (for example `03-01` to `03-31`) |
 | **Statement older than limit** | An account's latest statement import age exceeds its staleness limit | Optional max age in days (blank uses the account/statement setting) |
-| **Price feed stale** | A selected market price/NAV feed's data date is older than its limit | Optional max age days; choose `sync-nav`, `sync-bhavcopy`, and/or `sync-benchmark` |
+| **Price feed stale** | A selected market price/NAV feed's data date is older than its limit | Optional max age days. It watches fund NAVs, NSE prices and the Nifty 50; the REST API can limit it with `feeds` |
 | **Holding concentration** | One holding exceeds a percentage of the portfolio | Max % (default 25) and scope (`family` or `per_pan`) |
 | **Corporate action waiting for review** | A corporate-action proposal or notice is waiting in Inbox | None |
 
 Use **Run now** after changing settings, or wait for the scheduled alert evaluation. Active alerts are listed in Inbox; you can dismiss, snooze, or reopen them.
+
+An alert closes by itself when its problem is gone, or when you approve or reject the corporate action it is about. A dismissed alert stays away while the problem lasts. If a check finds the problem gone and a later one finds it again, you get a new alert.
 
 ## Phone webhooks
 
@@ -24,13 +26,14 @@ In the same **Inbox → Alerts** screen, configure one webhook destination. Pres
 - **ntfy** — server URL (default `https://ntfy.sh`), topic, optional access token
 - **Discord** — Discord webhook URL
 - **Slack** — Slack incoming webhook URL
-- **Custom** — any HTTPS endpoint; optional auth header, content type, and body template with the placeholders `{title}`, `{body}`, and `{link}`
+- **Custom** — any HTTPS endpoint; optional auth header, content type, and body template with the placeholders `{title}`, `{body}`, and `{link}`. `{link}` is the page to open, such as `https://chavanni.my-domain.in/tax`. It starts with `CHAVANNI_ORIGIN`, or with the first address you listed in `allowed_origins` that isn't this computer. Without either it is only `/tax`, which a phone can't open
 
 Choose a **minimum severity** so lower-priority alerts stay in Inbox only. Webhook configuration is off by default; save it, then use **Send test** to verify delivery. Credentials are stored as encrypted secrets, and logs redact tokens.
 
 Safety details:
 
 - Outbound requests are restricted by the safe-egress helper. Local/private-network destinations (for example self-hosted ntfy on your LAN or Tailscale) require explicitly enabling the local-address option.
+- **A server on your own network needs HTTPS too.** Plain `http://` is refused. A certificate from a public authority works, such as the one Tailscale or Let's Encrypt gives you. For a certificate from your own authority, save the authority's certificate in PEM format as `webhook-ca.pem` in Chavanni's config folder (`~/.config/chavanni`, or `CHAVANNI_HOST_CONFIG_DIR` with Docker). It is used only for webhooks with the local-address option on. `SSL_CERT_FILE` isn't used.
 - Webhook settings cannot be changed in Sample Data mode, and sample mode sends no network requests.
 - Restoring a backup pauses the webhook until you resume it, preventing old alerts from being delivered against a restored database.
 - Failed deliveries can be retried from the alert; delivery uses bounded retries/backoff.

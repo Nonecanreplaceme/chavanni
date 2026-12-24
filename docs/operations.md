@@ -71,7 +71,7 @@ Every service also sees your IP address and request time. None of these requests
 
 Both are off until you set them up.
 
-- **Phone webhook** (**Inbox → Alerts**): each alert goes to the service you choose: Telegram, ntfy, Discord, Slack, or your own address. **Alerts can contain a person's label, the names of holdings, and rupee amounts**, such as "Bosch Ltd is 35.1% of your portfolio (₹1,09,470 of ₹3,11,622)". Messages with a PAN or a 12-digit PRAN are not sent.
+- **Phone webhook** (**Inbox → Alerts**): each alert goes to the service you choose: Telegram, ntfy, Discord, Slack, or your own address. **Alerts can contain a person's label, the names of holdings, and rupee amounts**, such as "Bosch Ltd is 35.1% of your portfolio (₹1,09,470 of ₹3,11,622)". Messages with a PAN or a 12-digit PRAN are not sent. A custom address also gets a link that contains Chavanni's own address.
 - **Connected apps and AI** (**Settings → Connected apps & AI**): an app with a token that can read gets the names, holdings, amounts, and masked PANs that its token allows. An AI app usually sends them on to its provider.
 
 ### Turning off per-holding lookups

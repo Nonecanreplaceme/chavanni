@@ -460,6 +460,7 @@ def start_mode_config(cfg: Config, port: int) -> Config:
         hostname=LOCAL_START_HOST,
         rp_id=LOCAL_START_HOST,
         allowed_origins=(f"http://{LOCAL_START_HOST}:{port}",),
+        public_origin=None,  # this app answers on this computer only
         cookie_secure=False,
     )
 

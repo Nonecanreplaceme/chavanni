@@ -1,6 +1,7 @@
 import React, { useCallback, useContext, useEffect, useState } from "react";
 import { apiJson } from "../../lib/api";
 import type { components } from "../../api/schema";
+import { formatIst } from "../../lib/istDate";
 import { QualityUiContext } from "../common/QualityBadge";
 import { ResultMessage } from "../common/ResultMessage";
 import { Badge, Button, Callout, Card, Checkbox, Input, NativeSelect, SegmentedControl, Textarea } from "../ui";
@@ -21,7 +22,7 @@ interface InboxAlertsTabProps {
   privacy: boolean;
   sampleMode?: boolean;
   alertsVersion?: string;
-  onAlertsStatus?: (activeCount: number, version: string) => void;
+  onAlertsStatus?: (activeCount: number, otherCount: number, version: string) => void;
 }
 
 const INR_AMOUNT_RE = /₹\s*-?\d[\d,]*(?:\.\d+)?/g;
@@ -58,16 +59,19 @@ function presetLabel(preset: string): string {
   return map[preset] ?? preset;
 }
 
-function formatTimestamp(iso: string | null | undefined): string {
-  if (!iso) return "";
-  try {
-    return new Date(iso).toLocaleString("en-IN", {
-      dateStyle: "medium",
-      timeStyle: "short",
-    });
-  } catch {
-    return iso;
-  }
+/** The saved settings as the form shows them right after loading. */
+function savedWebhookDraft(cfg: WebhookConfigDto) {
+  return {
+    enabled: cfg.enabled,
+    preset: cfg.preset,
+    min_severity: cfg.min_severity,
+    chat_id: cfg.chat_id || "",
+    server_url: cfg.server_url || "https://ntfy.sh",
+    custom_auth_header_name: cfg.custom_auth_header_name || "Authorization",
+    body_template: cfg.body_template || "",
+    content_type: cfg.content_type || "application/json",
+    allow_local_address: cfg.allow_local_address,
+  };
 }
 
 export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
@@ -140,7 +144,7 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
           `/api/alerts?state=${encodeURIComponent(filter)}`
         );
         setData(res);
-        onAlertsStatus?.(res.active_alert_count, res.alerts_version);
+        onAlertsStatus?.(res.active_alert_count, res.other_alert_count, res.alerts_version);
       } catch (e) {
         setError(e instanceof Error ? e.message : "Could not load alerts.");
       } finally {
@@ -167,16 +171,17 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
   }, []);
 
   const hydrateWebhookForm = useCallback((cfg: WebhookConfigDto) => {
+    const saved = savedWebhookDraft(cfg);
     setWebhook(cfg);
-    setWhEnabled(cfg.enabled);
-    setWhPreset(cfg.preset);
-    setWhMinSeverity(cfg.min_severity);
-    setWhChatId(cfg.chat_id || "");
-    setWhServerUrl(cfg.server_url || "https://ntfy.sh");
-    setWhAuthHeaderName(cfg.custom_auth_header_name || "Authorization");
-    setWhBodyTemplate(cfg.body_template || "");
-    setWhContentType(cfg.content_type || "application/json");
-    setWhAllowLocal(cfg.allow_local_address);
+    setWhEnabled(saved.enabled);
+    setWhPreset(saved.preset);
+    setWhMinSeverity(saved.min_severity);
+    setWhChatId(saved.chat_id);
+    setWhServerUrl(saved.server_url);
+    setWhAuthHeaderName(saved.custom_auth_header_name);
+    setWhBodyTemplate(saved.body_template);
+    setWhContentType(saved.content_type);
+    setWhAllowLocal(saved.allow_local_address);
     setWhReconfirm(false);
     setTelegramToken("");
     setClearTelegramToken(false);
@@ -224,7 +229,7 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
     setStatusMessage(null);
     try {
       const res = await apiJson<AlertRunResponse>("/api/alerts/run", { method: "POST" });
-      onAlertsStatus?.(res.active_alert_count, res.alerts_version);
+      onAlertsStatus?.(res.active_alert_count, res.other_alert_count, res.alerts_version);
       setStatusMessage(
         `Checked ${res.evaluated_rules} rules: ${res.created} new, ${res.updated} updated, ${res.resolved} resolved.`
       );
@@ -288,6 +293,33 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
     setRules((prev) => prev.map((r) => (r.rule_id === ruleId ? updater(r) : r)));
   };
 
+  const webhookDraft: ReturnType<typeof savedWebhookDraft> = {
+    enabled: whEnabled,
+    preset: whPreset,
+    min_severity: whMinSeverity,
+    chat_id: whChatId,
+    server_url: whServerUrl,
+    custom_auth_header_name: whAuthHeaderName,
+    body_template: whBodyTemplate,
+    content_type: whContentType,
+    allow_local_address: whAllowLocal,
+  };
+  const webhookSecretsTyped =
+    [telegramToken, ntfyTopic, ntfyToken, discordUrl, slackUrl, customUrl, customAuthHeader].some(Boolean) ||
+    [
+      clearTelegramToken,
+      clearNtfyTopic,
+      clearNtfyToken,
+      clearDiscordUrl,
+      clearSlackUrl,
+      clearCustomUrl,
+      clearCustomAuthHeader,
+    ].some(Boolean);
+  // "Send test" uses the saved settings, so with other values in the form its result would mislead.
+  const webhookUnsaved =
+    webhook !== null &&
+    (webhookSecretsTyped || JSON.stringify(webhookDraft) !== JSON.stringify(savedWebhookDraft(webhook)));
+
   const handleSaveWebhook = async (e: React.FormEvent) => {
     e.preventDefault();
     setWebhookSaving(true);
@@ -299,15 +331,8 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          enabled: whEnabled,
-          preset: whPreset,
-          min_severity: whMinSeverity,
-          chat_id: whChatId,
-          server_url: whServerUrl,
-          custom_auth_header_name: whAuthHeaderName,
+          ...webhookDraft,
           body_template: whPreset === "custom" ? whBodyTemplate || null : null,
-          content_type: whContentType,
-          allow_local_address: whAllowLocal,
           reconfirm_credentials: whReconfirm,
           telegram_bot_token: telegramToken || null,
           clear_telegram_bot_token: clearTelegramToken,
@@ -1072,8 +1097,8 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
                       onCheckedChange={(checked) => setWhAllowLocal(checked)}
                     />
                     <span>
-                      Allow local or private network address (e.g. self-hosted ntfy over LAN/Tailscale
-                      HTTPS)
+                      Allow a server on your own network or Tailscale. It needs https:// and a
+                      certificate that Chavanni trusts.
                     </span>
                   </label>
                 )}
@@ -1107,12 +1132,15 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
                   {webhookSaving ? "Saving…" : "Save webhook"}
                 </Button>
                 <Button
-                  disabled={webhookTesting}
+                  disabled={webhookTesting || webhookUnsaved}
                   onClick={() => void handleTestWebhook()}
                 >
                   {webhookTesting ? "Sending…" : "Send test"}
                 </Button>
-                {testResult && (
+                {webhookUnsaved && !webhookSaving && (
+                  <span className="text-sm text-ink-muted">Save your changes to send a test.</span>
+                )}
+                {testResult && !webhookUnsaved && (
                   <span
                     className={`text-sm font-medium ${
                       testResult.delivered
@@ -1165,7 +1193,7 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
                         {alert.source === "builtin:alert_rules" ? "Built-in rule" : alert.source}
                       </span>
                       <span className="text-xs text-ink-muted">
-                        · {formatTimestamp(alert.updated_at)}
+                        · {formatIst(alert.updated_at)}
                       </span>
                     </div>
                     <h3 className="text-md font-semibold">
@@ -1227,7 +1255,7 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
 
                 {alert.state === "snoozed" && alert.snoozed_until && (
                   <div className="text-xs text-ink-muted">
-                    Snoozed until {formatTimestamp(alert.snoozed_until)}
+                    Snoozed until {formatIst(alert.snoozed_until)}
                   </div>
                 )}
 

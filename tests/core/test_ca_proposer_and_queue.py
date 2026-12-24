@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from chavanni.core.alert_rules import evaluate_alert_rules
+from chavanni.core.alerts import alerts_status, list_alerts
 from chavanni.core.change_sets import ChangeSetValidationError, canonical_ops_fingerprint
 from chavanni.core.config import Config
 from chavanni.core.db.connect import connect_rw, write_tx
@@ -593,18 +595,46 @@ def test_an_action_with_only_a_record_date_asks_for_details(tmp_path: Path) -> N
 def test_a_file_with_the_ex_date_wins_whichever_is_read_first(
     tmp_path: Path, newest_first: bool, ex_day: int
 ) -> None:
-    _cfg, conn = _setup(tmp_path)
+    cfg, conn = _setup(tmp_path)
     try:
         _add_holding(conn, isin="INE997Y01027", symbol="MITTAL")
         files = [(date(2026, 12, 11), ""), (date(2026, 12, 14), f"{ex_day}/12/2026")]
         for trade_date, ex_date in reversed(files) if newest_first else files:
             _ingest_consolidation(conn, trade_date=trade_date, ex_date=ex_date)
             run_corporate_action_proposer(conn, as_of=date(2026, 12, 15))
-        # The proposal takes the place of the "needs details" notice.
+            if len(list_review_items(conn)["items"]) == 1:
+                evaluate_alert_rules(conn, cfg, today=date(2026, 12, 15))
+        # The proposal takes the place of the "needs details" notice, whose alert closes with it.
         [item] = list_review_items(conn, state="pending")["items"]
+        about = [a for a in list_alerts(conn)["alerts"] if a["rule_id"] == "corporate_action_review"]
+        assert all(a["dedup_key"].endswith(f":{item['id']}") for a in about)
         [op] = get_review_item(conn, item["id"])["options"][0]["operations"]
         assert (op["action_kind"], op["ratio_num"], op["ratio_den"]) == ("SPLIT", "1", "10")
         assert op["ex_date"] == f"2026-12-{ex_day}"
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+def test_the_alert_about_an_item_closes_with_it_and_is_counted_once(tmp_path: Path, decision: str) -> None:
+    cfg, conn = _setup(tmp_path)
+    try:
+        _add_holding(conn, isin="INE111A01011", symbol="ALPHA")
+        _insert_feed(
+            conn, symbol="ALPHA", isin="INE111A01011", raw_purpose="BONUS 1:1", event_category="bonus"
+        )
+        day = date(2026, 12, 23)
+        run_corporate_action_proposer(conn, as_of=day)
+        evaluate_alert_rules(conn, cfg, today=day)
+        active, not_about_items, _version = alerts_status(conn)
+        assert active == not_about_items + 1
+        [item] = list_review_items(conn, state="pending")["items"]
+        if decision == "approve":
+            revision = preview_review_item(conn, cfg, item["id"], as_of=day)["preview_revision"]
+            approve_review_item(conn, cfg, item["id"], preview_revision=revision, as_of=day)
+        else:
+            reject_review_item(conn, item["id"])
+        assert alerts_status(conn)[:2] == (not_about_items, not_about_items)
     finally:
         conn.close()
 

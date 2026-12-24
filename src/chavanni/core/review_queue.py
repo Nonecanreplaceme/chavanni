@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+from chavanni.core.alerts import close_review_item_alert
 from chavanni.core.change_sets import (
     CORPORATE_ACTION_OP_KINDS,
     INTERNAL_CORPORATE_ACTION_OP_KINDS,
@@ -1115,6 +1116,7 @@ def resolve_pending_notices_for_action(
             """,
             (f"Resolved: {kind_upper.lower()} recorded in ledger", now, now, rid),
         )
+        close_review_item_alert(conn, rid)
         resolved += 1
     return resolved
 
@@ -2432,6 +2434,7 @@ def approve_review_item(
                 item_id,
             ),
         )
+        close_review_item_alert(conn, item_id)
         dropped = drop_inbox_file(conn, item_id)
 
     if dropped:
@@ -2463,6 +2466,7 @@ def reject_review_item(
             """,
             (safe_reason, now, now, item_id),
         )
+        close_review_item_alert(conn, item_id)
         dropped = drop_inbox_file(conn, item_id)
 
     if dropped:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -20,6 +21,7 @@ from chavanni.core.alerts import (
     dismiss_alert,
     get_webhook_config_dto,
     ingest_alerts,
+    list_alerts,
     render_custom_template,
     resume_webhook,
     save_webhook_config,
@@ -215,6 +217,99 @@ def test_webhook_presets_destination_binding_and_ntfy_unicode_title(tmp_path, mo
         assert title_hdr.startswith("=?utf-8?b?")
         send_test_webhook(conn, cfg)
         assert captured["headers"]["Title"] == "Chavanni test alert"
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("own_network", [True, False])
+def test_custom_webhook_gets_a_link_a_phone_can_open_and_the_owners_authority(
+    tmp_path, monkeypatch, own_network
+):
+    cfg, conn = _make_cfg(tmp_path)
+    own_address = "https://nas.tailb1234c.test"  # looks like a PAN - privacy-scan: allow
+    cfg = replace(cfg, public_origin=own_address)
+    ca_file = cfg.config_dir / "webhook-ca.pem"
+    ca_file.write_text("made up")
+    sent = []
+
+    def fake_safe_request(_method, _url, *, headers=None, content=None, policy=None):
+        sent.append((json.loads(content), policy))
+        return SafeHttpResponse(status_code=200, headers={}, body=b"ok")
+
+    monkeypatch.setattr("chavanni.core.alerts.safe_request", fake_safe_request)
+    try:
+        save_webhook_config(
+            conn,
+            cfg,
+            {
+                "enabled": True,
+                "preset": "custom",
+                "min_severity": "info",
+                "custom_url": "https://hook.example.test/x",
+                "body_template": '{"open": "{link}"}',
+                "allow_local_address": own_network,
+            },
+        )
+        send_test_webhook(conn, cfg)
+        alert = AlertInput(
+            source=BUILTIN_SOURCE,
+            dedup_key="k",
+            rule_id="ltcg_112a_headroom",
+            severity="action",
+            title="Headroom left",
+            body="Open Tax.",
+            link="/tax",
+        )
+        ingest_alerts(conn, cfg, [alert])
+        assert deliver_due_alerts(cfg)["delivered"] == 1
+    finally:
+        conn.close()
+    assert [body["open"] for body, _ in sent] == [
+        f"{own_address}/inbox?tab=alerts",
+        f"{own_address}/tax",
+    ]
+    # Services on the internet are checked against the public authorities only.
+    assert {policy.extra_ca_file for _, policy in sent} == {ca_file if own_network else None}
+
+
+@pytest.mark.parametrize(
+    ("origin", "public"),
+    [
+        ("https://money.my-home.test:8443/", "https://money.my-home.test:8443"),
+        ("https://name:secret@money.my-home.test/?x=1", "https://money.my-home.test"),
+        ("http://localhost:8765", None),
+        ("https://chavanni.home.example.com", None),  # the placeholder in docker-compose.yml
+    ],
+)
+def test_the_public_address_is_one_that_other_devices_can_open(tmp_path, monkeypatch, origin, public):
+    monkeypatch.setenv("CHAVANNI_ORIGIN", origin)
+    assert Config.load(data_dir=tmp_path, config_dir=tmp_path).public_origin == public
+
+
+def test_dismissing_an_unknown_figure_does_not_hide_the_known_one(tmp_path):
+    cfg, conn = _make_cfg(tmp_path)
+
+    def ingest(*, unknown: bool) -> list[dict]:
+        item = AlertInput(
+            source=BUILTIN_SOURCE,
+            dedup_key="headroom",
+            rule_id="ltcg_112a_headroom",
+            severity="info",
+            title="112A headroom",
+            body="Open Tax.",
+            link="/tax",
+            figure_unknown=unknown,
+        )
+        ingest_alerts(conn, cfg, [item])
+        return list_alerts(conn)["alerts"]
+
+    try:
+        [alert] = ingest(unknown=True)
+        dismiss_alert(conn, alert["id"])
+        assert ingest(unknown=True) == []
+        assert len(ingest(unknown=False)) == 1
+        dismiss_alert(conn, alert["id"])
+        assert ingest(unknown=False) == []
     finally:
         conn.close()
 
