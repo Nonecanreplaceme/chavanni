@@ -135,6 +135,13 @@ _DESCRIPTION_TAIL_RE = re.compile(r"\ban\s+open[\s-]*ended\b.*$")
 # another shape and stays, because it says which series the fund is. The name must start with a
 # letter, so "FMP95-12M" stays too.
 _HOUSE_CODE_RE = re.compile(r"^\s*([a-z]{2,4}\d{2,3})\s*-\s*(?=[a-z])", re.IGNORECASE)
+# IDCW written out in full, with the payout words before it: "Half Yearly - Income Distribution cum
+# capital withdrawal", "Payout & Re-investment of Income Distribution cum ...". It names an option of
+# the fund, not the fund. Read after punctuation is gone and "&" is "and".
+_SPELLED_IDCW_RE = re.compile(
+    r"\b(?:(?:half yearly|fortnightly|standard|payout|re ?investment|and|of) )*"
+    r"income distribution cum capital withdrawal\b"
+)
 
 
 def _scheme_words(name: str, amc: str | None = None) -> list[str]:
@@ -150,6 +157,7 @@ def _scheme_words(name: str, amc: str | None = None) -> list[str]:
     txt = txt.replace("&", " and ")
     txt = re.sub(r"[^a-z0-9]+", " ", txt)
     txt = " ".join(txt.split())
+    txt = _SPELLED_IDCW_RE.sub("idcw", txt)
     for src, dst in _COMPOUND_REPLACEMENTS:
         txt = re.sub(rf"\b{re.escape(src)}\b", dst, txt)
     return txt.split()
