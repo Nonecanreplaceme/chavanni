@@ -262,7 +262,7 @@ export const InboxReviewTab: React.FC<{
   /** Say why an action failed. A refusal can mean that the item has changed, so reload the list. */
   const actionFailed = async (err: unknown, fallback: string) => {
     setError(err instanceof Error ? err.message : fallback);
-    if (err instanceof ApiError && (err.status === 409 || err.status === 404)) await loadList();
+    if (err instanceof ApiError && err.status === 409) await loadList();
   };
 
   // On a phone the detail is below the whole list, so go to it after a tap on an item.

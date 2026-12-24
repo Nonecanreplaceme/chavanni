@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -2620,17 +2621,28 @@ def _undo_transaction_change_set(
             released_by_file.setdefault(int(orig_row["import_file_id"]), set()).add(orig_id)
 
     # Restore same-day ordering on affected (instrument_id, trade_date) groups. A row's place is the
-    # id it first had: an earlier undo may have copied it to a new id since.
-    def _first_id(r: sqlite3.Row) -> int:
+    # id it had when this batch was approved: undoing a later batch may have copied it since.
+    first_batch_id = min(
+        *(int(rec["new_id"]) for rec in edited), *(int(rec["rev_id"]) for rec in deleted), sys.maxsize
+    )
+
+    def _id_at_approval(r: sqlite3.Row, *, custom: bool) -> int:
         rid = int(r["id"])
-        if r["origin"] is None:
-            return restored_orig_for_new_id.get(rid, rid)
-        return int(
-            conn.execute(
-                "SELECT MIN(id) FROM ledger_events WHERE origin = ? AND event_type != 'REVERSAL'",
-                (r["origin"],),
-            ).fetchone()[0]
-        )
+        if rid in restored_orig_for_new_id:
+            return restored_orig_for_new_id[rid]
+        if rid < first_batch_id:
+            return rid
+        if r["origin"] is None and not custom:
+            raise ChangeSetUndoBlockedError(
+                f"The place of transaction #{rid} among the others of {r['trade_date']} isn't "
+                "known any more, so this batch cannot be undone safely."
+            )
+        then = conn.execute(
+            "SELECT MAX(id) FROM ledger_events "
+            "WHERE origin = ? AND event_type != 'REVERSAL' AND id < ?",
+            (r["origin"], first_batch_id),
+        ).fetchone()[0]
+        return rid if then is None else int(then)
 
     for inst_id, tdate in sorted(affected_days):
         active_day_rows = conn.execute(
@@ -2648,10 +2660,10 @@ def _undo_transaction_change_set(
         ).fetchall()
         is_custom = _is_custom_inst(inst_id)
 
-        first_ids = {int(r["id"]): _first_id(r) for r in active_day_rows}
+        places = {int(r["id"]): _id_at_approval(r, custom=is_custom) for r in active_day_rows}
 
         def _custom_sort_key(
-            r: sqlite3.Row, *, places: Mapping[int, int] = first_ids
+            r: sqlite3.Row, *, places: Mapping[int, int] = places
         ) -> tuple[int, int]:
             place = places[int(r["id"])]
             raw_order = _detail_dict(r["detail"]).get(CUSTOM_VALUE_ORDER_KEY)
@@ -2668,10 +2680,10 @@ def _undo_transaction_change_set(
             # Only the restored rows move; the others keep the order they have now.
             restored = [r for r in active_day_rows if int(r["id"]) in restored_orig_for_new_id]
             desired = [r for r in active_day_rows if int(r["id"]) not in restored_orig_for_new_id]
-            for r in sorted(restored, key=lambda r: first_ids[int(r["id"])]):
-                place = first_ids[int(r["id"])]
+            for r in sorted(restored, key=lambda r: places[int(r["id"])]):
+                place = places[int(r["id"])]
                 at = next(
-                    (i for i, d in enumerate(desired) if first_ids[int(d["id"])] > place),
+                    (i for i, d in enumerate(desired) if places[int(d["id"])] > place),
                     len(desired),
                 )
                 desired.insert(at, r)
@@ -2693,7 +2705,7 @@ def _undo_transaction_change_set(
                 )
                 re_detail = _detail_dict(r["detail"])
                 if is_custom:
-                    re_detail.setdefault(CUSTOM_VALUE_ORDER_KEY, first_ids[int(r["id"])])
+                    re_detail.setdefault(CUSTOM_VALUE_ORDER_KEY, places[int(r["id"])])
                 _insert_row_copy(
                     conn,
                     r,
