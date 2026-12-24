@@ -305,10 +305,6 @@ def _own_copies(folder: Path, install_id: str, *patterns: re.Pattern[str]) -> li
     return found
 
 
-def has_plain_copies(folder: Path, config: Config) -> bool:
-    return bool(_own_copies(folder, installation_id(config), SECOND_DAILY_RE, SECOND_MONTHLY_RE))
-
-
 def _readable_files(folder: Path) -> list[Path]:
     """Every file named like an unencrypted copy, finished or not, whoever wrote it."""
     patterns = (SECOND_DAILY_RE, SECOND_MONTHLY_RE, _PLAIN_TEMP_RE)
@@ -319,6 +315,14 @@ def _readable_files(folder: Path) -> list[Path]:
         for path in sorted((folder / kind).iterdir())
         if any(p.match(path.name) for p in patterns) and path.is_file() and not path.is_symlink()
     ]
+
+
+def has_plain_copies(folder: Path) -> bool:
+    """Whether to warn about readable files, including ones Chavanni would not delete itself."""
+    try:
+        return bool(_readable_files(folder))
+    except OSError:
+        return False
 
 
 def delete_plain_copies(conn: sqlite3.Connection, config: Config) -> tuple[int, int]:

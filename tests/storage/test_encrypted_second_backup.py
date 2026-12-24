@@ -366,6 +366,11 @@ def test_deleting_readable_copies_needs_a_good_encrypted_one_and_spares_other_fi
         "daily/chavanni-2020-01-01.db",
         changed.relative_to(folder).as_posix(),
     }
+    # Still a warning when no copy with metadata is left: the other file is readable all the same.
+    changed.unlink()
+    assert home.status()["plain_copies"] is True
+    foreign.unlink()
+    assert home.status()["plain_copies"] is False
     # Backups on this computer are not part of this.
     assert list((home.cfg.backups_dir / "daily").glob("*.db"))
 

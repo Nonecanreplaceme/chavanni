@@ -813,7 +813,7 @@ def second_backup_status(
 
     out["available"] = True
     out["encryption_error"] = encryption.problem
-    out["plain_copies"] = has_plain_copies(folder, cfg)
+    out["plain_copies"] = has_plain_copies(folder)
     try:
         out["same_device"] = folder.stat().st_dev == cfg.data_dir.stat().st_dev
     except OSError:

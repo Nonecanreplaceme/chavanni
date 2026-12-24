@@ -8,8 +8,9 @@ the header, chunk number and final marker. Nothing plaintext is written to disk 
 file, and a new backup is read back through the same checks the restore uses before it is reported
 as written.
 
-Both directions are streamed. The scheduler makes these files on small machines too, so memory use
-follows the size of the database, not the size of every saved statement together.
+Making a file and reading it back are streamed. The scheduler does this on small machines too, so
+memory use follows the size of the database, not the size of every saved statement together. A
+restore decrypts in chunks but holds the statements in memory until they are put in place.
 """
 
 from __future__ import annotations
