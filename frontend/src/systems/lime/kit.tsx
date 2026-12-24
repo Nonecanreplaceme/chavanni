@@ -92,7 +92,7 @@ export const kit = createKit({
     Tooltip, TooltipTrigger, TooltipContent,
     Popover, PopoverTrigger, PopoverContent, PopoverTitle,
     Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
-    DialogBody: (p: object) => <div className="min-w-0" {...p} />,
+    DialogBody: (p: object) => <div className="flex min-w-0 flex-col gap-4" {...p} />,
     ConfirmRoot: AlertDialog, ConfirmContent: AlertDialogContent,
     DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
   },

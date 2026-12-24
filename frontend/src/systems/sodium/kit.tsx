@@ -43,7 +43,10 @@ export const kit = createKit({
     Tabs, TabsList, TabsTrigger, TabsContent,
     Tooltip, TooltipTrigger, TooltipContent,
     Popover, PopoverTrigger, PopoverContent, PopoverTitle,
-    Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogBody, DialogFooter,
+    Dialog, DialogContent, DialogHeader, DialogDescription,
+    // Sodium cuts a long title short; ours are questions, so they wrap.
+    DialogTitle: (props: object) => <DialogTitle className="py-2 text-clip" {...props} />,
+    DialogBody, DialogFooter,
     ConfirmRoot: (props: object) => <Dialog role="alertdialog" {...props} />,
     ConfirmContent: (props: object) => <DialogContent size="sm" {...props} />,
     DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,

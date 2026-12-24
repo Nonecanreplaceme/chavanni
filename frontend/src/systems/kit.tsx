@@ -359,9 +359,14 @@ export function createKit(o: KitOptions): Kit {
         <P.DialogContent className={className}>
           <P.DialogHeader>
             <P.DialogTitle>{title}</P.DialogTitle>
-            {description && <P.DialogDescription>{description}</P.DialogDescription>}
           </P.DialogHeader>
-          {children && <P.DialogBody>{children}</P.DialogBody>}
+          {/* Only the body scrolls, and Sodium's header is a single line, so the words go here. */}
+          {(description || children) && (
+            <P.DialogBody>
+              {description && <P.DialogDescription>{description}</P.DialogDescription>}
+              {children}
+            </P.DialogBody>
+          )}
           {footer && <P.DialogFooter>{footer}</P.DialogFooter>}
         </P.DialogContent>
       </P.Dialog>
@@ -374,10 +379,13 @@ export function createKit(o: KitOptions): Kit {
         <P.ConfirmContent>
           <P.DialogHeader>
             <P.DialogTitle>{title}</P.DialogTitle>
+          </P.DialogHeader>
+          <P.DialogBody>
             <P.DialogDescription render={<div className="space-y-2" />}>{description}</P.DialogDescription>
             {error && <Callout tone="error">{error}</Callout>}
-          </P.DialogHeader>
-          <P.DialogFooter>
+          </P.DialogBody>
+          {/* Some systems press the main button on Enter. These steps are hard to undo, so Enter cancels. */}
+          <P.DialogFooter data-default-action="dismiss">
             <Button size="sm" data-dialog-action="dismiss" disabled={busy} onClick={() => onOpenChange(false)}>
               {cancelLabel}
             </Button>
