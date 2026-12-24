@@ -1031,6 +1031,18 @@ def test_quitting_while_starting_stops_at_once_and_leaves_no_record(
     assert read_runtime_record(cfg) is None
 
 
+def test_quitting_as_the_heartbeat_starts_is_not_an_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    class Interrupted(threading.Thread):
+        def start(self) -> None:
+            raise SystemExit(0)  # what the SIGTERM handler does
+
+    monkeypatch.setattr(threading, "Thread", Interrupted)
+    heartbeat = RuntimeHeartbeat(_cfg(tmp_path), None)  # type: ignore[arg-type]
+    with pytest.raises(SystemExit):
+        heartbeat.start()
+    heartbeat.stop()
+
+
 def test_a_server_told_to_stop_while_starting_opens_no_page(monkeypatch: pytest.MonkeyPatch) -> None:
     async def started(self: Any, sockets: Any = None) -> None:
         self.started = True

@@ -381,7 +381,10 @@ class RuntimeHeartbeat:
         self._stop_event.set()
         t = self._thread
         if t is not None:
-            t.join(timeout=timeout)
+            # Quitting can interrupt start() before the thread runs. It then ends by itself, because
+            # the stop event is already set.
+            with contextlib.suppress(RuntimeError):
+                t.join(timeout=timeout)
             self._thread = None
 
 
