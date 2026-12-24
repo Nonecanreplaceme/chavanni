@@ -287,7 +287,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 type="button"
                 title={
                   badge && badge.count > 0
-                    ? `${item.label} — ${badge.label ?? `${badge.count} item${badge.count === 1 ? "" : "s"} need attention`}`
+                    ? `${item.label} — ${badge.label ?? `${badge.count} ${badge.count === 1 ? "item needs" : "items need"} attention`}`
                     : item.label
                 }
                 onClick={() => onSelectTab(item.id)}
@@ -335,7 +335,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                       {badge.count > 99 ? "99+" : badge.count}
                     </span>
                     <span className="sr-only">
-                      {" "}{badge.label ?? `item${badge.count === 1 ? "" : "s"} need attention`}
+                      {" "}{badge.label ?? `${badge.count === 1 ? "item needs" : "items need"} attention`}
                     </span>
                   </>
                 )}
@@ -558,7 +558,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               type="button"
               title={
                 badge && badge.count > 0
-                  ? `${item.label} — ${badge.label ?? `${badge.count} item${badge.count === 1 ? "" : "s"} need attention`}`
+                  ? `${item.label} — ${badge.label ?? `${badge.count} ${badge.count === 1 ? "item needs" : "items need"} attention`}`
                   : item.label
               }
               onClick={() => {
@@ -585,7 +585,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                     {badge.count > 99 ? "99+" : badge.count}
                   </span>
                   <span className="sr-only">
-                    {" "}{badge.label ?? `item${badge.count === 1 ? "" : "s"} need attention`}
+                    {" "}{badge.label ?? `${badge.count === 1 ? "item needs" : "items need"} attention`}
                   </span>
                 </>
               )}

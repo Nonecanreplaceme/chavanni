@@ -19,7 +19,7 @@ from fastapi import (
 
 from chavanni.core.account_labels import account_label as format_account_label
 from chavanni.core.analytics.data_health import backup_state_stamp, build_data_health
-from chavanni.core.analytics.overview import compute_overview
+from chavanni.core.analytics.overview import compute_overview, freshness_chips
 from chavanni.core.analytics.returns import (
     portfolio_totals,
     returns_left_out,
@@ -120,6 +120,7 @@ from chavanni.core.ledger.save_keys import (
 )
 from chavanni.core.log_redaction import redact_text
 from chavanni.core.secrets import mask_pran
+from chavanni.core.settings import effective_staleness_days
 from chavanni.core.sgb import (
     clean_sgb_exchange_prices,
     tranche_for_isin,
@@ -150,6 +151,7 @@ from chavanni.web.presenters import (
     _units_text,
     _unmatched_sale_dto,
     _validate_note_key,
+    freshness_chip_dtos,
     overview_response,
 )
 from chavanni.web.routes.common import (
@@ -534,10 +536,8 @@ def get_data_health(
         )
 
     key = key_fn()
-    payload = ledger_cache.derived(
-        ledger,
-        key,
-        lambda: build_data_health(
+    def build() -> dict[str, object]:
+        health = build_data_health(
             ledger,
             conn,
             cfg,
@@ -548,7 +548,20 @@ def get_data_health(
             today=today,
             replay=ledger_cache.replay(ledger),
             include_token_warnings=True,
-        ),
+        )
+        # Added here and not in the shared payload: a connected app limited to one person must not
+        # learn when the rest of the family last imported.
+        health["freshness_chips"] = freshness_chip_dtos(
+            freshness_chips(
+                ledger, conn, today=today, staleness=effective_staleness_days(conn, cfg)
+            )
+        )
+        return health
+
+    payload = ledger_cache.derived(
+        ledger,
+        key,
+        build,
         key_check=key_fn,
     )
     return DataHealthResponse(**payload)
@@ -2312,7 +2325,10 @@ def search_instruments(
         }
     )
     alias_sql = ""
-    params: list[object] = [like, like, like, like]
+    # Every word must be in the name, in any order: "kotak bank" is Kotak Mahindra Bank.
+    words = [f"%{word}%" for word in q.split()] or ["%%"]
+    name_sql = " AND ".join("i.name LIKE ?" for _ in words)
+    params: list[object] = [*words, like, like, like]
     if alias_ids:
         alias_sql = " OR i.id IN (" + ",".join("?" for _ in alias_ids) + ")"
         params.extend(alias_ids)
@@ -2344,7 +2360,7 @@ def search_instruments(
               WHERE l.old_instrument_id = i.id AND l.undone_at IS NULL
           )
           AND (
-              ? = '%%' OR i.name LIKE ? OR i.isin LIKE ? OR i.ticker LIKE ? OR i.amfi_code LIKE ?
+              ? = '%%' OR ({name_sql}) OR i.isin LIKE ? OR i.ticker LIKE ? OR i.amfi_code LIKE ?
               {alias_sql}
           )
           {kind_sql}

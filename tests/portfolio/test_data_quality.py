@@ -563,6 +563,20 @@ def test_units_mismatch_reason_for_reconcile_row_and_holding(tmp_path: Path) -> 
 # --------------------------------------------------------------------------------------
 
 
+def test_a_total_over_several_holdings_never_links_to_one_holdings_form() -> None:
+    def cost_link(*instrument_ids: int | None) -> str | None:
+        parts = [
+            r
+            for i in instrument_ids
+            for r in build_quality([make_reason(COST_UNKNOWN)], instrument_id=i).reasons
+        ]
+        return build_quality(parts).link_path
+
+    assert cost_link(42, 42) == "/holdings?instrument=42&fix=cost"
+    assert cost_link(42, 43) == "/health"
+    assert cost_link(42, None) == "/health"
+
+
 def test_quality_links_never_contain_a_pan() -> None:
     raw = "QQQQQ1111Q"
     q = build_quality(
@@ -574,7 +588,7 @@ def test_quality_links_never_contain_a_pan() -> None:
     text = json.dumps(payload)
     assert raw not in text
     assert "QQQQQ" not in text
-    assert payload["link_path"] == "/holdings"
+    assert payload["link_path"] == "/holdings?instrument=42&fix=cost"
     q2 = build_quality(
         [make_reason(PRICE_MISSING)],
         pan_id="p123456789012",

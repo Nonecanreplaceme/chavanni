@@ -849,7 +849,8 @@ def test_fix_links_only_where_the_app_can_fix_and_split_gets_no_2018_reason(tmp_
         assert "fmv_2018_missing" not in _reason_codes(hs["SPL"]["quality"])
         assert "holding_period_unverified" in _reason_codes(hs["SPL"]["quality"])
         cost = _reason(hs["UK"]["quality"], "cost_unknown")
-        assert cost["link_path"] == "/holdings"
+        uk = hs["UK"]["instrument_id"]
+        assert cost["link_path"] == f"/holdings?instrument={uk}&fix=cost"
         assert cost["link_label"]
         # Tax row / tax total have the model's sentences for what to do.
         rows = client.get(f"/api/gains?fy={FY}&pan_id={_pid(conn)}").json()
@@ -1338,8 +1339,8 @@ def test_returns_say_when_a_value_entered_by_hand_is_not_near_the_dates(
         got = client.get(f"/api/overview?period={period}").json()
     for quality, codes in ((got["twr_quality"], twr), (got["xirr_quality"], xirr)):
         assert (quality["state"], sorted(_reason_codes(quality))) == ("estimated" if codes else "exact", codes)
-        # A price sync can't fill in a flat's value, so there is no link to it.
-        assert quality["link_path"] is None
+        # A price sync can't fill in a flat's value, so the link must not lead there.
+        assert "/inbox" not in (quality["link_path"] or "")
     conn.close()
 
 

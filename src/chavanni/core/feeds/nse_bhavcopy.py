@@ -16,9 +16,11 @@ import httpx
 
 from chavanni.core.clock import today_ist
 from chavanni.core.db.connect import write_tx
-from chavanni.core.ledger.isin_history import instrument_group_ids, isin_map
-from chavanni.core.ledger.models import is_etf_instrument
+from chavanni.core.ingest.instrument_names import fuller_name
+from chavanni.core.ledger.isin_history import clean_isin, instrument_group_ids, isin_map
+from chavanni.core.ledger.models import effective_instrument_kind, is_etf_instrument
 from chavanni.core.ledger.scope import instruments_that_matter
+from chavanni.core.tax.fund_class import automatic_class
 
 NSE_BHAVCOPY_URL = (
     "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{ymd}_F_0000.csv.zip"
@@ -49,6 +51,8 @@ class BhavcopyRow:
     isin: str
     close_price: Decimal
     prev_close: Decimal | None
+    # The company's name, cut to 25 characters by NSE.
+    company: str = ""
 
 
 def parse_bhavcopy_csv(
@@ -95,6 +99,7 @@ def parse_bhavcopy_csv(
                 isin=isin,
                 close_price=cls,
                 prev_close=prv,
+                company=" ".join(str(raw.get("FinInstrmNm") or "").split()),
             )
         )
     return out
@@ -438,6 +443,37 @@ def _normalize_ticker(value: str | None) -> str:
     return text
 
 
+def _company_name(inst_row: sqlite3.Row, r: BhavcopyRow) -> str | None:
+    """The company name for a share stored under its ticker, as a Zerodha tradebook does.
+
+    None when the stored name is a real one, or when the new name would change how the share or
+    ETF is classified and so taxed.
+    """
+    if clean_isin(inst_row["isin"]) != r.isin:
+        return None  # The file lists an old ISIN of this share.
+    name = fuller_name(
+        inst_row["kind"], inst_row["name"], r.company, (inst_row["ticker"], r.symbol, r.isin)
+    )
+    if name is None or inst_row["kind"] == "sgb":
+        return None
+
+    def classified(as_name: str) -> tuple[object, ...]:
+        fields = {
+            "isin": inst_row["isin"],
+            "ticker": inst_row["ticker"] or r.symbol,
+            "name": as_name,
+            "category": inst_row["category"],
+            "sub_category": inst_row["sub_category"],
+        }
+        kind = effective_instrument_kind(
+            kind=inst_row["kind"], metadata=json.loads(inst_row["metadata"] or "{}"), **fields
+        )
+        found = automatic_class(kind=kind, **fields)
+        return kind, found.before, found.from_fy2025, found.before_source, found.from_fy2025_source
+
+    return name if classified(name) == classified(str(inst_row["name"] or "")) else None
+
+
 def _upsert_latest(conn: sqlite3.Connection, rows: list[BhavcopyRow]) -> int:
     existing_by_isin: dict[str, sqlite3.Row] = isin_map(conn)
 
@@ -551,7 +587,7 @@ def _upsert_latest(conn: sqlite3.Connection, rows: list[BhavcopyRow]) -> int:
                     ON CONFLICT(isin) DO UPDATE SET
                         ticker = COALESCE(instruments.ticker, excluded.ticker)
                     """,
-                    (kind, r.isin, r.symbol, r.symbol),
+                    (kind, r.isin, r.symbol, r.company or r.symbol),
                 )
                 inst_id = int(cur.lastrowid) if cur.lastrowid else int(
                     isin_map(conn)[r.isin]["id"]
@@ -571,6 +607,9 @@ def _upsert_latest(conn: sqlite3.Connection, rows: list[BhavcopyRow]) -> int:
                     "UPDATE instruments SET ticker = COALESCE(ticker, ?) WHERE id = ?",
                     (r.symbol, inst_id),
                 )
+                name = _company_name(inst_row, r)
+                if name is not None:
+                    conn.execute("UPDATE instruments SET name = ? WHERE id = ?", (name, inst_id))
 
             if inst_id in matter:
                 _upsert_price(conn, inst_id, r)

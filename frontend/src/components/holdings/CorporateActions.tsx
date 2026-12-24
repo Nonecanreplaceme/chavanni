@@ -22,7 +22,7 @@ import {
 import { formatDayMonth, formatIstDate, todayIst } from "../../lib/istDate";
 import { makeSaveKey } from "../../lib/saveKey";
 import { Money } from "../money/Money";
-import { Button, Callout, Checkbox, Field, IconButton, Input, NativeSelect } from "../ui";
+import { Button, Callout, Checkbox, Field, IconButton, Input, NativeSelect, Spinner } from "../ui";
 
 type CorporateActionDto = components["schemas"]["CorporateActionDto"];
 type PreviewResponse = components["schemas"]["CorporateActionPreviewResponse"];
@@ -518,11 +518,10 @@ const ActionForm: React.FC<FormProps> = ({
             )}
           </div>
           {form.kind === "MERGER" && (
-            <Checkbox
-              checked
-              onCheckedChange={() => {}}
-              label="Paid only in shares. Cash or other consideration is refused."
-            />
+            <p className="text-sm text-ink-muted leading-snug">
+              Use this only if you were paid fully in shares. Chavanni can&apos;t record a merger that
+              also paid cash.
+            </p>
           )}
         </fieldset>
       )}
@@ -771,6 +770,20 @@ export const CorporateActions: React.FC<CorporateActionsProps> = ({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [version, setVersion] = useState(0);
+  // A saved change is in `actions` only after every figure is worked out again, which takes
+  // seconds with a large ledger.
+  const [updating, setUpdating] = useState(false);
+  useEffect(() => setUpdating(false), [actions]);
+  const showChange = async () => {
+    setVersion((v) => v + 1);
+    setUpdating(true);
+    try {
+      await onChanged();
+    } catch (err) {
+      setUpdating(false);
+      throw err;
+    }
+  };
 
   useEffect(() => {
     setFormFor(null);
@@ -813,8 +826,7 @@ export const CorporateActions: React.FC<CorporateActionsProps> = ({
     try {
       await apiJson(`/api/corporate-actions/${deleting.id}`, { method: "DELETE" });
       setDeleting(null);
-      setVersion((v) => v + 1);
-      await onChanged();
+      await showChange();
     } catch (err) {
       setDeleteError(errorText(err, "Failed to delete the corporate action."));
     } finally {
@@ -827,7 +839,9 @@ export const CorporateActions: React.FC<CorporateActionsProps> = ({
   return (
     <section className="space-y-2" aria-label="Corporate actions">
       <div className="flex items-center justify-between">
-        <h4 className="font-semibold text-base">Corporate actions ({actions.length})</h4>
+        <h4 className="font-semibold text-base">
+          Corporate actions{updating ? "" : ` (${actions.length})`}
+        </h4>
         {canAdd && formFor === null && (
           <Button
             variant="ghost"
@@ -901,8 +915,7 @@ export const CorporateActions: React.FC<CorporateActionsProps> = ({
           onSaved={async () => {
             setFormFor(null);
             setPrefill(null);
-            setVersion((v) => v + 1);
-            await onChanged();
+            await showChange();
           }}
           onCancel={() => {
             setFormFor(null);
@@ -911,7 +924,13 @@ export const CorporateActions: React.FC<CorporateActionsProps> = ({
         />
       )}
 
-      {actions.length === 0 && formFor === null && (
+      {updating && (
+        <p role="status" className="text-sm text-ink-muted flex items-center gap-2">
+          <Spinner className="size-3 text-accent" />
+          Saved. Updating this holding…
+        </p>
+      )}
+      {actions.length === 0 && formFor === null && !updating && (
         <p className="text-sm text-ink-muted">No corporate action is saved for this holding.</p>
       )}
       <ul className="space-y-2">

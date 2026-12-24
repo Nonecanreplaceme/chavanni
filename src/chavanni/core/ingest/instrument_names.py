@@ -37,7 +37,7 @@ def _is_real_name(name: str, codes: set[str]) -> bool:
 def fuller_name(kind: str, stored: str | None, incoming: str | None, codes: Iterable[object]) -> str | None:
     """`incoming`, when it is a real name and the stored one is only a ticker or a placeholder.
 
-    The exchange price list has no company names, so it stores the ticker. `codes` are the share's
+    A broker's trade list often names a share by its ticker only. `codes` are the share's
     tickers and ISINs. A stored real name is always kept.
     """
     if kind not in NAMED_BY_TICKER_KINDS:

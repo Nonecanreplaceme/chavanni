@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
 import { derivedPriceHint, rupeesInput, type EventEditPayload } from "../../lib/eventEdit";
 import { makeSaveKey } from "../../lib/saveKey";
@@ -27,9 +27,16 @@ export const CostEntryForm: React.FC<CostEntryFormProps> = ({ event, busy, onSub
   const [err, setErr] = useState<string | null>(null);
   const [saveKey] = useState(() => makeSaveKey());
   const units = Number.isFinite(Number(event.quantity)) ? Number(event.quantity).toLocaleString("en-IN", { maximumFractionDigits: 4 }) : event.quantity;
+  const formRef = useRef<HTMLFormElement | null>(null);
+  // The link that opens this form can be far above it.
+  useEffect(() => {
+    formRef.current?.scrollIntoView?.({ block: "center" });
+    formRef.current?.querySelector("input")?.focus({ preventScroll: true });
+  }, []);
   const costHint = derivedPriceHint(cost, event.quantity);
   return (
     <form
+      ref={formRef}
       noValidate
       onSubmit={async (e) => {
         e.preventDefault();

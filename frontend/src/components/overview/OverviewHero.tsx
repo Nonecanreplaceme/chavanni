@@ -80,8 +80,8 @@ export const OverviewHero: React.FC<{
               {data.unpriced_count > 0 && (
                 <span>{data.unpriced_count} without a price.</span>
               )}
-              <Button variant="link" size="sm" onClick={() => onNavigate("holdings")}>
-                Add cost →
+              <Button variant="link" size="sm" onClick={() => onNavigate("health")}>
+                Fix in Quality →
               </Button>
             </div>
           )}

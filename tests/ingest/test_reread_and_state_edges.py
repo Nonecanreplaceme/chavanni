@@ -305,7 +305,7 @@ def test_state_fingerprint_ignores_price_and_nav_refresh_writes(tmp_path: Path) 
     # catalogue instruments, portfolio holdings, official 2018 FMV, and feed-state settings.
     with write_tx(conn):
         conn.execute(
-            "UPDATE instruments SET amfi_code = '999999', ticker = 'HDFCBANK', amc = 'AMC', "
+            "UPDATE instruments SET name = 'HDFC BANK LTD', amfi_code = '999999', ticker = 'HDFCBANK', amc = 'AMC', "
             "category = 'Equity Scheme', sub_category = 'Large Cap', plan_type = 'direct', "
             "option_type = 'growth', sector = 'Financials', market_cap = 'Large Cap', "
             "metadata = json_set(metadata, '$.amfi_name', 'Official Name') WHERE isin = ?",

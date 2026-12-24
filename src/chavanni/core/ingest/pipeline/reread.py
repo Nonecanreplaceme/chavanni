@@ -136,8 +136,9 @@ def _fingerprint_rows(conn: sqlite3.Connection, table: str) -> list[tuple[object
     """The rows a person or an import writes; feed refresh noise is left out.
 
     Feed syncs write instrument catalogue/classification columns, unused catalogue rows, official
-    31-Jan-2018 values, portfolio disclosure rows and feed-state settings. Those never change what
-    a re-read of a saved statement means, so they are ignored here. Everything else (including a
+    31-Jan-2018 values, portfolio disclosure rows and feed-state settings, and give a listed
+    security its company name. Those never change what a re-read of a saved statement means, so
+    they are ignored here. Everything else (including a
     user's own metadata, FMV, class, settings and every imported ledger row) is compared.
     """
     if table == "instruments":
@@ -165,7 +166,8 @@ def _fingerprint_rows(conn: sqlite3.Connection, table: str) -> list[tuple[object
             if isinstance(parsed, dict):
                 parsed.pop("amfi_name", None)
                 meta = json.dumps(parsed, sort_keys=True, separators=(",", ":"), default=str)
-            out.append((row["id"], row["kind"], row["isin"], row["exchange"], row["name"], row["currency"], meta))
+            name = None if row["kind"] in ("equity", "etf", "sgb") and row["isin"] else row["name"]
+            out.append((row["id"], row["kind"], row["isin"], row["exchange"], name, row["currency"], meta))
         return out
     if table == "nav_2018_01_31":
         return [

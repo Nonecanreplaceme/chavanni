@@ -4546,6 +4546,11 @@ export interface components {
             sources?: components["schemas"]["DataHealthSourceDto"][];
             /** Feeds */
             feeds?: components["schemas"]["DataHealthFeedDto"][];
+            /**
+             * Freshness Chips
+             * @description Age of each kind of statement and price feed for the whole family, as on Summary.
+             */
+            freshness_chips?: components["schemas"]["FreshnessChipDto"][];
             backup: components["schemas"]["DataHealthBackupDto"];
         };
         /** DataHealthSourceDto */

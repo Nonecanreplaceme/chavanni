@@ -403,7 +403,9 @@ def test_multi_price_custom_holding_is_not_exact_in_family_person_and_data_healt
     health = client.get("/api/data-health").json()
     assert health["summary"]["complete_holdings_count"] == 0
     assert health["summary"]["priced_holdings_count"] == 1
-    assert any(item["code"] == "custom_price_old" for item in health["items"])
+    item = next(item for item in health["items"] if item["code"] == "custom_price_old")
+    assert f"instrument={family['instrument_id']}" in item["link_path"]
+    assert "fix=value" in item["link_path"] and item["link_label"]
 
 
 # ----------------------------------------------------------------------------------------------

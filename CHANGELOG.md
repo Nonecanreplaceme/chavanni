@@ -61,6 +61,10 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - **Holdings:** **Ledger events** lists every transaction instead of the newest 1,000, and its filter searches all of them. On a laptop screen the names, **P&L** and **XIRR** fit without scrolling. With sample data on, the ✕ of a holding is no longer hidden under **Leave**.
 - When your session ends, the page and what you typed are still there after you sign in again. The browser's Back button returns to the page you came from.
 - When Chavanni has stopped, pages say that it can't be reached instead of asking you to update.
+- **Quick jump** (Cmd/Ctrl+K) finds imports, alerts, the phone webhook, plugins, recipes, tokens and each part of **Settings**.
+- **Enter cost & date** opens the form itself, from **Quality** and from the note beside a figure. "Price not from today" has a link to enter a newer value.
+- **Add transaction** finds shares by company name, and shares that were listed only by ticker get their name at the next price sync.
+- The warning about old statements shows in **Inbox** whichever page you came from, and messages use the page names in the menu.
 - Buttons, tabs and switches show the hand cursor in every theme, by [Karan Sharma](https://github.com/mr-karan) (#295).
 
 ## [0.5.0] - 2026-12-24

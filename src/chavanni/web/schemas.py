@@ -1528,6 +1528,10 @@ class DataHealthResponse(BaseModel):
     items: list[DataHealthItemDto] = Field(default_factory=list)
     sources: list[DataHealthSourceDto] = Field(default_factory=list)
     feeds: list[DataHealthFeedDto] = Field(default_factory=list)
+    freshness_chips: list[FreshnessChipDto] = Field(
+        default_factory=list,
+        description="Age of each kind of statement and price feed for the whole family, as on Summary.",
+    )
     backup: DataHealthBackupDto
 
 
