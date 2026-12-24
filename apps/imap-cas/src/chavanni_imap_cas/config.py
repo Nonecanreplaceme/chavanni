@@ -66,7 +66,8 @@ def check_private_file_permissions(path: Path, *, allow_group_read: bool = False
     try:
         st = path.stat()
     except OSError as exc:
-        raise ConfigError(f"Cannot read secret/config file {path}: {exc}") from exc
+        # Not the path: a secret pasted into a `*_file` setting would be printed.
+        raise ConfigError(f"Cannot open the file ({exc.strerror}).") from exc
     mode = stat.S_IMODE(st.st_mode)
     if mode & 0o007:
         raise ConfigError(
@@ -83,7 +84,11 @@ def validate_chavanni_url(url: str, *, allow_insecure_http: bool = False) -> str
     cleaned = (url or "").strip().rstrip("/")
     if not cleaned:
         raise ConfigError("chavanni_url is required.")
-    parsed = urlparse(cleaned)
+    try:
+        parsed = urlparse(cleaned)
+        _ = parsed.port  # refuses a port that isn't a number
+    except ValueError as exc:
+        raise ConfigError("chavanni_url has an invalid host or port.") from exc
     if parsed.scheme not in ("http", "https"):
         raise ConfigError("chavanni_url must use https:// (or http:// for localhost).")
     if not parsed.hostname:
@@ -100,27 +105,125 @@ def validate_chavanni_url(url: str, *, allow_insecure_http: bool = False) -> str
     return cleaned
 
 
-def _read_secret_value(
-    direct: Any,
-    file_path: Any,
-    env_var: str,
-    env_file_var: str,
-    *,
-    label: str,
-    allow_group_read: bool = False,
-) -> str:
-    path_str = str(file_path).strip() if file_path else os.environ.get(env_file_var, "").strip()
-    if path_str:
-        p = Path(path_str).expanduser()
-        check_private_file_permissions(p, allow_group_read=allow_group_read)
-        val = p.read_text(encoding="utf-8").strip()
-        if not val:
-            raise ConfigError(f"{label} file {p} is empty.")
-        return val
-    raw = str(direct).strip() if direct else os.environ.get(env_var, "").strip()
-    if not raw:
-        raise ConfigError(f"{label} is required (set in 0600 config file or {env_var}/{env_file_var}).")
-    return raw
+_SETTINGS: dict[str, tuple[str, ...]] = {
+    "chavanni": ("url", "token", "token_file", "allow_insecure_http"),
+    "imap": ("host", "port", "username", "password", "password_file", "folder"),
+    "filter": (
+        "lookback_days",
+        "allowed_senders",
+        "allowed_extensions",
+        "submit_on_dkim_failure",
+    ),
+}
+
+
+def _read_private_text(path: Path, *, allow_group_read: bool) -> str:
+    check_private_file_permissions(path, allow_group_read=allow_group_read)
+    try:
+        return path.read_text(encoding="utf-8")
+    except PermissionError as exc:
+        uid = f" (user ID {os.getuid()})" if hasattr(os, "getuid") else ""
+        raise ConfigError(
+            f"This file belongs to another user than the one running this program{uid}. "
+            "In Docker, set `user:` to the owner of the file (see the README)."
+        ) from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"Cannot read the file ({type(exc).__name__}).") from exc
+
+
+class _Settings:
+    """Reads typed settings. A mistake is an error that names the setting, never its value."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        for section, values in data.items():
+            if section not in _SETTINGS:
+                raise ConfigError(
+                    f"Unknown section or setting {section!r}. "
+                    f"The sections are {', '.join(f'[{s}]' for s in _SETTINGS)}."
+                )
+            if not isinstance(values, dict):
+                raise ConfigError(f"Write {section} as a section: [{section}].")
+            for key in values:
+                if key not in _SETTINGS[section]:
+                    raise ConfigError(
+                        f"Unknown setting {key!r} in [{section}]. "
+                        f"It can have {', '.join(_SETTINGS[section])}."
+                    )
+        self._data = data
+
+    def _get(self, section: str, key: str, env: str | None) -> tuple[Any, str]:
+        """The value and the name it was set under. An empty environment variable is not set."""
+        value = self._data.get(section, {}).get(key)
+        if value is None and env and os.environ.get(env, "").strip():
+            return os.environ[env].strip(), env
+        return value, f"{section}.{key}"
+
+    def text(self, section: str, key: str, env: str | None = None) -> str:
+        value, name = self._get(section, key, env)
+        if value == "" and env:  # an empty text is not set either
+            value = os.environ.get(env)
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ConfigError(f"{name} must be text in quotation marks.")
+        return value.strip()
+
+    def number(self, section: str, key: str, env: str, default: int, low: int, high: int) -> int:
+        value, name = self._get(section, key, env)
+        if value is None:
+            return default
+        if isinstance(value, str) and value.strip().isdecimal():
+            value = int(value)
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ConfigError(f"{name} must be a whole number from {low} to {high}.")
+        return value
+
+    def flag(self, section: str, key: str, env: str | None = None) -> bool:
+        value, name = self._get(section, key, env)
+        if value is None:
+            return False
+        if env is not None and name == env:
+            word = value.lower()
+            if word in ("1", "true", "yes", "on"):
+                return True
+            if word in ("0", "false", "no", "off"):
+                return False
+        if not isinstance(value, bool):
+            raise ConfigError(f"{name} must be true or false, without quotation marks.")
+        return value
+
+    def texts(self, section: str, key: str, default: tuple[str, ...], example: str) -> tuple[str, ...]:
+        value, name = self._get(section, key, None)
+        if value is None:
+            return default
+        if (
+            not isinstance(value, list)
+            or not value
+            or not all(isinstance(v, str) and v.strip() for v in value)
+        ):
+            raise ConfigError(f'{name} must be a list with at least one text, such as ["{example}"].')
+        return tuple(v.strip().lower() for v in value)
+
+    def secret(
+        self, section: str, key: str, env: str, *, allow_group_read: bool
+    ) -> str:
+        path = self.text(section, f"{key}_file", f"{env}_FILE")
+        if path:
+            file = Path(path).expanduser()
+            try:
+                value = _read_private_text(file, allow_group_read=allow_group_read).strip()
+            except ConfigError as exc:
+                raise ConfigError(f"{section}.{key}_file: {exc}") from exc
+            if not value:
+                raise ConfigError(f"{section}.{key}_file: the file is empty.")
+            return value
+        value = self.text(section, key, env)
+        if not value:
+            raise ConfigError(
+                f"{section}.{key} is required. Set it or {section}.{key}_file in the private config "
+                f"file, or {env} or {env}_FILE."
+            )
+        return value
 
 
 def load_config(
@@ -132,91 +235,61 @@ def load_config(
     data: dict[str, Any] = {}
     if config_path is not None:
         p = config_path.expanduser()
-        check_private_file_permissions(p, allow_group_read=allow_group_read)
         try:
-            data = tomllib.loads(p.read_text(encoding="utf-8"))
-        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raw = _read_private_text(p, allow_group_read=allow_group_read)
+        except ConfigError as exc:
+            raise ConfigError(f"{p}: {exc}") from exc
+        try:
+            data = tomllib.loads(raw)
+        except tomllib.TOMLDecodeError as exc:
             raise ConfigError(f"Invalid TOML config file {p}: {exc}") from exc
+    settings = _Settings(data)
 
-    chavanni_sec = data.get("chavanni") if isinstance(data.get("chavanni"), dict) else {}
-    imap_sec = data.get("imap") if isinstance(data.get("imap"), dict) else {}
-    filter_sec = data.get("filter") if isinstance(data.get("filter"), dict) else {}
-
-    allow_insecure = bool(
-        chavanni_sec.get(
-            "allow_insecure_http",
-            os.environ.get("CHAVANNI_ALLOW_INSECURE_HTTP", "").lower() in ("1", "true", "yes"),
-        )
-    )
+    allow_insecure = settings.flag("chavanni", "allow_insecure_http", "CHAVANNI_ALLOW_INSECURE_HTTP")
     url = validate_chavanni_url(
-        str(chavanni_sec.get("url") or os.environ.get("CHAVANNI_URL") or ""),
-        allow_insecure_http=allow_insecure,
+        settings.text("chavanni", "url", "CHAVANNI_URL"), allow_insecure_http=allow_insecure
     )
-    token = _read_secret_value(
-        chavanni_sec.get("token"),
-        chavanni_sec.get("token_file"),
-        "CHAVANNI_TOKEN",
-        "CHAVANNI_TOKEN_FILE",
-        label="chavanni_token",
-        allow_group_read=allow_group_read,
+    token = settings.secret(
+        "chavanni", "token", "CHAVANNI_TOKEN", allow_group_read=allow_group_read
     )
-    imap_host = str(imap_sec.get("host") or os.environ.get("IMAP_HOST") or "").strip()
+    imap_host = settings.text("imap", "host", "IMAP_HOST")
     if not imap_host:
         raise ConfigError("imap.host (or IMAP_HOST) is required.")
-    imap_port = int(imap_sec.get("port") or os.environ.get("IMAP_PORT") or 993)
-    if not 1 <= imap_port <= 65535:
-        raise ConfigError("imap.port must be between 1 and 65535.")
-    imap_user = str(imap_sec.get("username") or os.environ.get("IMAP_USERNAME") or "").strip()
+    imap_user = settings.text("imap", "username", "IMAP_USERNAME")
     if not imap_user:
         raise ConfigError("imap.username (or IMAP_USERNAME) is required.")
-    imap_password = _read_secret_value(
-        imap_sec.get("password"),
-        imap_sec.get("password_file"),
-        "IMAP_PASSWORD",
-        "IMAP_PASSWORD_FILE",
-        label="imap_password",
-        allow_group_read=allow_group_read,
-    )
-    folder = str(imap_sec.get("folder") or os.environ.get("IMAP_FOLDER") or "INBOX").strip() or "INBOX"
-    lookback = int(
-        filter_sec.get("lookback_days")
-        or os.environ.get("IMAP_LOOKBACK_DAYS")
-        or DEFAULT_LOOKBACK_DAYS
-    )
-    if not 1 <= lookback <= MAX_LOOKBACK_DAYS:
-        raise ConfigError(f"lookback_days must be between 1 and {MAX_LOOKBACK_DAYS}.")
+    folder = settings.text("imap", "folder", "IMAP_FOLDER") or "INBOX"
+    if re.search(r"[\x00-\x1f\x7f]", folder):
+        raise ConfigError("imap.folder must be a name on one line.")
 
-    raw_senders = filter_sec.get("allowed_senders")
-    if isinstance(raw_senders, list) and raw_senders:
-        senders = tuple(str(s).strip().lower() for s in raw_senders if str(s).strip())
-    else:
-        senders = DEFAULT_ALLOWED_SENDERS
-    if not senders:
-        raise ConfigError("allowed_senders cannot be empty.")
-
-    raw_exts = filter_sec.get("allowed_extensions")
-    if isinstance(raw_exts, list) and raw_exts:
-        exts = tuple(
-            (s if s.startswith(".") else f".{s}").lower()
-            for s in (str(x).strip() for x in raw_exts)
-            if s
-        )
-    else:
-        exts = DEFAULT_ALLOWED_EXTENSIONS
-
-    submit_on_dkim_failure = bool(filter_sec.get("submit_on_dkim_failure", False))
     return ImapCasConfig(
         chavanni_url=url,
         chavanni_token=token,
         imap_host=imap_host,
-        imap_port=imap_port,
+        imap_port=settings.number("imap", "port", "IMAP_PORT", 993, 1, 65535),
         imap_username=imap_user,
-        imap_password=imap_password,
+        imap_password=settings.secret(
+            "imap", "password", "IMAP_PASSWORD", allow_group_read=allow_group_read
+        ),
         imap_folder=folder,
-        lookback_days=lookback,
-        allowed_senders=senders,
-        allowed_extensions=exts,
-        submit_on_dkim_failure=submit_on_dkim_failure,
+        lookback_days=settings.number(
+            "filter",
+            "lookback_days",
+            "IMAP_LOOKBACK_DAYS",
+            DEFAULT_LOOKBACK_DAYS,
+            1,
+            MAX_LOOKBACK_DAYS,
+        ),
+        allowed_senders=settings.texts(
+            "filter", "allowed_senders", DEFAULT_ALLOWED_SENDERS, "@camsonline.com"
+        ),
+        allowed_extensions=tuple(
+            ext if ext.startswith(".") else f".{ext}"
+            for ext in settings.texts(
+                "filter", "allowed_extensions", DEFAULT_ALLOWED_EXTENSIONS, ".pdf"
+            )
+        ),
+        submit_on_dkim_failure=settings.flag("filter", "submit_on_dkim_failure"),
         allow_insecure_http=allow_insecure,
     )
 
