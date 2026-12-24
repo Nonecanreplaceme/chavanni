@@ -140,6 +140,10 @@ class RecoveryLoginRequest(BaseModel):
     recovery_key: str
 
 
+class SignInLinkRequest(BaseModel):
+    code: str
+
+
 class RegisterOptionsRequest(BaseModel):
     bootstrap_token: str | None = None
     label: str = "Primary Passkey"
@@ -3641,6 +3645,7 @@ class DiagnosticsResponse(BaseModel):
     log_source: Literal["file", "memory"]
     log_source_label: str
     lines: list[str]
+    scheduler_lines: list[str] = []
     total_available: int
     truncated: bool
 

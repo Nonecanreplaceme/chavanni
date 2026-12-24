@@ -657,7 +657,6 @@ def test_managed_scheduler_stays_alive_after_pause_timeout(tmp_path: Path) -> No
         lambda: cfg,
         poll_seconds=1.0,
         shutdown_timeout=5.0,
-        emit_stdout=False,
         runner=_slow_runner,
     )
     sched.start()

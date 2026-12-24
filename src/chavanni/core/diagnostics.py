@@ -212,6 +212,11 @@ def _load_known_identifiers(real_config: Config) -> tuple[tuple[str, ...], tuple
         conn.close()
 
 
+def scheduler_log_path(config: Config) -> Path:
+    """Where `chavanni scheduler` writes its log, so the web app can show it too."""
+    return config.data_dir / "logs" / "scheduler.log"
+
+
 def _tail_log_file(log_file: Path, *, max_bytes: int = LOG_FILE_TAIL_BYTES) -> list[str] | None:
     """Tail up to `max_bytes` from EOF of a regular non-symlink log file.
 
@@ -273,6 +278,19 @@ def read_diagnostic_logs(
         for ln in selected
     ]
     return scrubbed, total_available, truncated, source, source_label
+
+
+def read_scheduler_logs(real_config: Config, *, max_lines: int = 200) -> list[str]:
+    """Recent scrubbed lines of a scheduler that runs on its own (`chavanni scheduler`)."""
+    path = scheduler_log_path(real_config)
+    lines: list[str] = []
+    for part in (path.with_name(f"{path.name}.1"), path):
+        lines.extend(_tail_log_file(part) or [])
+    known_pans, known_prans = _load_known_identifiers(real_config)
+    return [
+        scrub_diagnostic_line(ln, known_pans=known_pans, known_prans=known_prans)
+        for ln in lines[-max(1, min(int(max_lines), RING_BUFFER_MAXLEN)) :]
+    ]
 
 
 def _read_db_schema_version(real_config: Config) -> int | None:
@@ -382,6 +400,10 @@ def build_diagnostics_payload(
         "log_source": log_source,
         "log_source_label": log_source_label,
         "lines": log_lines,
+        # `chavanni start` runs the scheduler itself, so its lines are already above.
+        "scheduler_lines": (
+            [] if launch_mode == "start" else read_scheduler_logs(real_config, max_lines=lines)
+        ),
         "total_available": total_available,
         "truncated": truncated,
     }
@@ -446,4 +468,10 @@ def build_diagnostics_text(
         out.append("(no log lines captured yet)")
     else:
         out.extend(log_lines)
+    scheduler_lines = (
+        [] if launch_mode == "start" else read_scheduler_logs(real_config, max_lines=lines)
+    )
+    if scheduler_lines:
+        out.extend(["", f"=== Recent Scheduler Logs (last {len(scheduler_lines)}) ==="])
+        out.extend(scheduler_lines)
     return "\n".join(out) + "\n"

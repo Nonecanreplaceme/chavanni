@@ -27,6 +27,8 @@ export interface AuthScreenProps {
   hasLegacyPasskeys?: boolean;
   onAuthenticated: () => void;
   webauthnError?: string | null;
+  /** Why a sign-in link didn't work. */
+  signInError?: string | null;
 }
 
 async function readErrorDetail(res: Response, fallback: string): Promise<string> {
@@ -69,6 +71,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   hasLegacyPasskeys = false,
   onAuthenticated,
   webauthnError = null,
+  signInError = null,
 }) => {
   const [mode, setMode] = useState<"passkey" | "recovery" | "bootstrap">(
     scope === "passkey_recovery_only" || !hasPasskeys ? "bootstrap" : "passkey"
@@ -89,7 +92,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [copiedRecovery, setCopiedRecovery] = useState(false);
   const [recoveryConfirmed, setRecoveryConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(signInError);
 
   const isRecoverySetup = scope === "passkey_recovery_only" || recoveryVerified;
   const startCommand = "chavanni start";

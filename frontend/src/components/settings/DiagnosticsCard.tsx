@@ -169,6 +169,19 @@ export const DiagnosticsCard: React.FC = () => {
               {data.truncated ? " (download diagnostics for up to 1,000 lines)" : ""}.
             </div>
           )}
+
+          {data?.scheduler_lines && data.scheduler_lines.length > 0 && (
+            <>
+              <h3 className="text-sm font-semibold">Scheduler</h3>
+              <pre
+                tabIndex={0}
+                aria-label="Recent scheduler logs"
+                className="max-h-[300px] overflow-auto rounded-box border border-rule bg-surface-sunken p-3 font-mono-code text-xs leading-relaxed text-ink whitespace-pre-wrap break-words"
+              >
+                {data.scheduler_lines.join("\n")}
+              </pre>
+            </>
+          )}
         </div>
       )}
     </Card>

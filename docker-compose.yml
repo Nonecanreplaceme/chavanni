@@ -11,6 +11,7 @@ x-chavanni-common: &chavanni-common
     CHAVANNI_ORIGIN: ${CHAVANNI_ORIGIN:-https://chavanni.home.example.com}
     CHAVANNI_COOKIE_SECURE: ${CHAVANNI_COOKIE_SECURE:-1}
     CHAVANNI_FORWARDED_ALLOW_IPS: "*"
+    CHAVANNI_PUBLISHED_PORT: ${CHAVANNI_PORT:-8765}
   volumes:
     - ${CHAVANNI_HOST_DATA_DIR:-${HOME}/.local/share/chavanni}:/data
     - ${CHAVANNI_HOST_CONFIG_DIR:-${HOME}/.config/chavanni}:/config

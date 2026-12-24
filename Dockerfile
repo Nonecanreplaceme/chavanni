@@ -40,6 +40,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
     HOME="/tmp" \
     PYTHONUNBUFFERED=1 \
     TZ="Asia/Kolkata" \
+    CHAVANNI_IN_DOCKER=1 \
     CHAVANNI_DATA_DIR="/data" \
     CHAVANNI_CONFIG_DIR="/config" \
     CHAVANNI_FORWARDED_ALLOW_IPS="*"

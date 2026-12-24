@@ -148,7 +148,7 @@ Restore checks that the file is readable SQLite, passes `PRAGMA integrity_check`
 
 ### Diagnostics
 
-**Settings → Sync & Backups → Diagnostics** shows versions, folders, and recent log lines that you can copy or download for a bug report. PANs, PRANs, and tokens are masked. Read it before you share it.
+**Settings → Sync & Backups → Diagnostics** shows versions, folders, and recent log lines, also from a separate `chavanni scheduler`, that you can copy or download for a bug report. The scheduler keeps its last lines in `<data_dir>/logs/scheduler.log`, up to 1 MB with the file before it. PANs, PRANs, and tokens are masked. Read it before you share it.
 
 ### Second backup folder
 
@@ -156,7 +156,7 @@ Set it in **Settings → Sync & Backups** (or `backup_second_dir` with `confirm_
 
 A `.chavanni-backup-folder` marker carrying this installation's id is written only by your own changes in Settings, never by a backup to a folder without one. A missing marker is always a failure, so an unmounted drive cannot silently receive copies. Re-save and confirm to mark a new drive. The data folder, config folder, `backups/`, and folders inside them are refused; same-drive or missing folders save with a visible warning. Another installation's folder is refused unless you explicitly choose **Use this folder for this installation**; its copies are untouched. After restoring a backup on another computer, press that button once if it should go on using the folder: a restore never copies the installation id, so two computers can't replace each other's copies. If the folder is unavailable, unmarked, full, or read-only, the local backup still succeeds and Settings/Quality show the warning and latest good copy.
 
-In Docker Compose the folder must be mounted into **both** services, outside `/data` and `/config`. Put this in `docker-compose.override.yml` next to `docker-compose.yml`, then enter `/second-backup` in Settings:
+In Docker Compose the folder must be mounted into **both** services, outside `/data` and `/config`. A folder that is only inside the container is refused, because an update deletes it. Put this in `docker-compose.override.yml` next to `docker-compose.yml`, then enter `/second-backup` in Settings:
 
 ```yaml
 services:
@@ -213,7 +213,7 @@ docker compose up -d
 
 Everything is decrypted and checked (database integrity/schema, manifest, master key, statement names, size) before touching live data. Existing data is refused unless `--yes` is given; with `--yes`, current state is saved to `backups/pre-restore/` first. Raw statements restore with private modes. Restoring the master key makes saved CAS passwords work again.
 
-Passkeys depend on the WebAuthn relying party (`localhost` or the configured hostname). Restored at the same address they work as before; after a hostname change use the recovery key under **Settings → Security & Secrets**, or `chavanni auth create-session` to register a new passkey.
+Passkeys depend on the WebAuthn relying party (`localhost` or the configured hostname). Restored at the same address they work as before; after a hostname change use the recovery key under **Settings → Security & Secrets**, or open the link that `chavanni auth create-session` prints, and register a new passkey.
 
 ## Security and access
 

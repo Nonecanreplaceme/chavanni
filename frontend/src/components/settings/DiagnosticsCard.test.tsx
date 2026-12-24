@@ -20,12 +20,13 @@ describe("DiagnosticsCard", () => {
           os: "Darwin",
           os_release: "24.0.0",
           arch: "arm64",
-          launch_mode: "start",
+          launch_mode: "web",
           data_mode: "real",
           in_docker: false,
           log_source: "memory",
           log_source_label: "In-memory log buffer",
           lines: [`${sampleIso} INFO [chavanni.scheduler] started`],
+          scheduler_lines: ["job=backup status=ok"],
           total_available: 1,
           truncated: false,
         }),
@@ -52,6 +53,7 @@ describe("DiagnosticsCard", () => {
     expect(
       screen.getByLabelText(/Recent diagnostic logs/i).textContent
     ).toContain("chavanni.scheduler");
+    expect(screen.getByLabelText(/Recent scheduler logs/i).textContent).toContain("job=backup");
   });
 
   it("keeps Retry button available when initial log fetch fails", async () => {

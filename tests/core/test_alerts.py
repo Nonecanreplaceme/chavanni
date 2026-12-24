@@ -529,7 +529,7 @@ def test_scheduler_tick_sweeps_due_deliveries_when_no_cron_due(tmp_path, monkeyp
             SafeHttpResponse(status_code=200, headers={}, body=b""),
         )[1],
     )
-    loop = SchedulerLoop(cfg, emit_stdout=False)
+    loop = SchedulerLoop(cfg)
     due = loop.tick()
     assert due == []
     assert loop.wait_for_active_jobs(timeout=5.0)
