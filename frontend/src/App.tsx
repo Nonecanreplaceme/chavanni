@@ -6,7 +6,7 @@ import { QualityUiContext } from "./components/common/QualityBadge";
 import type { EventEditPayload } from "./lib/eventEdit";
 import type { ManualPrefill } from "./components/holdings/ManualEventPanel";
 import { holdingFixIn, type HoldingFix } from "./lib/holdingsPanel";
-import { AppShell, type NavBadge, type NavTab } from "./components/shell/AppShell";
+import { AppShell, pageName, type NavBadge, type NavTab } from "./components/shell/AppShell";
 import { leavePanel, panelHasTypedText, RightPanel } from "./components/shell/RightPanel";
 import { SessionEnded } from "./components/shell/SessionEnded";
 import { Button, Callout, Card, Spinner, TooltipProvider } from "./components/ui";
@@ -469,6 +469,11 @@ const AppRoot: React.FC = () => {
   const checkSessionRef = useRef(checkSession);
   checkSessionRef.current = checkSession;
   const signedIn = Boolean(auth?.authenticated && auth.scope === "full");
+  // Browser history and screen readers name the page. No names of people or amounts here.
+  const pageTitle = signedIn && !sessionEnded ? pageName(tab) : "Sign in";
+  useEffect(() => {
+    if (auth !== null) document.title = `${pageTitle} · Chavanni`;
+  }, [auth, pageTitle]);
   useEffect(() => {
     if (!signedIn) return;
     setSignedOutHandler(() => void checkSessionRef.current());
@@ -1087,7 +1092,7 @@ const AppRoot: React.FC = () => {
   if (auth === null) {
     if (authError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-surface p-4">
+        <main className="min-h-screen flex items-center justify-center bg-surface p-4">
           <Card role="alert" className="p-6 max-w-md w-full space-y-3 text-center">
             <h1 className="text-xl font-semibold text-ink">
               {authError}
@@ -1099,7 +1104,7 @@ const AppRoot: React.FC = () => {
               Try again
             </Button>
           </Card>
-        </div>
+        </main>
       );
     }
     return (

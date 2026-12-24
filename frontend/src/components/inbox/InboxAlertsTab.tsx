@@ -1172,7 +1172,8 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
           </p>
         </Card>
       ) : (
-        <div className="space-y-3">
+        <div className="relative space-y-3">
+          <h2 className="sr-only">Alerts</h2>
           {data.alerts.map((alert) => {
             const busy = busyAlertId === alert.id;
             const d = alert.delivery;

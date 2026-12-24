@@ -83,14 +83,14 @@ function OwnSelect<V extends string>({
         className={cx(
           appearance === "box"
             ? controlClass(size, "inline-flex items-center justify-between gap-2 text-left")
-            : "inline-flex h-8 items-center gap-1.5 border-b border-rule-strong px-0.5 text-md font-semibold text-ink hover:border-ink-muted data-disabled:opacity-50",
+            : "inline-flex h-8 min-w-0 items-center gap-1.5 border-b border-rule-strong px-0.5 text-md font-semibold text-ink hover:border-ink-muted data-disabled:opacity-50",
           "cursor-default data-popup-open:border-accent",
           mono && "font-mono",
           className,
         )}
       >
         <BaseSelect.Value className="truncate data-placeholder:text-ink-muted" placeholder={placeholder} />
-        <BaseSelect.Icon className="text-ink-muted">
+        <BaseSelect.Icon className="shrink-0 text-ink-muted">
           <ChevronDown className="size-3.5" />
         </BaseSelect.Icon>
       </BaseSelect.Trigger>

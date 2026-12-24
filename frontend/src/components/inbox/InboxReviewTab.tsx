@@ -620,6 +620,7 @@ export const InboxReviewTab: React.FC<{
                       <button
                         type="button"
                         onClick={() => selectItem(it.id)}
+                        aria-current={selectedId === it.id ? "true" : undefined}
                         className={`w-full text-left p-2.5 rounded-box border motion-colors ${
                           selectedId === it.id
                             ? "border-accent bg-accent-soft"
@@ -668,6 +669,7 @@ export const InboxReviewTab: React.FC<{
                       <button
                         type="button"
                         onClick={() => selectItem(it.id)}
+                        aria-current={selectedId === it.id ? "true" : undefined}
                         className={`w-full text-left p-2.5 rounded-box border motion-colors ${
                           selectedId === it.id
                             ? "border-accent bg-accent-soft"

@@ -105,7 +105,8 @@ export const TaxIncomeView: React.FC<{
     const taxableUnknown =
       income.taxable_interest === null && Number(income.taxable_dividend) === 0;
     return (
-      <div className="space-y-4">
+      <div className="relative space-y-4">
+        <h2 className="sr-only">Totals</h2>
         {income.events.length === 0 && (
           <Card className="p-5 sm:p-6 space-y-2">
             <h2 className="font-serif-display text-xl leading-tight text-ink">
@@ -250,7 +251,7 @@ export const TaxIncomeView: React.FC<{
             <div className="text-xs label-case tracking-wider font-semibold text-ink-muted">
               Dividends by period (Form ITR-2, Schedule OS item 10)
             </div>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto" tabIndex={0}>
               <table className="cv-ledger-table">
                 <thead>
                   <tr>

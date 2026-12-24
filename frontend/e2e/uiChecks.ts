@@ -72,6 +72,8 @@ export async function addOverflowFailures(
   }
 }
 
+const PAGE_STRUCTURE = ["heading-order", "landmark-one-main"];
+
 export async function addAxeFailures(
   page: Page,
   label: string,
@@ -85,10 +87,12 @@ export async function addAxeFailures(
         type: "tag",
         values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"],
       },
+      // Not WCAG failures, but how people who can't see the page find their way around it.
+      rules: Object.fromEntries(PAGE_STRUCTURE.map((id) => [id, { enabled: true }])),
     })
     .analyze();
   const serious = results.violations.filter(
-    (v) => v.impact === "serious" || v.impact === "critical"
+    (v) => v.impact === "serious" || v.impact === "critical" || PAGE_STRUCTURE.includes(v.id)
   );
   for (const violation of serious) {
     const targets = violation.nodes

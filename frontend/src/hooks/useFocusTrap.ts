@@ -144,6 +144,15 @@ export function useFocusTrap(
         e.preventDefault();
         first.focus();
       }
+      if (e.defaultPrevented) return;
+      // Safari's Tab skips buttons, so it can leave the panel from its last text field. Popups
+      // are drawn outside #root and may keep the focus.
+      const back = e.shiftKey ? last : first;
+      window.setTimeout(() => {
+        const now = document.activeElement;
+        const onPage = now === document.body || document.getElementById("root")?.contains(now);
+        if (onPage && !root.contains(now) && root.isConnected && trap?.isTop()) back.focus();
+      }, 0);
     };
     trap = registerTrap(onKey, priority, () => containerRef.current);
     if (!nonModalRef.current) {

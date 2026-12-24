@@ -59,7 +59,7 @@ function OwnTabs<V extends string>({ value, onValueChange, items, label, classNa
         ))}
         <BaseTabs.Indicator
           className={cx(
-            "absolute bottom-[-1px] left-0 h-0.5 bg-indicator",
+            "absolute bottom-[-1px] left-0 h-0.5 bg-indicator forced-colors:bg-[Highlight]",
             "w-(--active-tab-width) translate-x-(--active-tab-left)",
             "motion-underline motion-reduce:transition-none",
           )}

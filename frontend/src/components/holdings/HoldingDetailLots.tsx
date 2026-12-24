@@ -19,7 +19,7 @@ export const HoldingDetailLots: React.FC<{
   return (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <h4 className="font-semibold text-base">Open FIFO lots ({detail.lots.length})</h4>
+              <h3 className="font-semibold text-base">Open FIFO lots ({detail.lots.length})</h3>
             </div>
 
             <div className="border border-rule rounded-box overflow-x-auto" tabIndex={0}>
