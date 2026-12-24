@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
 import type { components } from "../../api/schema";
+import { dateAxis } from "../../charts/dateAxis";
 import { LedgerChart } from "../../charts/LedgerChart";
 
 type HoldingDetailResponse = components["schemas"]["HoldingDetailResponse"];
@@ -32,11 +33,7 @@ export const HoldingDetailPriceChart: React.FC<{
           ...(privacy ? { valueFormatter: () => "₹ •••••" } : {}),
         },
         grid: { left: 48, right: 12, top: 12, bottom: 24 },
-        xAxis: {
-          type: "category" as const,
-          data: hist.map((p) => p.as_of),
-          axisLabel: { color: tokens.inkMuted, fontSize: 10 },
-        },
+        xAxis: dateAxis(tokens, 10),
         yAxis: {
           type: "value" as const,
           scale: true,
@@ -54,7 +51,7 @@ export const HoldingDetailPriceChart: React.FC<{
             showSymbol: false,
             lineStyle: { color: tokens.main, width: 2 },
             areaStyle: { color: areaGrad },
-            data: hist.map((p) => Number(p.price)),
+            data: hist.map((p) => [p.as_of, Number(p.price)]),
           },
         ],
       };

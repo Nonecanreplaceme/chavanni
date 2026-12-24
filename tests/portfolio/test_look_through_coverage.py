@@ -1189,6 +1189,40 @@ def test_direct_reit_invit_by_isin_never_company_and_trust_units_in_disclosure(t
     conn.close()
 
 
+def test_a_bond_listed_as_a_share_is_outside_the_base(tmp_path: Path) -> None:
+    cfg, conn = _setup(tmp_path)
+    _pan(conn)
+    acc = _account(conn, external_id="STK-1", kind="demat")
+    for isin, name, px in (
+        (HDFC, "HDFC Bank Ltd", "101.01"),
+        ("INE000A07018", "Sample Finance Ltd 9% 2030", "630"),
+        ("INE000A07026", "Sample Finance Ltd 8% 2031", None),
+        ("INE000A25012", "Embassy Office Parks REIT", "50"),
+        ("INF000A01010", "Sample Overseas Fund of Fund", "10"),
+    ):
+        inst = _inst(conn, isin=isin, name=name)
+        _event(conn, acc, inst, "100")
+        if px is not None:
+            _price(conn, inst, px)
+    lt = _report(conn)
+    assert lt.total_value == Decimal("16101.00")
+    assert lt.covered_value == Decimal("10101.00")
+    assert set(_uncovered_by_name(lt)) == {"Embassy Office Parks REIT", "Sample Overseas Fund of Fund"}
+    conn.close()
+
+
+def test_top_ten_share_is_not_a_sum_of_rounded_ones(tmp_path: Path) -> None:
+    _cfg, conn = _setup(tmp_path)
+    _pan(conn)
+    acc = _account(conn, external_id="STK-1", kind="demat")
+    for n in range(9):
+        inst = _inst(conn, isin=f"INE00{n}A01010", name=f"Sample Company {n}")
+        _event(conn, acc, inst, "10")
+        _price(conn, inst, "100")
+    assert _report(conn).top_10_concentration_pct == Decimal("100.0")
+    conn.close()
+
+
 def test_price_stale_in_lookthrough_quality(tmp_path: Path) -> None:
     cfg, conn = _setup(tmp_path)
     _pan(conn)
@@ -1888,3 +1922,33 @@ def test_sync_reads_the_entry_that_has_a_code_before_the_funds_name(tmp_path: Pa
     ]
     assert stored == [(fund, "2026-11", INFY)]
     conn.close()
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        "Growth",
+        "IDCW",
+        "Income Distribution cum capital withdrawal",
+        "IDCW (Income Distribution CUM Capital Withdrawal)",
+        "Half Yearly -Income Distribution cum capital withdrawal",
+        "Fortnightly - Income Distribution cum capital withdrawal",
+        "Standard Income Distribution cum capital withdrawal option",
+        "Monthly Payout of Income Distribution cum capital withdrawal option",
+        "IDCW - Payout & Re-investment of Income Distribution cum capital withdrawal option",
+        "Payout of Income Distribution cum capital withdrawal option- Direct",
+    ],
+)
+def test_every_option_of_a_fund_is_matched_to_the_same_entry(option: str) -> None:
+    from chavanni.core.feeds.mf_portfolios import _match_held_to_scheme_id
+
+    # The second fund's name shares words with the option, and must not be taken for it.
+    feed: list[Any] = [
+        {"scheme_id": "INCOME", "amc": "Sample AMC", "name": "Sample Large Cap Income Fund"},
+        {"scheme_id": "LARGE", "amc": "Sample AMC", "name": "Sample Large Cap Fund"},
+    ]
+    held: list[Any] = [
+        {"id": 1, "isin": None, "amfi_code": None, "amc": "", "name": f"Sample Large Cap Fund - Direct Plan - {option}"},
+        {"id": 2, "isin": None, "amfi_code": None, "amc": "", "name": f"Sample Large Cap Income Fund - Direct Plan - {option}"},
+    ]
+    assert _match_held_to_scheme_id(held, feed, isin_map={}, amfi_map={}) == {1: "LARGE", 2: "INCOME"}

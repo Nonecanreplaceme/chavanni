@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChartTokens } from "../charts/theme";
-import { buildMonthlyCashflowOption } from "./overviewCharts";
+import { buildHeroChartOption, buildMonthlyCashflowOption } from "./overviewCharts";
 import type { components } from "../api/schema";
 
 type Month = components["schemas"]["MonthlyCashflowDto"];
@@ -33,5 +33,37 @@ describe("buildMonthlyCashflowOption", () => {
       xAxis: { data: string[] };
     };
     expect(option.xAxis.data).toEqual(["Feb 26", "Mar 26 *"]);
+  });
+});
+
+describe("buildHeroChartOption", () => {
+  it("places points by date, names the benchmark it is given and heads the tooltip with the day", () => {
+    const point = (as_of: string, benchmark_pct: string | null) => ({
+      as_of,
+      portfolio_value: "100",
+      invested: "90",
+      twr_pct: "1.5",
+      benchmark_pct,
+    });
+    const day = (y: number, m: number, d: number) =>
+      [String(y), String(m).padStart(2, "0"), String(d).padStart(2, "0")].join("-");
+    const first = day(2020, 1, 1);
+    const last = day(2024, 6, 30);
+    const series = [point(first, null), point(last, "2.5")];
+    const option = buildHeroChartOption(series, "twr", false, "Nifty 50 (no dividends)")(
+      tokens
+    ) as unknown as {
+      xAxis: { type: string; axisPointer: { label: { formatter: (p: { value: number }) => string } } };
+      series: { name: string; data: unknown[] }[];
+    };
+    expect(option.xAxis.type).toBe("time");
+    expect(option.series[1].name).toBe("Nifty 50 (no dividends)");
+    expect(option.series[1].data).toEqual([
+      [first, null],
+      [last, 2.5],
+    ]);
+    // ECharts reads a plain date as local midnight.
+    const midnight = new Date(2024, 5, 30).getTime();
+    expect(option.xAxis.axisPointer.label.formatter({ value: midnight })).toBe("30 Jun 2024");
   });
 });

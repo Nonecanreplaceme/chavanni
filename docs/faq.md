@@ -30,7 +30,7 @@ A sale with no earlier purchase on record (for example because an earlier statem
 
 ### What is the difference between Portfolio TWR and XIRR?
 
-**Portfolio TWR** measures portfolio performance against **Nifty 50 TRI**; the difference is shown in percentage points (`pp`). **Your Money (XIRR)** reflects the timing and size of your own cashflows. Both show one decimal place, with `p.a.` when annualised.
+**Portfolio TWR** measures portfolio performance against **Nifty 50 TRI**; the difference is shown in percentage points (`pp`). If only the index without dividends could be downloaded, the label says **Nifty 50 (no dividends)**, and the portfolio looks a little better than it should. **Your Money (XIRR)** reflects the timing and size of your own cashflows. Both show one decimal place, with `p.a.` when annualised.
 
 ### Why is my PAN shown as `••••••XXXX`? How do I see it?
 

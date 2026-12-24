@@ -6344,6 +6344,16 @@ export interface components {
             /** Remaining Fees */
             remaining_fees: string | null;
             /**
+             * Cost With Fees
+             * @description Cost basis of the lot: remaining_cost plus remaining_fees. None when the cost is unknown.
+             */
+            cost_with_fees?: string | null;
+            /**
+             * Paid Cost With Fees
+             * @description cost_with_fees without any bonus-stripping adjustment; lots add up to the holding's cost_basis.
+             */
+            paid_cost_with_fees?: string | null;
+            /**
              * Holding Days
              * @description Days since holding_from; None when the term is unknown.
              */
@@ -7138,6 +7148,11 @@ export interface components {
             twr_annualised: boolean;
             /** Benchmark Twr Pct */
             benchmark_twr_pct: string | null;
+            /**
+             * Benchmark Label
+             * @description What to call the benchmark figures: the total return index, or the price index without dividends. None when there is no benchmark to compare with.
+             */
+            benchmark_label?: string | null;
             /** Xirr Pct */
             xirr_pct: string | null;
             /** Xirr Annualised */
@@ -7198,6 +7213,11 @@ export interface components {
              * @description Market value of the priced holdings counted in cost_unknown_count; None when that count is 0.
              */
             cost_unknown_value?: string | null;
+            /**
+             * Fd Snapshot Value
+             * @description Fixed-deposit balances from statements with no transactions: in net worth, but not in invested, gain, XIRR or TWR. None without any.
+             */
+            fd_snapshot_value?: string | null;
             /**
              * Unpriced Count
              * @description Holdings with no current price, whatever their cost (they are not also counted in cost_unknown_count). Invested and gain leave them out; net worth has no value for them.

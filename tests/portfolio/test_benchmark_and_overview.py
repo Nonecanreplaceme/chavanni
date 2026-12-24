@@ -9,12 +9,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
+import pytest
 from casparser.enums import CASFileType, FileType, TransactionType
 from fastapi.testclient import TestClient
 
 from chavanni.core.config import Config
-from chavanni.core.db.connect import connect_rw
+from chavanni.core.db.connect import connect_rw, write_tx
 from chavanni.core.db.migrate import migrate
+from chavanni.core.feeds import benchmark
 from chavanni.core.feeds.benchmark import MFAPI_NIFTY50_URL, NIFTY_CHART_URL, sync_nifty_benchmark
 from chavanni.core.ingest.instrument_kind import instrument_kind_for_row
 from chavanni.core.ingest.parsers.cas_pdf import parse_cas_pdf
@@ -38,7 +40,10 @@ def _auth_client(tmp_path: Path) -> tuple[Config, TestClient]:
     return cfg, client
 
 
-def test_sync_nifty_benchmark_mfapi_primary_yahoo_fallback_and_idempotency(tmp_path: Path) -> None:
+def test_sync_nifty_benchmark_mfapi_primary_yahoo_fallback_and_idempotency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(benchmark, "today_ist", lambda: date(2026, 12, 22))
     cfg = Config.load(data_dir=tmp_path / "data", config_dir=tmp_path / "cfg")
     cfg.ensure_dirs()
     migrate(cfg.db_path)
@@ -64,6 +69,13 @@ def test_sync_nifty_benchmark_mfapi_primary_yahoo_fallback_and_idempotency(tmp_p
 
         # Idempotent re-run updates cleanly without duplicating rows
         mfapi_payload["data"][0]["nav"] = "166.0000"
+        # A demo price on a day the download doesn't have must go: it's on another scale.
+        with write_tx(conn):
+            conn.execute(
+                "INSERT INTO prices (instrument_id, as_of, source, price, currency) "
+                "SELECT id, '2026-12-16', 'mfapi_nifty50_tri', '24650.00', 'INR' "
+                "FROM instruments WHERE kind = 'benchmark'"
+            )
         res2 = sync_nifty_benchmark(conn, http=http)
         assert res2["prices_upserted"] == 2
 
@@ -101,6 +113,13 @@ def test_sync_nifty_benchmark_mfapi_primary_yahoo_fallback_and_idempotency(tmp_p
         return httpx.Response(404)
 
     with httpx.Client(transport=httpx.MockTransport(_yahoo_fallback_handler)) as http:
+        # One failed download keeps the recent prices with dividends.
+        assert sync_nifty_benchmark(conn, http=http) == {
+            "prices_upserted": 0,
+            "source": "mfapi_nifty50_tri",
+            "data_date": "2026-12-15",
+        }
+        monkeypatch.setattr(benchmark, "today_ist", lambda: date(2026, 12, 23))
         res3 = sync_nifty_benchmark(conn, http=http)
     assert res3 == {"prices_upserted": 1, "source": "yahoo_nse", "data_date": "2025-12-12"}
     sources_left = {
@@ -120,6 +139,12 @@ def test_sync_nifty_benchmark_mfapi_primary_yahoo_fallback_and_idempotency(tmp_p
 def test_overview_rich_dashboard_payload_and_benchmark_series(tmp_path: Path) -> None:
     cfg, client = _auth_client(tmp_path)
     conn = connect_rw(cfg.db_path)
+    # A sync before the demo data stored real prices, on another scale.
+    payload = {"data": [{"date": f"{day:02d}-01-2026", "nav": "165.4321"} for day in range(1, 29)]}
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _req: httpx.Response(200, text=json.dumps(payload)))
+    ) as http:
+        sync_nifty_benchmark(conn, http=http)
     seed_demo_data(conn)
     conn.close()
 
@@ -136,10 +161,10 @@ def test_overview_rich_dashboard_payload_and_benchmark_series(tmp_path: Path) ->
     assert len(data["top_gainers"]) >= 1
     assert len(data["monthly_cashflows"]) == 12
     assert any(p["benchmark_pct"] is not None for p in data["twr_series"])
+    assert abs(Decimal(data["benchmark_twr_pct"])) < 50
 
     chips = {c["label"]: c for c in data["freshness_chips"]}
-    assert "Nifty 50 TRI" in chips
-    assert chips["Nifty 50 TRI"]["last_date"] is not None
+    assert chips["Nifty 50"]["last_date"] is not None
 
     # Asset mix values should be well-formed decimals summing cleanly
     total_pct = sum(Decimal(s["pct"]) for s in data["asset_mix"])

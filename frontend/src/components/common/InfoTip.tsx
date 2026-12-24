@@ -11,7 +11,7 @@ export const GLOSSARY = {
   TWR: {
     term: "TWR (Time-Weighted Return)",
     explanation:
-      "Return ignoring deposit and withdrawal timing. Compare directly with Nifty 50 TRI.",
+      "Return ignoring deposit and withdrawal timing. Compare directly with Nifty 50.",
   },
   XIRR: {
     term: "XIRR (Extended Internal Rate of Return)",

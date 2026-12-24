@@ -1,5 +1,6 @@
 import type { components } from "../api/schema";
 import type { ChartTokens } from "../charts/theme";
+import { dateAxis } from "../charts/dateAxis";
 import { fmtCompactInr, truncLabel } from "./overview";
 
 type OverviewResponse = components["schemas"]["OverviewResponse"];
@@ -7,7 +8,8 @@ type OverviewResponse = components["schemas"]["OverviewResponse"];
 export function buildHeroChartOption(
   series: OverviewResponse["twr_series"],
   perfMode: "twr" | "wealth",
-  privacy: boolean
+  privacy: boolean,
+  benchmarkLabel = "Nifty 50"
 ) {
   return (tokens: ChartTokens) => {
     const areaGrad = {
@@ -38,12 +40,7 @@ export function buildHeroChartOption(
           textStyle: { color: tokens.inkMuted, fontSize: 11 },
         },
         grid: { left: 68, right: 16, top: 32, bottom: 26 },
-        xAxis: {
-          type: "category" as const,
-          data: series.map((p) => p.as_of),
-          axisLine: { lineStyle: { color: tokens.rule } },
-          axisLabel: { color: tokens.inkMuted, fontSize: 11 },
-        },
+        xAxis: dateAxis(tokens),
         yAxis: {
           type: "value" as const,
           axisLabel: {
@@ -62,7 +59,7 @@ export function buildHeroChartOption(
             lineStyle: { color: tokens.main, width: 2.2 },
             itemStyle: { color: tokens.main },
             areaStyle: { color: areaGrad },
-            data: series.map((p) => Number(p.portfolio_value)),
+            data: series.map((p) => [p.as_of, Number(p.portfolio_value)]),
           },
           {
             name: "Net Invested",
@@ -71,7 +68,7 @@ export function buildHeroChartOption(
             showSymbol: false,
             lineStyle: { color: tokens.inkMuted, width: 1.6, type: "dashed" as const },
             itemStyle: { color: tokens.inkMuted },
-            data: series.map((p) => Number(p.invested)),
+            data: series.map((p) => [p.as_of, Number(p.invested)]),
           },
         ],
       };
@@ -84,7 +81,7 @@ export function buildHeroChartOption(
         borderColor: tokens.rule,
         textStyle: { color: tokens.ink, fontSize: 12 },
         valueFormatter: (val: unknown) =>
-          typeof val === "number"
+          typeof val === "number" && Number.isFinite(val)
             ? `${val >= 0 ? "+" : "−"}${Math.abs(val).toFixed(1)}%`
             : "—",
       },
@@ -94,12 +91,7 @@ export function buildHeroChartOption(
         textStyle: { color: tokens.inkMuted, fontSize: 11 },
       },
       grid: { left: 52, right: 16, top: 32, bottom: 26 },
-      xAxis: {
-        type: "category" as const,
-        data: series.map((p) => p.as_of),
-        axisLine: { lineStyle: { color: tokens.rule } },
-        axisLabel: { color: tokens.inkMuted, fontSize: 11 },
-      },
+      xAxis: dateAxis(tokens),
       yAxis: {
         type: "value" as const,
         axisLabel: { color: tokens.inkMuted, fontSize: 11, formatter: "{value}%" },
@@ -114,17 +106,20 @@ export function buildHeroChartOption(
           lineStyle: { color: tokens.main, width: 2.4 },
           itemStyle: { color: tokens.main },
           areaStyle: { color: areaGrad },
-          data: series.map((p) => (p.twr_pct !== null ? Number(p.twr_pct) : null)),
+          data: series.map((p) => [p.as_of, p.twr_pct !== null ? Number(p.twr_pct) : null]),
         },
         {
-          name: "Nifty 50 TRI",
+          name: benchmarkLabel,
           type: "line" as const,
           smooth: false,
           connectNulls: true,
           showSymbol: false,
           lineStyle: { color: tokens.compare, width: 1.8, type: "dashed" as const },
           itemStyle: { color: tokens.compare },
-          data: series.map((p) => (p.benchmark_pct !== null ? Number(p.benchmark_pct) : null)),
+          data: series.map((p) => [
+            p.as_of,
+            p.benchmark_pct !== null ? Number(p.benchmark_pct) : null,
+          ]),
         },
       ],
     };

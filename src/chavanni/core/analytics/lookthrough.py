@@ -45,6 +45,7 @@ from chavanni.core.ledger.models import (
     MfHoldingRow,
     ReplayResult,
     classify_asset_label,
+    is_fund_isin,
 )
 from chavanni.core.ledger.quality import (
     DISCLOSURE_INVALID,
@@ -406,11 +407,24 @@ def _is_company_share(h: HoldingSummary) -> bool:
     return True
 
 
+def _in_base(h: HoldingSummary) -> bool:
+    """Whether look-through covers this holding. A bond, preference share or warrant that a broker
+    lists as a share is not: `BASE_DESCRIPTION` leaves it out like every other bond."""
+    if h.kind not in _BASE_KINDS:
+        return False
+    return (
+        h.kind != "equity"
+        or is_fund_isin(h.isin)
+        or _is_company_share(h)
+        or _direct_non_company_class(h) == "trust units"
+    )
+
+
 def _direct_non_company_class(h: HoldingSummary) -> str:
     kind = isin_security_kind(h.isin)
     if kind == "trust":
         return "trust units"
-    if kind == "fund_unit":
+    if is_fund_isin(h.isin):
         return "fund units"
     if kind == "not_share":
         return "not a share"
@@ -716,7 +730,7 @@ def _analyze_base(
         )
 
     for h in holdings_list:
-        if h.kind not in _BASE_KINDS:
+        if not _in_base(h):
             continue
         base_count += 1
         if h.market_value is None:
@@ -792,8 +806,8 @@ def _analyze_base(
             uncovered_value += value
             asset_class = _direct_non_company_class(h)
             detail = (
-                "A REIT/InvIT unit, bond or other non-share is not a company share for the "
-                "single-stock warning or look-through companies."
+                "A REIT/InvIT or fund unit is not a company share for the single-stock warning or "
+                "look-through companies."
             )
             uncovered.append(
                 _make_uncovered(h, value, NOT_EQUITY, asset_class=asset_class, detail=detail)
@@ -1394,8 +1408,8 @@ def _compute_look_through(
     weights = [u.total_value / company_total for u in underlying] if company_total > ZERO else []
     eff_stocks = effective_stocks(weights)
     top_10 = (
-        min(HUNDRED, sum((u.total_pct for u in underlying[:10]), ZERO)).quantize(TENTH)
-        if underlying
+        _pct(sum((u.total_value for u in underlying[:10]), ZERO) / company_total * HUNDRED)
+        if company_total > ZERO
         else None
     )
 

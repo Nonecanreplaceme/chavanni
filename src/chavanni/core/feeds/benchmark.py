@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import math
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 import httpx
 
-from chavanni.core.clock import IST
+from chavanni.core.benchmark import PRICE_INDEX_SOURCE, TRI_SOURCE
+from chavanni.core.clock import IST, today_ist
 from chavanni.core.db.connect import write_tx
 from chavanni.core.feeds.historical_equity import HEADERS
 
 MFAPI_NIFTY50_URL = "https://api.mfapi.in/mf/120716"  # UTI Nifty 50 Index Fund - Direct Growth (TRI proxy)
 NIFTY_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/%5ENSEI?range=10y&interval=1d"
+
+# How old the stored total-return prices may be before the price index replaces them: longer than
+# a long weekend and a failed download, short enough that the comparison stays close to today.
+TRI_KEEP_DAYS = 7
 
 
 def _parse_benchmark_payload(payload: dict) -> tuple[list[tuple[str, str]], str]:
@@ -37,7 +42,7 @@ def _parse_benchmark_payload(payload: dict) -> tuple[list[tuple[str, str]], str]
             if px.is_finite() and px > Decimal("0"):
                 rows.append((parsed_d, str(px.quantize(Decimal("0.0001")))))
         if rows:
-            return rows, "mfapi_nifty50_tri"
+            return rows, TRI_SOURCE
 
     result = (payload.get("chart") or {}).get("result") or []
     if result:
@@ -57,24 +62,40 @@ def _parse_benchmark_payload(payload: dict) -> tuple[list[tuple[str, str]], str]
             px = Decimal(str(round(close_f, 2)))
             y_rows.append((d, str(px)))
         if y_rows:
-            return y_rows, "yahoo_nse"
+            return y_rows, PRICE_INDEX_SOURCE
 
     return [], "unknown"
+
+
+def _newest_tri_date(conn: sqlite3.Connection) -> str | None:
+    return conn.execute(
+        "SELECT MAX(p.as_of) FROM prices p JOIN instruments i ON i.id = p.instrument_id "
+        "WHERE i.kind = 'benchmark' AND i.ticker = 'NIFTY50' AND p.source = ?",
+        (TRI_SOURCE,),
+    ).fetchone()[0]
 
 
 def sync_nifty_benchmark(
     conn: sqlite3.Connection,
     http: httpx.Client | None = None,
 ) -> dict[str, object]:
-    """Ensure BENCHMARK:NIFTY50 instrument exists and sync daily Nifty 50 TRI proxy closes."""
+    """Ensure BENCHMARK:NIFTY50 instrument exists and sync daily Nifty 50 TRI proxy closes.
+
+    The price index is used only when there are no recent total-return prices: one failed download
+    must not move the comparison by more than a point and back again the next day.
+    """
     own_client = http is None
     client = http or httpx.Client(timeout=30.0, follow_redirects=True, headers=HEADERS)
     rows: list[tuple[str, str]] = []
-    source_used = "mfapi_nifty50_tri"
+    source_used = TRI_SOURCE
     last_exc: Exception | None = None
 
     try:
         for url in (MFAPI_NIFTY50_URL, NIFTY_CHART_URL):
+            if url == NIFTY_CHART_URL:
+                kept = _newest_tri_date(conn)
+                if kept and kept >= (today_ist() - timedelta(days=TRI_KEEP_DAYS)).isoformat():
+                    return {"prices_upserted": 0, "source": TRI_SOURCE, "data_date": kept}
             try:
                 resp = client.get(url)
                 resp.raise_for_status()
@@ -111,11 +132,11 @@ def sync_nifty_benchmark(
         else:
             bench_id = int(row["id"])
 
-        # Remove benchmark prices from other sources (e.g., index-point Yahoo closes vs TRI NAVs)
-        # so cumulative returns never mix incomparable price scales.
+        # Remove prices from other sources (index points vs TRI NAVs) and any the download doesn't
+        # have (demo prices), so cumulative returns never mix incomparable price scales.
         conn.execute(
-            "DELETE FROM prices WHERE instrument_id = ? AND source != ?",
-            (bench_id, source_used),
+            "DELETE FROM prices WHERE instrument_id = ? AND (source != ? OR as_of >= ?)",
+            (bench_id, source_used, min(d for d, _ in rows)),
         )
         conn.executemany(
             """
