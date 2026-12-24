@@ -1044,6 +1044,9 @@ class HoldingsSummaryResponse(BaseModel):
     invested_quality: QualityDto
     market_value_quality: QualityDto
     gain_quality: QualityDto
+    ledger_event_count: int = Field(
+        description="All ledger events in this scope; `/api/events` gives the newest `limit`."
+    )
 
 
 class LotDto(BaseModel):

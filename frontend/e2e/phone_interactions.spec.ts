@@ -822,9 +822,9 @@ test("Esc on a phone closes a panel even when pressed right after opening it", a
   await expect(details).toBeFocused();
 });
 
-test("at 1500px the holding panel is non-modal; below 1500 it still traps focus", async ({ page }) => {
+test("at 1440px the holding panel is non-modal; below 1440 it still traps focus", async ({ page }) => {
   test.setTimeout(120_000);
-  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await openApp(page, "/holdings");
   await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const positionsTable = page
@@ -850,7 +850,7 @@ test("at 1500px the holding panel is non-modal; below 1500 it still traps focus"
   expect(await row.evaluate((el) => el === document.activeElement)).toBe(true);
 
   // Just below the non-modal width, Tab still stays inside the panel.
-  await page.setViewportSize({ width: 1499, height: 900 });
+  await page.setViewportSize({ width: 1439, height: 900 });
   await page.goto(`${server.url}/holdings`);
   await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   row = page.getByRole("row", { name: new RegExp(HOLDING.name) });

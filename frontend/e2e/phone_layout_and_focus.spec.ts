@@ -258,11 +258,11 @@ for (const width of [390, 1280]) test(`Transactions fit at ${width}px for every 
   }
 });
 
-test("resizing across 1500px keeps focus, even in a form field, and Esc returns it to the row", async ({
+test("resizing across 1440px keeps focus, even in a form field, and Esc returns it to the row", async ({
   page,
 }) => {
   test.setTimeout(120_000);
-  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await openApp(page, "/holdings");
   await expect(page.getByRole("tab", { name: /Positions \(/ })).toBeVisible();
   const table = page
@@ -283,7 +283,7 @@ test("resizing across 1500px keeps focus, even in a form field, and Esc returns 
   await expect(field).toBeFocused();
   await page.setViewportSize({ width: 1200, height: 900 });
   await expect(field).toBeFocused();
-  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await expect(field).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
@@ -306,8 +306,7 @@ test("opening a second row with the keyboard and pressing Esc returns focus to t
   const first = rows.nth(0);
   const second = rows.nth(1);
   const secondName =
-    (await second.locator("td").first().locator("span.truncate").first().textContent())?.trim() ||
-    "";
+    (await second.locator("td").first().locator("span").first().textContent())?.trim() || "";
   await first.focus();
   await page.keyboard.press("Enter");
   const panel = page.getByRole("complementary", { name: secondName });

@@ -1,7 +1,7 @@
 import { Download, Lock, ShieldCheck, Upload } from "../ui/icons";
 import React, { useRef, useState } from "react";
 import type { components } from "../../api/schema";
-import { dataModeHeaders } from "../../lib/api";
+import { apiFetch, dataModeHeaders } from "../../lib/api";
 import { Button, Callout, Card, Field, Input } from "../ui";
 import { RestoreConfirmDialog } from "./RestoreConfirmDialog";
 
@@ -53,7 +53,7 @@ export const FullBackupCard: React.FC<FullBackupCardProps> = ({
     }
     setBusy(true);
     try {
-      const res = await fetch("/api/backup/full", {
+      const res = await apiFetch("/api/backup/full", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...dataModeHeaders() },
         body: JSON.stringify({ passphrase }),
@@ -118,7 +118,7 @@ export const FullBackupCard: React.FC<FullBackupCardProps> = ({
     fd.append("passphrase", restorePassphrase);
     fd.append("confirm", "true");
     try {
-      const res = await fetch("/api/backup/restore/upload", {
+      const res = await apiFetch("/api/backup/restore/upload", {
         method: "POST",
         headers: { ...dataModeHeaders() },
         body: fd,

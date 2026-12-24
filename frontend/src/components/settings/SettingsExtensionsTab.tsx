@@ -12,7 +12,7 @@ import {
 } from "../ui/icons";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
-import { apiJson, dataModeHeaders } from "../../lib/api";
+import { apiFetch, apiJson, dataModeHeaders } from "../../lib/api";
 import { formatIst } from "../../lib/istDate";
 import { ToggleSwitch } from "../common/ToggleSwitch";
 import { PluginCardView } from "../overview/OverviewPluginCards";
@@ -393,7 +393,7 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
     try {
       const form = new FormData();
       form.append("file", file);
-      const res = await fetch(`/api/extensions/plugins/upload${replace ? "?replace=true" : ""}`, {
+      const res = await apiFetch(`/api/extensions/plugins/upload${replace ? "?replace=true" : ""}`, {
         method: "POST",
         headers: dataModeHeaders(),
         body: form,

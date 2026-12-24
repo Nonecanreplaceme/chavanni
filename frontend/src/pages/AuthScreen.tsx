@@ -26,9 +26,13 @@ export interface AuthScreenProps {
   isDesktopApp?: boolean;
   hasLegacyPasskeys?: boolean;
   onAuthenticated: () => void;
+  /** A new recovery key is on screen until `onAuthenticated`. */
+  onRecoveryKeyShown?: () => void;
   webauthnError?: string | null;
   /** Why a sign-in link didn't work. */
   signInError?: string | null;
+  /** The person was signed in on this page, and their work waits behind this screen. */
+  sessionEnded?: boolean;
 }
 
 async function readErrorDetail(res: Response, fallback: string): Promise<string> {
@@ -70,8 +74,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   isDesktopApp = false,
   hasLegacyPasskeys = false,
   onAuthenticated,
+  onRecoveryKeyShown,
   webauthnError = null,
   signInError = null,
+  sessionEnded = false,
 }) => {
   const [mode, setMode] = useState<"passkey" | "recovery" | "bootstrap">(
     scope === "passkey_recovery_only" || !hasPasskeys ? "bootstrap" : "passkey"
@@ -240,6 +246,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       const data = await verRes.json();
       if (data.recovery_key) {
         setIssuedRecoveryKey(data.recovery_key);
+        onRecoveryKeyShown?.();
       } else {
         onAuthenticated();
       }
@@ -273,8 +280,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-[1.05fr_1fr] bg-surface text-ink">
-      {/* Left Brand Showcase Vault */}
-      <section className="relative overflow-hidden bg-brand text-brand-ink p-8 sm:p-12 lg:p-16 flex flex-col justify-between">
+      {/* Left Brand Showcase Vault. On a phone it would push sign-in off the screen for someone who
+          was using the app a moment ago. */}
+      <section
+        className={`relative overflow-hidden bg-brand text-brand-ink p-8 sm:p-12 lg:p-16 flex-col justify-between ${
+          sessionEnded ? "hidden lg:flex" : "flex"
+        }`}
+      >
         {/* Subtle guilloche radial coin motif */}
         <svg
           aria-hidden="true"
@@ -362,7 +374,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         <ThemeMenu variant="secondary" className="self-end sm:absolute sm:top-5 sm:right-5" />
 
         <Card className="w-full max-w-md p-6 sm:p-8 space-y-5">
-          {dataMode === "sample" && (
+          {sessionEnded && (
+            <div role="status">
+              <Callout tone="info">
+                <strong>You were signed out.</strong> Sign in to carry on where you were. What you
+                typed is still there.
+              </Callout>
+            </div>
+          )}
+          {dataMode === "sample" && !sessionEnded && (
             <div role="status">
               <Callout tone="info">
                 <strong>Sample data is active.</strong> Sign in to explore the made-up sample

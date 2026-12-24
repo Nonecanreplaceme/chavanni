@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronRight, Download, FileText, RefreshCw } from "../ui/icons";
 import React, { useCallback, useState } from "react";
 import type { components } from "../../api/schema";
-import { apiJson, dataModeHeaders } from "../../lib/api";
+import { apiFetch, apiJson, dataModeHeaders } from "../../lib/api";
 import { Button, Card } from "../ui";
 
 type DiagnosticsResponse = components["schemas"]["DiagnosticsResponse"];
@@ -41,7 +41,7 @@ export const DiagnosticsCard: React.FC = () => {
     setDownloading(true);
     setError(null);
     try {
-      const res = await fetch("/api/settings/diagnostics/download?lines=1000", {
+      const res = await apiFetch("/api/settings/diagnostics/download?lines=1000", {
         method: "GET",
         headers: { ...dataModeHeaders() },
       });

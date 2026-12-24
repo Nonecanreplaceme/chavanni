@@ -1,6 +1,7 @@
 import { Download } from "../components/ui/icons";
 import React, { useEffect, useState } from "react";
 import type { components } from "../api/schema";
+import { apiFetch } from "../lib/api";
 import { InfoTip } from "../components/common/InfoTip";
 import { PanText } from "../components/common/PanText";
 import { QualityBadge } from "../components/common/QualityBadge";
@@ -136,7 +137,7 @@ export const TaxPage: React.FC<TaxPageProps> = ({
     setDownloadError(null);
     const href = `/api/tax-pack.zip?fy=${encodeURIComponent(selectedFy)}&pan_id=${encodeURIComponent(selectedPan)}`;
     try {
-      const response = await fetch(href, { credentials: "same-origin" });
+      const response = await apiFetch(href, { credentials: "same-origin" });
       if (!response.ok) {
         let message = `Could not download the tax pack (HTTP ${response.status}).`;
         try {

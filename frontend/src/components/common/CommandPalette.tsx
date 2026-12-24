@@ -22,6 +22,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { panOptionLabel } from "../../lib/pan";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 import type { components } from "../../api/schema";
+import { apiFetch } from "../../lib/api";
 import type { NavTab, PanOption } from "../shell/AppShell";
 import { setTheme, setThemeMode, useTheme } from "../../theme/store";
 import { MODES, THEMES } from "../../theme/themes";
@@ -128,7 +129,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/instruments/search?q=${encodeURIComponent(q)}`);
+        const res = await apiFetch(`/api/instruments/search?q=${encodeURIComponent(q)}`);
         if (res.ok) {
           const rows = (await res.json()) as InstrumentSearchDto[];
           setRemoteHits(rows.slice(0, 6));

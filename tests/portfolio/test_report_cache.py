@@ -762,3 +762,24 @@ def test_unmatched_sales_reuses_the_cached_replay(tmp_path: Path, monkeypatch) -
         assert client.get("/api/unmatched-sales").status_code == 200
         assert len(replays) == 1
         assert replays[0] is not None
+
+
+def test_event_count_matches_the_events_list(tmp_path: Path) -> None:
+    cfg, client = _setup(tmp_path)
+    conn = connect_rw(cfg.db_path)
+    now = "2026-12-20T00:00:00+00:00"
+    with write_tx(conn):
+        acc, inst = conn.execute("SELECT account_id, instrument_id FROM ledger_events").fetchone()
+        conn.executemany(
+            "INSERT INTO ledger_events (event_type, account_id, instrument_id, trade_date, quantity, "
+            "price, amount, fees, currency, source_kind, dedup_key, occurrence_index, detail, created_at) "
+            "VALUES ('BUY', ?, ?, '2026-01-12', '1', '100', '100', '0', 'INR', 'manual', ?, 0, '{}', ?)",
+            [(acc, inst, f"more-{i}", now) for i in range(1100)],
+        )
+    conn.close()
+    with client:
+        for bucket, expected in (("all", 1101), ("equity", 1101), ("mutual_funds", 0)):
+            summary = client.get(f"/api/holdings/summary?bucket={bucket}").json()
+            assert summary["ledger_event_count"] == expected
+            query = f"/api/events?bucket={bucket}&limit={max(expected, 1)}"
+            assert len(client.get(query).json()) == expected

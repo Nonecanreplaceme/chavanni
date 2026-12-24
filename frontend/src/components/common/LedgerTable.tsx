@@ -11,7 +11,7 @@ import {
 import { ArrowDown, ArrowUp, Search, X } from "../ui/icons";
 import React, { useEffect, useRef, useState } from "react";
 import { takesTyping } from "../../lib/keyboard";
-import { Card, IconButton, Input } from "../ui";
+import { Button, Card, IconButton, Input } from "../ui";
 
 export interface LedgerTableProps<T> {
   data: T[];
@@ -32,6 +32,8 @@ export interface LedgerTableProps<T> {
   renderExpandedRow?: (row: T) => React.ReactNode;
   /** Phone card view using the same filtered and sorted rows as the table. */
   renderCards?: (rows: T[], table: Table<T>) => React.ReactNode;
+  /** Draw this many rows at first, with a button for more. Filter, sort and totals use them all. */
+  rowsAtOnce?: number;
 }
 
 export function LedgerTable<T>({
@@ -51,9 +53,11 @@ export function LedgerTable<T>({
   isRowExpanded,
   renderExpandedRow,
   renderCards,
+  rowsAtOnce = Infinity,
 }: LedgerTableProps<T>) {
   const [sorting, setSorting] = useState<SortingState>(initialSorting);
   const [globalFilter, setGlobalFilter] = useState(defaultFilter);
+  const [rowLimit, setRowLimit] = useState(rowsAtOnce);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -86,8 +90,10 @@ export function LedgerTable<T>({
 
   const numSet = new Set(numericColumnIds);
   const filteredRows = table.getFilteredRowModel().rows;
-  const renderedRows = table.getRowModel().rows;
-  const visibleRows = renderedRows.map((r) => r.original);
+  const allRows = table.getRowModel().rows;
+  const visibleRows = allRows.map((r) => r.original);
+  const drawnRows = allRows.slice(0, rowLimit);
+  const rowsLeft = allRows.length - drawnRows.length;
   const footer =
     typeof footerRow === "function" ? footerRow(visibleRows) : footerRow;
 
@@ -127,7 +133,7 @@ export function LedgerTable<T>({
         </div>
       </div>
 
-      {renderCards && <div className="md:hidden">{renderCards(visibleRows, table)}</div>}
+      {renderCards && <div className="md:hidden">{renderCards(visibleRows.slice(0, rowLimit), table)}</div>}
       <Card className={`${renderCards ? "hidden md:block" : ""} overflow-x-auto`} tabIndex={0} aria-label="Scrollable table">
         <table className={`cv-ledger-table ${compact ? "cv-ledger-table-compact" : ""}`}>
           <thead>
@@ -159,7 +165,7 @@ export function LedgerTable<T>({
             ))}
           </thead>
           <tbody>
-            {table.getRowModel().rows.length === 0 ? (
+            {allRows.length === 0 ? (
               <tr>
                 <td
                   colSpan={columns.length}
@@ -172,7 +178,7 @@ export function LedgerTable<T>({
                 </td>
               </tr>
             ) : (
-              table.getRowModel().rows.map((row) => {
+              drawnRows.map((row) => {
                 const rowKey = getRowId ? getRowId(row.original) : undefined;
                 const isSelected =
                   selectedRowId !== null &&
@@ -234,6 +240,17 @@ export function LedgerTable<T>({
           {footer && <tfoot>{footer}</tfoot>}
         </table>
       </Card>
+      {rowsLeft > 0 && (
+        <div className="flex flex-wrap items-center justify-center gap-3 text-sm text-ink-muted">
+          <span>
+            {drawnRows.length.toLocaleString("en-IN")} of {allRows.length.toLocaleString("en-IN")}{" "}
+            rows shown
+          </span>
+          <Button size="sm" onClick={() => setRowLimit((n) => n + rowsAtOnce)}>
+            Show {Math.min(rowsLeft, rowsAtOnce).toLocaleString("en-IN")} more
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

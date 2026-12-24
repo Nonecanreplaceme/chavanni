@@ -81,4 +81,27 @@ describe("LedgerTable filtering and totals", () => {
     await user.click(screen.getByRole("columnheader", { name: "Amount" }));
     expect(screen.getAllByRole("row").slice(1)[0].textContent).toContain("Apex Fund");
   });
+
+  it("draws a long list in steps, while the filter and totals use every row", async () => {
+    const user = userEvent.setup();
+    const many = Array.from({ length: 25 }, (_, i) => ({ name: `Share ${i + 1}`, amount: 1 }));
+    render(
+      <LedgerTable
+        data={many}
+        columns={columns}
+        rowsAtOnce={10}
+        renderToolbar={(filtered) => <span>Toolbar total {filtered.length}</span>}
+      />
+    );
+    const drawn = () => screen.getAllByRole("row").length - 1;
+    expect(drawn()).toBe(10);
+    expect(screen.getByText("Toolbar total 25")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Show 10 more" }));
+    await user.click(screen.getByRole("button", { name: "Show 5 more" }));
+    expect(drawn()).toBe(25);
+    expect(screen.queryByRole("button", { name: /more/ })).toBeNull();
+
+    await user.type(screen.getByPlaceholderText("Filter rows…"), "Share 25");
+    expect(drawn()).toBe(1);
+  });
 });
