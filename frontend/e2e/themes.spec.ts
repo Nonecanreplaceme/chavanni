@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { Page } from "@playwright/test";
 import { disposeServer, expect, signInWithCreateSession, startServer, test, type AppServer } from "./fixtures";
 import { addAxeFailures, addOverflowFailures } from "./uiChecks";
@@ -11,7 +13,7 @@ test.afterAll(async () => {
 });
 
 /** Opens the app with a theme already saved, as on a later visit. */
-async function openWith(page: Page, theme: string, mode: string, path: string) {
+async function openWith(page: Page, theme: string, mode: string, place: string) {
   await page.addInitScript(
     ([look, light]) => {
       if (localStorage.getItem("chavanni_look")) return;
@@ -22,7 +24,7 @@ async function openWith(page: Page, theme: string, mode: string, path: string) {
   );
   await signInWithCreateSession(server, page.context());
   // "load" would wait for the theme's files too, which one test holds back.
-  await page.goto(`${server.url}${path}`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${server.url}${place}`, { waitUntil: "domcontentloaded" });
 }
 
 const privacyButton = (page: Page) => page.getByRole("button", { name: /^(Privacy|Masked)/ }).first();
@@ -35,6 +37,11 @@ test("letters typed on a dropdown choose from it and never reach the page shortc
   await page.getByRole("combobox").first().focus();
   await page.keyboard.type("pgt", { delay: 60 });
   await expect(privacyButton(page)).toHaveAttribute("aria-pressed", masked!);
+  // "/" jumps to the table's search box, but not from here.
+  await page.keyboard.press("Escape");
+  await page.getByRole("combobox").first().focus();
+  await page.keyboard.press("/");
+  await expect(page.getByRole("combobox").first()).toBeFocused();
   expect(page.url()).toBe(url);
 
   // Away from a field the shortcuts still work.
@@ -90,17 +97,57 @@ for (const [theme, name] of [["quartz", "Quartz"], ["glaze", "Glaze"], ["lime", 
     const failures: string[] = [];
     for (const mode of ["light", "dark"]) {
       await page.evaluate((m) => localStorage.setItem("chavanni_theme", m), mode);
-      for (const path of ["/#settings?tab=family", "/#settings?tab=system", "/#holdings"]) {
-        await page.goto(`${server.url}${path}`);
+      for (const place of ["/#settings?tab=family", "/#settings?tab=system", "/#holdings"]) {
+        await page.goto(`${server.url}${place}`);
         await page.reload();
         await expect(page.locator("html")).toHaveAttribute("data-theme", mode);
         await expect(page.locator("main").getByRole("heading").first()).toBeVisible();
-        await addAxeFailures(page, `${name} ${path} (${mode})`, failures);
+        await addAxeFailures(page, `${name} ${place} (${mode})`, failures);
       }
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await addOverflowFailures(page, `${name} holdings at 390px`, failures);
     expect(failures, failures.join("\n")).toEqual([]);
     expect(problems).toEqual([]);
+  });
+
+  test(`${name} shows a whole warning, and Enter never confirms it`, async ({ page }) => {
+    await openWith(page, theme, "light", "/#settings?tab=system");
+    const folder = path.join(server.temp.root, "second-backups");
+    fs.mkdirSync(folder, { recursive: true });
+    const headers = { Origin: server.url };
+    for (const saved of [
+      await page.request.patch(`${server.url}/api/settings/preferences`, {
+        headers,
+        data: { preferences: { backup_second_dir: folder }, confirm_backup_second_dir: true },
+      }),
+      await page.request.put(`${server.url}/api/settings/second-backup/encryption`, {
+        headers,
+        data: { passphrase: "correct horse battery staple" },
+      }),
+    ]) {
+      expect(saved.ok(), await saved.text()).toBe(true);
+    }
+    let turnedOff = false;
+    page.on("request", (r) => (turnedOff ||= r.method() === "DELETE"));
+    for (const [width, height] of [[1280, 800], [390, 844], [640, 320]]) {
+      await page.setViewportSize({ width, height });
+      await page.reload();
+      await page.getByRole("button", { name: "Turn off encryption" }).click();
+      const dialog = page.getByRole("alertdialog", { name: "Turn off encryption?" });
+      await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+      const cut = await dialog
+        .getByRole("heading")
+        .evaluate((el) => el.clientWidth === 0 || el.scrollWidth > el.clientWidth);
+      expect(cut, `title cut off at ${width}px`).toBe(false);
+      for (const words of [/Anyone who can open this folder/, /you still need their passphrase/]) {
+        await dialog.getByText(words).scrollIntoViewIfNeeded();
+        await expect(dialog.getByText(words)).toBeInViewport({ ratio: 0.9 });
+      }
+      await dialog.getByRole("button", { name: "Cancel" }).focus();
+      await page.keyboard.press("Enter");
+      await expect(dialog).toHaveCount(0);
+    }
+    expect(turnedOff).toBe(false);
   });
 }

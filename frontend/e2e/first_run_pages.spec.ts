@@ -192,7 +192,8 @@ test("two PANs: every page loads and Tax keeps the family picker", async ({ page
   await page.goto(twoPanServer.url);
   const scope = page.getByLabel("PAN scope");
   await expect(scope).toHaveText("Family (All PANs)");
-  expect(await optionNames(scope)).toHaveLength(3);
+  // The people arrive a moment after the page.
+  await expect.poll(async () => (await optionNames(scope)).length).toBe(3);
   await expectMainReady(page);
   await expectNoTechnicalTerms(page);
 
