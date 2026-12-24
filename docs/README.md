@@ -1,6 +1,6 @@
 # Chavanni documentation
 
-Chavanni is a local-first Indian portfolio and tax workbench for a multi-PAN household. It runs on your own Linux machine, keeps an append-only ledger in local SQLite, and uses only public market-data feeds.
+Chavanni is a local-first Indian portfolio and tax workbench for a multi-PAN household. It runs on your own Mac or Linux machine, keeps an append-only ledger in local SQLite, and uses only public market-data feeds.
 
 ## Start here
 

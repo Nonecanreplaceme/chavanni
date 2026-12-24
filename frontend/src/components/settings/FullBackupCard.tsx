@@ -123,7 +123,10 @@ export const FullBackupCard: React.FC<FullBackupCardProps> = ({
         body: fd,
       });
       if (!res.ok) {
-        let detail = `Restore failed (${res.status})`;
+        let detail =
+          res.status === 413
+            ? "The web server in front of Chavanni, such as Caddy or nginx, refused this file because of its size. Nothing was changed. Raise its upload limit to 513 MiB for /api/backup/restore/upload, as in Chavanni's deploy/Caddyfile, or restore with the command line."
+            : `Restore failed (${res.status})`;
         try {
           const body = await res.json();
           if (body?.detail) detail = String(body.detail);
@@ -318,6 +321,7 @@ export const FullBackupCard: React.FC<FullBackupCardProps> = ({
         mode="encrypted-full"
         busy={restoreBusy}
         error={restoreDialogError}
+        mayHaveScheduler={showCliCommands}
         onConfirm={confirmRestoreUpload}
         onClose={() => {
           setRestoreDialogOpen(false);

@@ -759,8 +759,9 @@ export const InboxAlertsTab: React.FC<InboxAlertsTabProps> = ({
             <div>
               <h2 className="text-[15px] font-semibold">Phone webhook</h2>
               <p className="text-[12px] text-[var(--cv-ink-muted)]">
-                Optional HTTPS webhook for sending Inbox alerts to your phone. PANs and 12-digit
-                PRANs are automatically blocked before any request leaves Chavanni.
+                Optional HTTPS webhook for sending Inbox alerts to your phone. Alerts can contain
+                names, holdings and rupee amounts, and the service you choose can read them.
+                Messages with a PAN or a 12-digit PRAN are never sent.
               </p>
             </div>
             <button

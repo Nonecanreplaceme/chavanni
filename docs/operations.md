@@ -31,6 +31,7 @@ chavanni_csv = 90
 amfi_nav = 3
 nse_bhavcopy = 4
 mf_portfolios = 40
+corporate_actions = 4
 ```
 
 | Section | Key | Default | Editable in Settings |
@@ -42,17 +43,20 @@ mf_portfolios = 40
 | `[staleness_days]` | `amfi_nav` | `3` | Yes — AMFI NAV feed |
 | `[staleness_days]` | `nse_bhavcopy` | `4` | Yes — NSE Bhavcopy |
 | `[staleness_days]` | `mf_portfolios` | `40` | Yes — MF portfolio disclosures |
+| `[staleness_days]` | `corporate_actions` | `4` | No |
 
 Config-only per-source values are honored while no Settings value is saved for that group. Saving a grouped Settings field writes the same value for every source in the group. When running locally via `chavanni start`, `[web]` host/origin/cookie overrides are applied in memory only and do not modify `config.toml`.
 
 ## What leaves your machine
 
-Your ledger, statements, and PANs stay local. Chavanni downloads public market data from these services:
+Your ledger, statements, and PANs stay on your machine unless you connect something to it: a [phone webhook](#phone-webhooks-and-connected-apps) or a connected app. Chavanni downloads public market data from these services:
 
 | Service | When | Request | Reveals holdings? |
 | --- | --- | --- | --- |
 | AMFI (`portal.amfiindia.com`) | `sync-nav`; immediate refresh after adding an unpriced fund/ETF | Public `NAVAll.txt` | No |
 | NSE archives (`nsearchives.nseindia.com`, `niftyindices.com`) | `sync-bhavcopy`, `sync-equity-metadata`; immediate refresh after adding an unpriced stock/ETF/SGB | Daily bhavcopy and index constituents | No |
+| NSE archives (`nsearchives.nseindia.com`) | `sync-corporate-actions`, **on by default** | Daily `PR<date>.zip` with every company's corporate actions, and the bhavcopy | No |
+| **BSE (`www.bseindia.com`)** | `sync-corporate-actions`, only while you hold a share that only BSE lists | Daily price file for all shares | **Only that you hold such a share**, not which one |
 | Protean CRA (`www.npscra.proteantech.in`) | **Off by default.** Only after enabling NPS NAV download: `sync-nav`/`sync-all` for held NPS schemes, `sync-nps-nav`, and immediate refresh after adding an unpriced NPS scheme | Public daily `NAV_File_DDMMYYYY.zip` | No |
 | GitHub | `sync-mf-portfolios`, `sync-historical-nav`; immediate refresh after adding an unpriced fund/ETF | Public `india-mutual-funds-info` and `historical-mf-data` archives | No |
 | GitHub Releases (`api.github.com`) | Desktop app update check (once every 24 hours, or when clicking **Check for updates**); disabled in sample mode or via `CHAVANNI_NO_UPDATE_CHECK=1` | `GET /repos/shantanugoel/chavanni/releases/latest` | No |
@@ -61,7 +65,14 @@ Your ledger, statements, and PANs stay local. Chavanni downloads public market d
 | **mfapi.in** | `sync-historical-nav` (also `sync-all` and post-import refresh) | **AMFI scheme code of each held fund/ETF** | **Yes**, unless per-holding lookups are off |
 | **Yahoo Finance** | `sync-historical-equity` (also `sync-all` and post-import refresh) | **Ticker of each held stock/ETF/SGB** | **Yes**, unless per-holding lookups are off |
 
-Every service also sees your IP address and request time. No request carries a PAN, name, amount, or quantity. Sample mode makes no network requests.
+Every service also sees your IP address and request time. None of these requests carries a PAN, name, amount, or quantity. Sample mode makes no network requests.
+
+### Phone webhooks and connected apps
+
+Both are off until you set them up.
+
+- **Phone webhook** (**Inbox → Alerts**): each alert goes to the service you choose: Telegram, ntfy, Discord, Slack, or your own address. **Alerts can contain a person's label, the names of holdings, and rupee amounts**, such as "Bosch Ltd is 35.1% of your portfolio (₹1,09,470 of ₹3,11,622)". Messages with a PAN or a 12-digit PRAN are not sent.
+- **Connected apps and AI** (**Settings → Connected apps & AI**): an app with a token that can read gets the names, holdings, amounts, and masked PANs that its token allows. An AI app usually sends them on to its provider.
 
 ### Turning off per-holding lookups
 
@@ -92,7 +103,7 @@ Backups live under `<data_dir>/backups/`:
 | optional second folder (`backup_second_dir`) | same backup job, copied after the local copy | 14 daily, 12 monthly; only files this installation wrote are pruned |
 | `pre-migration/` | `chavanni migrate` or a service upgrading schema | all |
 | `pre-upgrade/` | desktop app starting on a newer version | all |
-| `pre-restore/` | `chavanni restore` | all |
+| `pre-restore/` | a restore, in the app or with `chavanni restore` | all |
 
 Local copies use SQLite's online backup API and pass `PRAGMA integrity_check`. Daily, monthly, and second-folder copies are **database only** — they do not include the master key (so saved CAS passwords will not work), `config.toml`, or raw statements. Use an encrypted full backup to move or fully recover those.
 
@@ -100,7 +111,18 @@ If the database being replaced is damaged, its files are copied unchecked into `
 
 ### Restoring a local backup
 
-**Settings → Sync & Backups → Database & Backups** lists copies and a copyable restore command.
+**In the app:** press **Restore** next to a copy in **Settings → Sync & Backups → Database & Backups**. To restore an encrypted full backup, choose its file further down the same page. You stay signed in on this browser; other sessions are signed out. Connected-app tokens, the phone webhook, and plugins you uploaded are paused until you turn them on again.
+
+If the scheduler runs separately, stop it first, because it keeps the database open:
+
+```bash
+docker compose stop scheduler                       # Docker Compose
+systemctl --user stop chavanni-scheduler            # systemd
+```
+
+Start it again after the restore, with `start` in place of `stop`. Behind a web server such as Caddy or nginx, its upload limit also applies to encrypted backups; `deploy/Caddyfile` allows the 512 MiB that Chavanni accepts. Restore a larger one with the command line.
+
+**With the command line:**
 
 1. Stop everything using the database: web, scheduler, any `chavanni mcp` process, and running jobs. Restore refuses while another `chavanni` process holds the database, and other commands refuse to start during a restore.
 2. Run restore:
@@ -121,6 +143,10 @@ If the database being replaced is damaged, its files are copied unchecked into `
 3. Start the app again.
 
 Restore checks that the file is readable SQLite, passes `PRAGMA integrity_check`, is a Chavanni database, and is not from a newer version. An older backup is upgraded on staging. Restore replaces the database, master key, config, installation id, and statements atomically: current state is saved to `pre-restore/`, then files are swapped by rename. Failure or Ctrl+C rolls back; a killed process is finished or undone on next start. The original backup is never modified.
+
+### Diagnostics
+
+**Settings → Sync & Backups → Diagnostics** shows versions, folders, and recent log lines that you can copy or download for a bug report. PANs, PRANs, and tokens are masked. Read it before you share it.
 
 ### Second backup folder
 

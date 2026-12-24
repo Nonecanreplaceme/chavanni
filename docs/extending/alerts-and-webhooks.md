@@ -14,7 +14,7 @@ Open **Inbox → Alerts**. Five fixed typed rules are available. Toggle each on/
 | **Holding concentration** | One holding exceeds a percentage of the portfolio | Max % (default 25) and scope (`family` or `per_pan`) |
 | **Corporate action waiting for review** | A corporate-action proposal or notice is waiting in Inbox | None |
 
-Use **Run rules now** after changing settings, or wait for the scheduled alert evaluation. Active alerts are listed in Inbox; you can dismiss, snooze, or reopen them.
+Use **Run now** after changing settings, or wait for the scheduled alert evaluation. Active alerts are listed in Inbox; you can dismiss, snooze, or reopen them.
 
 ## Phone webhooks
 

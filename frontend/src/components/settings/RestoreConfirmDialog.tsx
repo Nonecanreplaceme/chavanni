@@ -9,6 +9,8 @@ export interface RestoreConfirmDialogProps {
   mode: "db-only" | "bundle" | "encrypted-full";
   busy: boolean;
   error: string | null;
+  /** The scheduler can be its own process (Docker, systemd), which blocks a restore. */
+  mayHaveScheduler: boolean;
   onConfirm: () => Promise<void>;
   onClose: () => void;
 }
@@ -20,6 +22,7 @@ export const RestoreConfirmDialog: React.FC<RestoreConfirmDialogProps> = ({
   mode,
   busy,
   error,
+  mayHaveScheduler,
   onConfirm,
   onClose,
 }) => {
@@ -108,6 +111,15 @@ export const RestoreConfirmDialog: React.FC<RestoreConfirmDialogProps> = ({
             <span className="font-mono-code text-[var(--cv-ink)]">backups/pre-restore/</span> so
             you can undo this restore later. Other active sessions will be signed out.
           </div>
+          {mayHaveScheduler && (
+            <p>
+              If you run the scheduler separately, as in the Docker setup, stop it first with{" "}
+              <span className="font-mono-code text-[var(--cv-ink)]">
+                docker compose stop scheduler
+              </span>
+              , and start it again afterwards.
+            </p>
+          )}
         </div>
 
         {error && (
