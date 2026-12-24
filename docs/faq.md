@@ -46,7 +46,11 @@ NPS withdrawals, exit/annuity tax, and Tier II sales are not supported. NPS is l
 
 ### Where is my data stored, and how do I move or back it up?
 
-Data is in `~/.local/share/chavanni` and config in `~/.config/chavanni` by default. Use **Settings → Sync & Backups** for daily/monthly backups, a second backup folder, and encrypted full backups. A complete move needs `chavanni backup-encrypted` (which includes the master key and raw statements) followed by `chavanni restore`. See [Backups and restore](operations.md#backups-and-restore).
+Data is in `~/.local/share/chavanni` and config in `~/.config/chavanni` by default. Use **Settings → Sync & Backups** for daily/monthly backups, a second backup folder (encrypted if you set a passphrase), and encrypted full backups. A complete move needs `chavanni backup-encrypted` (which includes the master key and raw statements) followed by `chavanni restore`. See [Backups and restore](operations.md#backups-and-restore).
+
+### Is my data encrypted?
+
+The database, local backups, and saved statements are readable files, private to your user account; saved passwords inside the database are encrypted. Turn on disk encryption (FileVault, BitLocker, or LUKS) to protect the computer itself. For copies that leave it, set a passphrase on the [second backup folder](operations.md#encrypting-the-second-folder) or download an encrypted full backup. You can also choose not to keep [original statements](operations.md#original-statements).
 
 ### Leave sample data — does it touch my real portfolio?
 

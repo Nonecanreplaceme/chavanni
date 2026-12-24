@@ -4,7 +4,16 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 
 ## [Unreleased]
 
+### Added
+- **Seven built-in themes**, each in light and dark: Passbook (the default), Graphite, Quartz, Glaze, Lime, Sodium and High contrast. Pick one from the **Theme** button or **Settings → Sync & Backups**. By [Vijay Singh](https://github.com/vijayksingh) (#248), with Graphite following a design by [ayush-that](https://github.com/ayush-that) (#205).
+- **Encrypted second backup folder:** set a passphrase in **Settings → Sync & Backups** and copies in that folder become encrypted full backups that restore on a new computer with only the passphrase.
+- **Original statements:** choose not to keep imported statement files, and delete the ones already saved.
+
+### Changed
+- Making and restoring encrypted full backups needs much less memory.
+
 ### Fixed
+- A PAN column in a mapped CSV or Excel file is no longer suggested as the account number.
 - **MF Monthly Holdings (Look-through)** reads a fund's newest list of holdings when the fund house has printed the fund's name differently over the years. Such a fund could keep a list that was months or years old, and **Data Health** said "Disclosure too old" after every sync. A fund whose name differs from another's only in a word such as Quarterly or Annual no longer gets the other fund's holdings.
 
 ## [0.5.0] - 2026-12-24

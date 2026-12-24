@@ -83,7 +83,7 @@ test("Settings Extensions: preview on sample, enable, Overview drift card, setti
     .getByRole("button", { name: /Preview on sample data/ })
     .click();
   await expect(page.getByTestId("plugin-preview-output")).toBeVisible({ timeout: 15_000 });
-  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).first().click();
 
   // 2. Enable Asset drift via consent modal -> Enable & run now.
   await page

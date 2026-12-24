@@ -159,16 +159,16 @@ describe("InboxAlertsTab", () => {
     await screen.findByText(/112A headroom left/);
     await userEvent.click(screen.getByRole("button", { name: /Phone webhook/i }));
 
-    const localBox = (await screen.findByLabelText(
-      /Allow local or private network address/i
-    )) as HTMLInputElement;
-    expect(localBox.checked).toBe(true);
-    expect(screen.getByLabelText(/Reconfirm saved credentials/i)).toBeTruthy();
+    const localBox = await screen.findByRole("checkbox", {
+      name: /Allow local or private network address/i,
+    });
+    expect(localBox.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("checkbox", { name: /Reconfirm saved credentials/i })).toBeTruthy();
 
     const serverInput = screen.getByPlaceholderText("https://ntfy.sh");
     await userEvent.clear(serverInput);
     await userEvent.type(serverInput, "https://ntfy.other.test");
-    expect(localBox.checked).toBe(false);
+    expect(localBox.getAttribute("aria-checked")).toBe("false");
   });
 
   it("does not leave an old success message over a new error", async () => {

@@ -1,38 +1,35 @@
-import { AlertTriangle, Clock, Info, Puzzle } from "lucide-react";
+import { AlertTriangle, Clock, Info, Puzzle } from "../ui/icons";
 import React from "react";
 import type { components } from "../../api/schema";
 import type { OverviewNavigate } from "../../lib/overview";
+import { Badge, Button, Card } from "../ui";
+import type { Tone } from "../ui";
 
 type OverviewPluginCardDto = components["schemas"]["OverviewPluginCardDto"];
 type PluginCardContentDto = components["schemas"]["PluginCardContentDto"];
 
-const TONE_BADGE: Record<string, string> = {
-  positive:
-    "border-[var(--cv-gain)]/50 bg-[var(--cv-gain-soft)] text-[var(--cv-gain)]",
-  warning:
-    "border-[var(--cv-warning)]/60 bg-[var(--cv-warning-soft)] text-[var(--cv-warning)]",
-  danger:
-    "border-[var(--cv-error)]/60 bg-[var(--cv-error-soft)] text-[var(--cv-error)]",
-  info:
-    "border-[var(--cv-accent)]/50 bg-[var(--cv-accent-soft)] text-[var(--cv-accent)]",
-  neutral:
-    "border-[var(--cv-rule)] bg-[var(--cv-surface-sunken)] text-[var(--cv-ink-muted)]",
+const TONE_BADGE: Record<string, Tone> = {
+  positive: "gain",
+  warning: "warning",
+  danger: "error",
+  info: "accent",
+  neutral: "neutral",
 };
 
 const TONE_BAR: Record<string, string> = {
-  positive: "bg-[var(--cv-gain)]",
-  warning: "bg-[var(--cv-warning)]",
-  danger: "bg-[var(--cv-error)]",
-  info: "bg-[var(--cv-accent)]",
-  neutral: "bg-[var(--cv-ink-muted)]",
+  positive: "bg-gain",
+  warning: "bg-warning",
+  danger: "bg-error",
+  info: "bg-accent",
+  neutral: "bg-ink-muted",
 };
 
 const TONE_TEXT: Record<string, string> = {
-  positive: "text-[var(--cv-gain)]",
-  warning: "text-[var(--cv-warning)]",
-  danger: "text-[var(--cv-error)]",
-  info: "text-[var(--cv-accent)]",
-  neutral: "text-[var(--cv-ink)]",
+  positive: "text-gain",
+  warning: "text-warning",
+  danger: "text-error",
+  info: "text-accent",
+  neutral: "text-ink",
 };
 
 function formatGeneratedAt(iso: string): string {
@@ -91,86 +88,79 @@ export const PluginCardView: React.FC<PluginCardViewProps> = ({
 
   if (privacy && pluginSource === "unverified") {
     return (
-      <article
-        className="cv-card p-5 space-y-2"
+      <Card as="article"
+        className="p-5 space-y-2"
         data-testid={`plugin-card-${card.key}`}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <Puzzle
-              className="w-4 h-4 text-[var(--cv-accent)] shrink-0"
+              className="w-4 h-4 text-accent shrink-0"
               aria-hidden="true"
             />
-            <h3 className="text-[15px] font-semibold text-[var(--cv-ink)]">
+            <h3 className="text-md font-semibold text-ink">
               {pluginName ?? "Unverified plugin"}
             </h3>
-            <span className="inline-flex items-center px-1.5 py-0.5 rounded-[2px] border border-[var(--cv-warning)]/60 bg-[var(--cv-warning-soft)] text-[var(--cv-warning)] text-[10.5px] font-semibold">
+            <Badge tone="warning">
               Unverified
-            </span>
+            </Badge>
           </div>
           {onOpenExtensions && (
-            <button
-              type="button"
+            <Button
+              variant="link"
+              size="sm"
               onClick={onOpenExtensions}
-              className="text-[11.5px] text-[var(--cv-accent)] font-semibold hover:underline"
             >
               {pluginName ? `${pluginName} · Plugin` : "Extensions"}
-            </button>
+            </Button>
           )}
         </div>
-        <p className="text-[12.5px] text-[var(--cv-ink-muted)]">
+        <p className="text-sm text-ink-muted">
           Unverified plugin content hidden in privacy mode.
         </p>
-      </article>
+      </Card>
     );
   }
 
   return (
-    <article
-      className="cv-card p-5 space-y-4"
+    <Card as="article"
+      className="p-5 space-y-4"
       data-testid={`plugin-card-${card.key}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="space-y-0.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <Puzzle
-              className="w-4 h-4 text-[var(--cv-accent)] shrink-0"
+              className="w-4 h-4 text-accent shrink-0"
               aria-hidden="true"
             />
-            <h3 className="text-[15px] font-semibold text-[var(--cv-ink)]">
+            <h3 className="text-md font-semibold text-ink">
               {card.title}
             </h3>
             {card.badge && (
-              <span
-                className={`inline-flex items-center px-2 py-0.5 rounded-[2px] border text-[11px] font-semibold ${
-                  privacy ? TONE_BADGE.neutral : (TONE_BADGE[card.badge.tone] ?? TONE_BADGE.neutral)
-                }`}
-              >
+              <Badge tone={privacy ? TONE_BADGE.neutral : (TONE_BADGE[card.badge.tone] ?? TONE_BADGE.neutral)}>
                 {maskVal(card.badge.label)}
-              </span>
+              </Badge>
             )}
             {pluginSource === "unverified" && (
-              <span className="inline-flex items-center px-1.5 py-0.5 rounded-[2px] border border-[var(--cv-warning)]/60 bg-[var(--cv-warning-soft)] text-[var(--cv-warning)] text-[10.5px] font-semibold">
+              <Badge tone="warning">
                 Unverified
-              </span>
+              </Badge>
             )}
           </div>
           {card.subtitle && (
-            <p className="text-[12.5px] text-[var(--cv-ink-muted)]">
+            <p className="text-sm text-ink-muted">
               {privacy ? "Portfolio figures hidden in privacy mode" : card.subtitle}
             </p>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-[var(--cv-ink-muted)]">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
           {staleRefresh && (
-            <span
-              title={staleError || "Last refresh failed; showing previous result."}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] border border-[var(--cv-warning)]/60 bg-[var(--cv-warning-soft)] text-[var(--cv-warning)] font-semibold"
-            >
-              <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+            <Badge tone="warning" title={staleError || "Last refresh failed; showing previous result."}>
+              <AlertTriangle aria-hidden="true" />
               <span>Stale (last refresh failed)</span>
-            </span>
+            </Badge>
           )}
           {generatedAt && (
             <span className="inline-flex items-center gap-1">
@@ -179,21 +169,21 @@ export const PluginCardView: React.FC<PluginCardViewProps> = ({
             </span>
           )}
           {onOpenExtensions && (
-            <button
-              type="button"
+            <Button
+              variant="link"
+              size="sm"
               onClick={onOpenExtensions}
-              className="text-[var(--cv-accent)] font-semibold hover:underline"
             >
               {pluginName ? `${pluginName} · Plugin` : "Extensions"}
-            </button>
+            </Button>
           )}
         </div>
       </div>
 
       {card.disclaimer && (
-        <div className="flex items-start gap-2 px-3 py-2 rounded-[2px] border border-[var(--cv-warning)]/50 bg-[var(--cv-warning-soft)] text-[12px] text-[var(--cv-ink)] leading-relaxed">
+        <div className="flex items-start gap-2 px-3 py-2 rounded-box border border-warning/50 bg-warning-soft text-sm text-ink leading-relaxed">
           <AlertTriangle
-            className="w-3.5 h-3.5 text-[var(--cv-warning)] shrink-0 mt-0.5"
+            className="w-3.5 h-3.5 text-warning shrink-0 mt-0.5"
             aria-hidden="true"
           />
           <span>{card.disclaimer}</span>
@@ -205,20 +195,20 @@ export const PluginCardView: React.FC<PluginCardViewProps> = ({
           {card.metrics.map((m, idx) => (
             <div
               key={`${m.label}-${idx}`}
-              className="p-3 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)] space-y-0.5"
+              className="p-3 rounded-box border border-rule bg-surface space-y-0.5"
             >
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cv-ink-muted)]">
+              <div className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
                 {m.label}
               </div>
               <div
-                className={`text-[18px] font-semibold tabular-nums ${
+                className={`text-lg font-semibold tabular-nums ${
                   TONE_TEXT[m.tone ?? "neutral"] ?? TONE_TEXT.neutral
                 }`}
               >
                 {maskVal(m.value)}
               </div>
               {m.subtext && (
-                <div className="text-[11.5px] text-[var(--cv-ink-muted)]">
+                <div className="text-xs text-ink-muted">
                   {privacy ? "•••••" : m.subtext}
                 </div>
               )}
@@ -234,40 +224,36 @@ export const PluginCardView: React.FC<PluginCardViewProps> = ({
             const tgt = bar.target_pct != null ? clampPct(bar.target_pct) : null;
             return (
               <div key={`${bar.label}-${idx}`} className="space-y-1">
-                <div className="flex flex-wrap items-baseline justify-between gap-2 text-[12.5px]">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
                   <div className="flex items-center gap-2">
-                    <span className="font-semibold text-[var(--cv-ink)]">
+                    <span className="font-semibold text-ink">
                       {bar.label}
                     </span>
                     {bar.value_display && (
-                      <span className="text-[12px] text-[var(--cv-ink-muted)] tabular-nums">
+                      <span className="text-sm text-ink-muted tabular-nums">
                         {maskVal(bar.value_display)}
                       </span>
                     )}
                   </div>
                   <div className="flex items-center gap-2 tabular-nums">
-                    <span className="font-semibold text-[var(--cv-ink)]">
+                    <span className="font-semibold text-ink">
                       {maskVal(`${bar.current_pct}%`)}
                     </span>
                     {bar.target_pct != null && (
-                      <span className="text-[11.5px] text-[var(--cv-ink-muted)]">
+                      <span className="text-xs text-ink-muted">
                         target {maskVal(`${bar.target_pct}%`)}
                       </span>
                     )}
                     {bar.delta_pct != null && (
-                      <span
-                        className={`px-1.5 py-0.5 rounded-[2px] border text-[11px] font-semibold ${
-                          TONE_BADGE[bar.tone ?? "neutral"] ?? TONE_BADGE.neutral
-                        }`}
-                      >
+                      <Badge tone={TONE_BADGE[bar.tone ?? "neutral"] ?? TONE_BADGE.neutral}>
                         {maskVal(formatDeltaLabel(bar.delta_pct))}
-                      </span>
+                      </Badge>
                     )}
                   </div>
                 </div>
-                <div className="relative h-2.5 rounded-[2px] bg-[var(--cv-surface-sunken)] overflow-hidden">
+                <div className="relative h-2.5 rounded-box bg-surface-sunken overflow-hidden">
                   <div
-                    className={`h-full rounded-[2px] ${
+                    className={`h-full rounded-box ${
                       TONE_BAR[bar.tone ?? "info"] ?? TONE_BAR.info
                     }`}
                     style={{ width: privacy ? "0%" : `${cur}%` }}
@@ -275,7 +261,7 @@ export const PluginCardView: React.FC<PluginCardViewProps> = ({
                   {tgt !== null && !privacy && (
                     <div
                       aria-hidden="true"
-                      className="absolute top-0 bottom-0 w-0.5 bg-[var(--cv-ink)]"
+                      className="absolute top-0 bottom-0 w-0.5 bg-ink"
                       style={{ left: `${tgt}%` }}
                       title={`Target ${bar.target_pct}%`}
                     />
@@ -288,27 +274,27 @@ export const PluginCardView: React.FC<PluginCardViewProps> = ({
       )}
 
       {card.table && card.table.rows.length > 0 && (
-        <div className="overflow-x-auto border border-[var(--cv-rule)] rounded-[2px]">
-          <table className="w-full text-left border-collapse text-[12.5px]">
+        <div className="overflow-x-auto border border-rule rounded-box">
+          <table className="w-full text-left border-collapse text-sm">
             <thead>
-              <tr className="border-b border-[var(--cv-rule)] bg-[var(--cv-surface-sunken)]/60">
+              <tr className="border-b border-rule bg-surface-sunken/60">
                 {card.table.columns.map((col, ci) => (
                   <th
                     key={`${col}-${ci}`}
-                    className="px-3 py-1.5 font-semibold text-[11.5px] text-[var(--cv-ink-muted)]"
+                    className="px-3 py-1.5 font-semibold text-xs text-ink-muted"
                   >
                     {col}
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-[var(--cv-rule)]">
+            <tbody className="divide-y divide-rule">
               {card.table.rows.map((row, ri) => (
                 <tr key={ri}>
                   {row.map((cell, ci) => (
                     <td
                       key={ci}
-                      className="px-3 py-1.5 text-[var(--cv-ink)] tabular-nums"
+                      className="px-3 py-1.5 text-ink tabular-nums"
                     >
                       {maskVal(cell)}
                     </td>
@@ -325,25 +311,25 @@ export const PluginCardView: React.FC<PluginCardViewProps> = ({
           {card.callouts.map((c, idx) => (
             <div
               key={`${c.title}-${idx}`}
-              className={`flex items-start gap-2 p-3 rounded-[2px] border text-[12px] leading-relaxed ${
+              className={`flex items-start gap-2 p-3 rounded-box border text-sm leading-relaxed ${
                 c.tone === "warning"
-                  ? "border-[var(--cv-warning)]/50 bg-[var(--cv-warning-soft)] text-[var(--cv-ink)]"
-                  : "border-[var(--cv-rule)] bg-[var(--cv-surface)] text-[var(--cv-ink-muted)]"
+                  ? "border-warning/50 bg-warning-soft text-ink"
+                  : "border-rule bg-surface text-ink-muted"
               }`}
             >
               {c.tone === "warning" ? (
                 <AlertTriangle
-                  className="w-3.5 h-3.5 text-[var(--cv-warning)] shrink-0 mt-0.5"
+                  className="w-3.5 h-3.5 text-warning shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
               ) : (
                 <Info
-                  className="w-3.5 h-3.5 text-[var(--cv-accent)] shrink-0 mt-0.5"
+                  className="w-3.5 h-3.5 text-accent shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
               )}
               <div className="space-y-0.5">
-                <div className="font-semibold text-[var(--cv-ink)]">
+                <div className="font-semibold text-ink">
                   {privacy ? "Details hidden in privacy mode" : c.title}
                 </div>
                 <div>
@@ -356,11 +342,11 @@ export const PluginCardView: React.FC<PluginCardViewProps> = ({
       )}
 
       {card.footer && (
-        <p className="text-[11.5px] text-[var(--cv-ink-muted)] border-t border-[var(--cv-rule)] pt-2.5">
+        <p className="text-xs text-ink-muted border-t border-rule pt-2.5">
           {privacy ? "•••••" : card.footer}
         </p>
       )}
-    </article>
+    </Card>
   );
 };
 

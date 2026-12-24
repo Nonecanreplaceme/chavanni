@@ -176,6 +176,17 @@ jobs:
           done
           curl -sf http://localhost:8765/api/health >/dev/null
           python3 scripts/check_fresh_install.py http://localhost:8765 "$SESSION"
+
+          # A lost computer: only the second folder and the passphrase are left.
+          export CHAVANNI_TEST_PASSPHRASE="made-up passphrase for this check"
+          FOLDER="$RUNNER_TEMP/second-folder"
+          mkdir "$FOLDER"
+          python3 scripts/check_encrypted_backup.py http://localhost:8765 "$SESSION" "$FOLDER"
+          uv run chavanni run backup
+          test -z "$(find "$FOLDER" -name '*.db')"
+          export CHAVANNI_DATA_DIR="$RUNNER_TEMP/new-data" CHAVANNI_CONFIG_DIR="$RUNNER_TEMP/new-config"
+          echo "$CHAVANNI_TEST_PASSPHRASE" | uv run chavanni restore "$FOLDER"/daily/*.chavanni-backup
+          uv run chavanni pans | grep "Restored from the folder"
           kill "$WEB_PID"
           wait "$WEB_PID" || true
 
@@ -204,7 +215,16 @@ jobs:
           set -euo pipefail
           export CHAVANNI_UID="$(id -u)"
           export CHAVANNI_GID="$(id -g)"
-          mkdir -p "$CHAVANNI_HOST_DATA_DIR" "$CHAVANNI_HOST_CONFIG_DIR"
+          FOLDER="$RUNNER_TEMP/second-folder"
+          mkdir -p "$CHAVANNI_HOST_DATA_DIR" "$CHAVANNI_HOST_CONFIG_DIR" "$FOLDER"
+          # The same extra volume docs/operations.md tells Compose users to add.
+          cat >docker-compose.override.yml <<EOF
+          services:
+            web:
+              volumes: ["$FOLDER:/second-backup"]
+            scheduler:
+              volumes: ["$FOLDER:/second-backup"]
+          EOF
           cleanup() {
             rc=$?
             if [ "$rc" -ne 0 ]; then
@@ -224,6 +244,19 @@ jobs:
           curl -sf http://localhost:8765/api/health >/dev/null
           SESSION="$(docker compose exec -T web chavanni auth create-session | tail -n 1)"
           python3 scripts/check_fresh_install.py http://localhost:8765 "$SESSION"
+
+          # The scheduler container writes the copy; a new machine has only the folder and passphrase.
+          export CHAVANNI_TEST_PASSPHRASE="made-up passphrase for this check"
+          python3 scripts/check_encrypted_backup.py http://localhost:8765 "$SESSION" /second-backup
+          docker compose run --rm -T scheduler chavanni run backup
+          test -z "$(find "$FOLDER" -name '*.db')"
+          COPY="$(basename "$FOLDER"/daily/*.chavanni-backup)"
+          docker compose down
+          export CHAVANNI_HOST_DATA_DIR="$RUNNER_TEMP/new-data" CHAVANNI_HOST_CONFIG_DIR="$RUNNER_TEMP/new-config"
+          mkdir -p "$CHAVANNI_HOST_DATA_DIR" "$CHAVANNI_HOST_CONFIG_DIR"
+          echo "$CHAVANNI_TEST_PASSPHRASE" |
+            docker compose run --rm -T --no-deps web chavanni restore "/second-backup/daily/$COPY"
+          docker compose run --rm -T --no-deps web chavanni pans | grep "Restored from the folder"
 
   # The only check `main` requires. It always runs, because GitHub counts a skipped check as passed.
   ci-passed:
