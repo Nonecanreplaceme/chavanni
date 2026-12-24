@@ -10,6 +10,7 @@ import {
 } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, Search, X } from "../ui/icons";
 import React, { useEffect, useRef, useState } from "react";
+import { takesTyping } from "../../lib/keyboard";
 import { Card, IconButton, Input } from "../ui";
 
 export interface LedgerTableProps<T> {
@@ -62,9 +63,7 @@ export function LedgerTable<T>({
         !e.metaKey &&
         !e.ctrlKey &&
         !e.altKey &&
-        document.activeElement?.tagName !== "INPUT" &&
-        document.activeElement?.tagName !== "TEXTAREA" &&
-        document.activeElement?.tagName !== "SELECT"
+        !takesTyping(document.activeElement)
       ) {
         e.preventDefault();
         inputRef.current?.focus();
