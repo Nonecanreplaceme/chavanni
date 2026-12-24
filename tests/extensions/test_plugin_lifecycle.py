@@ -239,6 +239,12 @@ def test_plugin_alerts_close_when_no_longer_true(ledger) -> None:
     assert run_all_enabled_plugins(cfg, only_outdated=True)["ok"] == 1
     assert _alert_states(conn) == {"drift": "active", "muted": "dismissed"}
 
+    # A failed run says nothing about them.
+    with write_tx(conn):
+        conn.execute("UPDATE user_plugins SET wasm_blob = ?", (_make_static_output_wasm("no JSON"),))
+    assert run_all_enabled_plugins(cfg)["failed"] == 1
+    assert _alert_states(conn) == {"drift": "active", "muted": "dismissed"}
+
     # A newer version that no longer reports `muted`.
     _install(conn, "p1", _alerts("drift"), version="1.1.0", replace=True)
     assert _alert_states(conn) == {"drift": "resolved", "muted": "dismissed"}
@@ -327,6 +333,11 @@ def test_upgrade_merges_alerts_of_older_plugin_versions(tmp_path: Path) -> None:
             "INSERT INTO alert_deliveries (alert_id, status, created_at, updated_at) VALUES (?, 'delivered', ?, ?)",
             (alert_id, now, now),
         )
+    # p1x is off, so nothing would ever close its alert.
+    for plugin_id, enabled in [("p1", 1), ("p1x", 0)]:
+        old.execute(
+            "INSERT INTO plugin_state (plugin_id, enabled, updated_at) VALUES (?, ?, ?)", (plugin_id, enabled, now)
+        )
     old.execute("PRAGMA user_version = 8")
     old.commit()
     old.close()
@@ -334,11 +345,11 @@ def test_upgrade_merges_alerts_of_older_plugin_versions(tmp_path: Path) -> None:
     migrate(path, backup=False)
     conn = connect_rw(path)
     try:
-        assert [tuple(r) for r in conn.execute("SELECT id, source FROM alerts ORDER BY id")] == [
-            (2, "plugin:p1"),
-            (3, "plugin:p1"),
-            (4, "plugin:p1x"),
-            (5, "builtin:stale_prices"),
+        assert [tuple(r) for r in conn.execute("SELECT id, source, state FROM alerts ORDER BY id")] == [
+            (2, "plugin:p1", "active"),
+            (3, "plugin:p1", "active"),
+            (4, "plugin:p1x", "resolved"),
+            (5, "builtin:stale_prices", "active"),
         ]
         sent = conn.execute("SELECT alert_id FROM alert_deliveries ORDER BY alert_id").fetchall()
         assert [r["alert_id"] for r in sent] == [2, 3, 4, 5]

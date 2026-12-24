@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import sqlite3
+import time
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -52,6 +53,7 @@ log = logging.getLogger(__name__)
 BUNDLED_DIR = Path(__file__).with_name("bundled")
 AUTO_PAUSE_FAILURE_THRESHOLD = 3
 PLUGIN_LOCK_FILENAME = "run-plugins.lock"
+PLUGIN_LOCK_WAIT_SECONDS = 30.0
 
 
 class PluginError(RuntimeError):
@@ -300,18 +302,26 @@ def list_plugins_with_state(conn: sqlite3.Connection) -> dict[str, Any]:
 
 @contextlib.contextmanager
 def _acquire_plugin_lock(config: Config) -> Iterator[None]:
-    """Acquire shared non-blocking flock (`locks/run-plugins.lock`) visible across web & scheduler."""
+    """Hold the lock shared by web and scheduler, after waiting a while for a run that has it.
+
+    Summary runs outdated plugins by itself, so a click on another page must not fail for that.
+    """
     ensure_private_dir(config.locks_dir)
     lock_path = config.locks_dir / PLUGIN_LOCK_FILENAME
     fh = open_private_lock_file(lock_path, "w")
     try:
-        try:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise PluginError(
-                "Another plugin run is already in progress. Try again in a moment.",
-                status_code=409,
-            ) from exc
+        deadline = time.monotonic() + PLUGIN_LOCK_WAIT_SECONDS
+        while True:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as exc:
+                if time.monotonic() >= deadline:
+                    raise PluginError(
+                        "Another plugin run is already in progress. Try again in a moment.",
+                        status_code=409,
+                    ) from exc
+            time.sleep(0.1)
         try:
             yield
         finally:
@@ -412,7 +422,7 @@ def install_user_plugin_zip(
             raise PluginError(
                 f"{_name_and_version(str(existing['manifest_toml']), parsed.manifest.id)} is already "
                 f"installed. Replace it with {parsed.manifest.name} {parsed.manifest.version}? "
-                "Its settings are kept, and it stays off until you turn it on.",
+                "Its settings are kept, and it will be off until you turn it on.",
                 status_code=409,
             )
         conn.execute(

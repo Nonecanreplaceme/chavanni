@@ -1677,9 +1677,8 @@ export function useLedgerData({
       try {
         await apiJson("/api/extensions/plugins/refresh", { method: "POST" });
         await refreshAfterWrite();
-      } catch (err) {
-        // Plugins are already running: the next poll shows their result.
-        if (err instanceof ApiError && err.status === 409) return;
+      } catch {
+        // The card says it is out of date.
       }
       // Seen only if the page still has this token, so nothing was made again.
       setFailedPluginsToken(pluginsToken);

@@ -21,3 +21,18 @@ DELETE FROM alerts WHERE id IN (
     )
 );
 UPDATE alerts SET source = substr(source, 1, instr(source, '@') - 1) WHERE source LIKE 'plugin:%@%';
+
+-- Alerts of plugins that are off or removed never closed. Those of plugins that are on close when
+-- the plugin next runs.
+UPDATE alerts
+SET state = 'resolved', snoozed_until = NULL,
+    resolved_at = strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now'),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now')
+WHERE source LIKE 'plugin:%' AND state IN ('active', 'snoozed') AND (
+    substr(source, 8) NOT IN (SELECT plugin_id FROM plugin_state WHERE enabled = 1)
+    OR EXISTS (SELECT 1 FROM app_settings WHERE key = 'plugins_enabled' AND value = 'false')
+);
+UPDATE alert_deliveries
+SET status = 'cancelled', next_attempt_at = NULL
+WHERE status = 'pending'
+  AND alert_id IN (SELECT id FROM alerts WHERE source LIKE 'plugin:%' AND state = 'resolved');

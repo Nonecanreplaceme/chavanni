@@ -477,10 +477,10 @@ def get_overview(
     resp = overview_response(data, ledger)
     if pan is None and bucket == "all":
         from chavanni.core.extensions.plugins import (
-    load_overview_plugin_cards,
-    outdated_plugin_ids,
-    plugins_version,
-)
+            load_overview_plugin_cards,
+            outdated_plugin_ids,
+            plugins_version,
+        )
         from chavanni.web.schemas import OverviewPluginCardDto
 
         ledger_version = ledger_cache.version()
