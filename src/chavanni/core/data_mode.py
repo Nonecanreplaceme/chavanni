@@ -382,11 +382,12 @@ def ensure_sample_database(config: Config, *, fresh: bool = False) -> Config:
         _write_sample_marker(real_cfg.data_dir / SAMPLE_DIRNAME)
         cfg.ensure_dirs()
         migrate(cfg.db_path)
-        from chavanni.core.seed_demo import seed_demo_data
+        from chavanni.core.seed_demo import add_sample_examples, seed_demo_data
 
         conn = connect_rw(cfg.db_path)
         try:
             seed_demo_data(conn)
+            add_sample_examples(conn, cfg)
         finally:
             conn.close()
     except Exception:

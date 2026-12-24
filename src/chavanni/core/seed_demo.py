@@ -4,17 +4,32 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
+from chavanni.core.alert_rules import evaluate_alert_rules
 from chavanni.core.benchmark import TRI_SOURCE
 from chavanni.core.clock import today_ist
+from chavanni.core.config import Config
 from chavanni.core.db.connect import write_tx
+from chavanni.core.extensions.corporate_action_proposer import run_corporate_action_proposer
+from chavanni.core.extensions.plugins import toggle_plugin
+from chavanni.core.ingest.accounts import resolve_manual_account
 from chavanni.core.ingest.parsers.cas_pdf import PARSER_VERSION as CAS_PARSER_VERSION
 from chavanni.core.ingest.parsers.cdsl_dpc9 import PARSER_VERSION as CDSL_DPC9_PARSER_VERSION
 from chavanni.core.ingest.parsers.zerodha import PARSER_VERSION as ZERODHA_PARSER_VERSION
+from chavanni.core.ledger.fixed_deposits import (
+    FIXED_DEPOSIT_KIND,
+    create_deposit,
+    fixed_deposit_terms,
+)
+from chavanni.core.ledger.mutations import insert_manual_event
 from chavanni.core.ledger.user_actions import added_origin, record_added_row
+from chavanni.core.review_queue import enqueue_statement
+
+log = logging.getLogger(__name__)
 
 
 def seed_demo_data(conn: sqlite3.Connection) -> dict[str, int]:
@@ -619,3 +634,147 @@ def seed_demo_data(conn: sqlite3.Connection) -> dict[str, int]:
         )
 
     return {"already_seeded": 0, "events": events_added}
+
+
+def _weekday(day: date) -> date:
+    """That day, or the Friday before it: exchanges are closed at weekends."""
+    return day - timedelta(days=max(0, day.weekday() - 4))
+
+
+def _add_fixed_deposit(conn: sqlite3.Connection, config: Config) -> None:
+    today = today_ist()
+    opened = today - timedelta(days=200)
+    now = datetime.now(UTC).isoformat()
+    terms = fixed_deposit_terms("FD20417", "7.10", (opened + timedelta(days=730)).isoformat())
+    with write_tx(conn):
+        _parsed, account = resolve_manual_account(
+            conn, pan="ABCDE1234F", inst_kind=FIXED_DEPOSIT_KIND, institution="Sample Bank",
+            external_id="SB-0041", now=now,
+        )
+        assert account is not None
+        insert_manual_event(
+            conn,
+            account_id=int(account["id"]),  # type: ignore[index]
+            instrument_id=create_deposit(conn, "Sample Bank Fixed Deposit", terms),
+            event_type="CONTRIBUTION",
+            trade_date=opened,
+            quantity=Decimal("1"),
+            price=Decimal("1"),
+            amount=Decimal("500000.00"),
+            fees=Decimal("0"),
+            now=now,
+        )
+
+
+def _add_waiting_statement(conn: sqlite3.Connection, config: Config) -> None:
+    """Trades in two shares the demo doesn't hold, so approving them can also be undone.
+
+    An undo is refused when it touches a share from the demo's imports, which have no saved copy.
+    """
+    today = today_ist()
+    traded = _weekday(today - timedelta(days=2))
+    shares = (
+        ("INE062A01020", "SBIN", "State Bank of India", "Public Banks", "Financial Services",
+         "60", "842.00", "50520.00", "61.00", "848.50"),
+        ("INE280A01028", "TITAN", "Titan Company Ltd", "Jewellery", "Consumer Discretionary",
+         "20", "3415.00", "68300.00", "82.00", "3448.00"),
+    )
+    events = []
+    with write_tx(conn):
+        for isin, ticker, name, industry, sector, quantity, price, amount, fees, latest in shares:
+            instrument_id = conn.execute(
+                """
+                INSERT INTO instruments (
+                    kind, isin, ticker, exchange, name, category, sub_category, sector, market_cap,
+                    currency
+                ) VALUES ('equity', ?, ?, 'NSE', ?, 'Equity', ?, ?, 'Large Cap', 'INR')
+                """,
+                (isin, ticker, name, industry, sector),
+            ).lastrowid
+            # No feed runs with sample data, so an approved trade needs its price here.
+            for as_of, value in ((traded, price), (today, latest)):
+                conn.execute(
+                    "INSERT INTO prices (instrument_id, as_of, source, price, prev_close, currency) "
+                    "VALUES (?, ?, 'nse_bhavcopy', ?, ?, 'INR')",
+                    (instrument_id, as_of.isoformat(), value, price),
+                )
+            events.append(
+                {
+                    "account": "ZRD-MEERA-02", "institution": "Zerodha", "pan": "FGHIJ5678K",
+                    "kind": "equity", "exchange": "NSE", "event_type": "BUY",
+                    "trade_date": traded.isoformat(), "isin": isin, "ticker": ticker, "name": name,
+                    "quantity": quantity, "price": price, "amount": amount, "fees": fees,
+                }
+            )
+    enqueue_statement(
+        conn, statement={"format": "statement-v1", "events": events}, producer="sample",
+        producer_label="Sample broker app", title="Trades sent by a connected app",
+        transcribed_by_agent=False,
+    )
+
+
+def _add_bonus_proposal(conn: sqlite3.Connection, config: Config) -> None:
+    """A 1:10 bonus, small because the made-up prices don't fall on the ex-date."""
+    today = today_ist()
+    ex_date = _weekday(today - timedelta(days=5)).isoformat()
+    now = datetime.now(UTC).isoformat()
+    with write_tx(conn):
+        conn.execute(
+            """
+            INSERT INTO corporate_action_feed (
+                source, exchange, trade_date, ex_date, record_date, symbol, series, isin,
+                raw_purpose, event_category, source_file, source_url, fetched_at
+            ) VALUES ('nse_pr_bc', 'NSE', ?, ?, ?, 'SUNPHARMA', 'EQ', 'INE044A01036',
+                      'BONUS 1:10', 'bonus', 'sample data', '', ?)
+            """,
+            (ex_date, ex_date, ex_date, now),
+        )
+        # The shares NSE lists, so Settings says its corporate actions cover them.
+        conn.execute(
+            "INSERT INTO nse_bhavcopy_isins (trade_date, isin) "
+            "SELECT ?, isin FROM instruments WHERE exchange = 'NSE' AND isin IS NOT NULL",
+            (today.isoformat(),),
+        )
+        conn.execute(
+            "INSERT INTO job_runs (job_name, status, started_at, finished_at, summary) "
+            "VALUES ('sync-corporate-actions', 'ok', ?, ?, ?)",
+            (now, now, json.dumps({"parsed_rows": 1, "data_date": today.isoformat()})),
+        )
+    run_corporate_action_proposer(conn)
+
+
+def _add_plugin_card(conn: sqlite3.Connection, config: Config) -> None:
+    ran = False
+    try:
+        _plugin, outcome = toggle_plugin(conn, config, "asset_drift", enabled=True)
+        ran = outcome is not None and outcome.ok
+    finally:
+        if not ran:
+            # An example that shows an error teaches nothing.
+            toggle_plugin(conn, config, "asset_drift", enabled=False)
+
+
+def _add_alerts(conn: sqlite3.Connection, config: Config) -> None:
+    evaluate_alert_rules(conn, config)
+
+
+def add_sample_examples(conn: sqlite3.Connection, config: Config) -> None:
+    """One example of each thing a new person would not find in an empty app.
+
+    Only for Sample Data mode: `chavanni seed-demo` writes to the real ledger, where nothing
+    should be waiting for approval or switched on. The examples go through the same functions as
+    real ones. One that can't be made is left out, so sample data always opens.
+    """
+    if not config.sample_mode:
+        raise ValueError("Examples are only for sample data.")
+    for add in (
+        _add_fixed_deposit,
+        _add_waiting_statement,
+        _add_bonus_proposal,
+        _add_plugin_card,
+        _add_alerts,
+    ):
+        try:
+            add(conn, config)
+        except Exception:
+            log.exception("Could not add a sample data example (%s)", add.__name__)

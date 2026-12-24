@@ -108,7 +108,7 @@ export const OverviewOnboarding: React.FC<{
             size="lg"
             icon={<FileText />}
             iconEnd={<ArrowUpRight />}
-            onClick={() => onNavigate("inbox")}
+            onClick={() => onNavigate("inbox", { inboxTab: "upload" })}
           >
             <span>Import statements</span>
           </Button>

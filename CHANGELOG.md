@@ -9,6 +9,8 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - **Encrypted second backup folder:** set a passphrase in **Settings → Sync & Backups** and copies in that folder become encrypted full backups that restore on a new computer with only the passphrase.
 - **Update notice:** **Summary** says when a new version is out and shows how to update the way you installed Chavanni, including Docker and source installs. Docker and source installs now also ask GitHub about once a day; `CHAVANNI_NO_UPDATE_CHECK=1` turns that off.
 - **Original statements:** choose not to keep imported statement files, and delete the ones already saved.
+- **Sample data** shows more of the app: trades and a bonus wait in the Inbox to approve, reject or undo, with a fixed deposit, a plugin card and alerts.
+- **Settings → Sync & Backups** can change after how many days corporate-action announcements count as old.
 
 ### Changed
 - **For apps that use REST or MCP:** `holdings`, `lots` and `events` now return `rows`, `total_count` and `truncated` instead of a plain list, so an app can tell when there is more. REST refuses misspelt names and wrong corporate-action filters instead of ignoring them, and its errors are always one `detail` text. In the corporate-action feed, `ex_date` is empty when NSE gave only a record date. An app written for 0.5.0 that reads these lists needs a small change.
@@ -46,6 +48,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - **Plugins:** cards update when you open Summary after your data changed, and an alert closes once it is no longer true or its plugin is off. A new version of your own plugin can be installed over the old one and keeps its settings, and removing one asks first. ZIP files made on a Mac install, a crash says what went wrong, and the preview shows proposals and logs.
 - **To review** no longer says that nothing is waiting when the list couldn't be loaded, stops offering an item that was handled in another tab, and shows the whole impact table on a laptop.
 - **Holdings** says when NPS couldn't be loaded, instead of "0 schemes".
+- Approving the last waiting item in the Inbox no longer jumps to **Alerts** and hides **Undo**, and **Import statements** always opens **Import**.
 - An alert about a corporate action closes when you approve or reject it, and the number on **Inbox** counts the two once. A dismissed alert returns if its problem goes away and comes back.
 - **Phone webhook:** `{link}` is a full address that a phone can open, when Chavanni knows its own (`CHAVANNI_ORIGIN`). If your template puts an address before `{link}`, remove it. A server on your own network can use a certificate from your own authority. **Send test** waits until your changes are saved.
 - Alert times are in IST and say so, and messages about a rule's settings use the names on the page.
