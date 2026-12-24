@@ -77,17 +77,7 @@ def main(argv: list[str] | None = None) -> int:
         run_watch(cfg, poll_seconds=args.poll_seconds)
         return 0
 
-    summary = run_once(cfg)
-    logging.getLogger("chavanni_imap_cas").info(
-        "Scan complete: checked=%d attachments=%d submitted=%d deduplicated=%d dkim_skipped=%d errors=%s",
-        summary.messages_checked,
-        summary.attachments_found,
-        summary.submitted,
-        summary.deduplicated,
-        summary.skipped_dkim_failed,
-        ",".join(summary.errors) or "none",
-    )
-    return 1 if summary.errors else 0
+    return 1 if run_once(cfg).errors else 0
 
 
 if __name__ == "__main__":
