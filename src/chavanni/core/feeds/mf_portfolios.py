@@ -131,11 +131,15 @@ _UNCLOSED_NOTE_RE = re.compile(r"\([^)]*$")
 # The same description written after the name with no brackets:
 # "X Fund - An open ended equity scheme investing in ...".
 _DESCRIPTION_TAIL_RE = re.compile(r"\ban\s+open[\s-]*ended\b.*$")
+# A fund house's own code before the name: "IB01-X Large Cap Fund". A code such as "CP3SR2" has
+# another shape and stays, because it says which series the fund is. The name must start with a
+# letter, so "FMP95-12M" stays too.
+_HOUSE_CODE_RE = re.compile(r"^\s*([a-z]{2,4}\d{2,3})\s*-\s*(?=[a-z])", re.IGNORECASE)
 
 
 def _scheme_words(name: str, amc: str | None = None) -> list[str]:
     """A scheme name as cleaned words in the order written, filler words kept."""
-    txt = f"{amc or ''} {name}".lower()
+    txt = f"{amc or ''} {_HOUSE_CODE_RE.sub('', name)}".lower()
     while True:
         without = _BRACKETED_NOTE_RE.sub(" ", txt)
         if without == txt:
@@ -181,10 +185,15 @@ def _candidate_scheme_ids(
     The cleaned name drops words that can also tell two funds apart ("Regular" is a plan in
     "X Savings Fund - Regular Plan" and part of the name in "X Regular Savings Fund"). When some
     candidates' full names open the held name word for word, only those are kept.
+
+    A fund house's code before the name ("IB21-X Fund") stays with the fund when the name is
+    shortened, so entries of that house with the same code are candidates together.
     """
     ext_index: list[tuple[str, str, set[str], set[str], bool, bool]] = []
     exact_norm_lookup: dict[str, list[str]] = defaultdict(list)
     ext_words: dict[str, list[str]] = {}
+    house_code: dict[str, tuple[str, str]] = {}
+    same_code: dict[tuple[str, str], list[str]] = defaultdict(list)
 
     for sr in ext_schemes:
         sid = str(sr["scheme_id"] or "").strip()
@@ -200,6 +209,10 @@ def _candidate_scheme_ids(
         is_idx = "index" in tok_set or "nifty" in norm_str or "sensex" in norm_str
         ext_index.append((sid, norm_str, tok_set, amc_set, is_fof, is_idx))
         ext_words[sid] = _scheme_words(sname)
+        # Two fund houses can use the same code, so it only counts when the house is known.
+        if samc and (code := _HOUSE_CODE_RE.match(sname)):
+            house_code[sid] = (samc.lower(), code[1].lower())
+            same_code[house_code[sid]].append(sid)
         if norm_str:
             exact_norm_lookup[norm_str].append(sid)
 
@@ -207,7 +220,9 @@ def _candidate_scheme_ids(
         entries = exact_norm_lookup[norm_str]
         held_words = _scheme_words(held_name)
         opening = [sid for sid in entries if held_words[: len(ext_words[sid])] == ext_words[sid]]
-        return opening or list(entries)
+        found = opening or list(entries)
+        siblings = [sib for sid in found if sid in house_code for sib in same_code[house_code[sid]]]
+        return list(dict.fromkeys(found + siblings))
 
     matched: dict[int, list[str]] = {}
     for hr in held_rows:
