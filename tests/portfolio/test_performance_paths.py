@@ -183,7 +183,7 @@ def test_summary_reads_the_ledger_as_often_for_many_holdings_as_for_few(tmp_path
             ledger, conn, cfg, pan=None, bucket="all", period="ALL", today=today
         )
         conn.close()
-        assert data.net_worth == Decimal(600 * holdings)
+        assert Decimal(data.net_worth) == 600 * holdings
         return rows.reads
 
     assert reads(24) == reads(3)
