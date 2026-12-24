@@ -377,7 +377,7 @@ def delete_events_detailed(
             )
         if before is not None:
             check_new_shortfalls(
-                conn, instrument_ids, before, verb="Deleting", confirm_word="delete"
+                conn, instrument_ids, before, verb="Deleting this", confirm_word="delete"
             )
     return deleted_records, change_ids
 
@@ -878,21 +878,21 @@ class ShortfallRequiredError(ValueError):
         self,
         shortfalls: list[Shortfall],
         *,
-        verb: str = "Recording",
+        verb: str = "Recording this",
         confirm_word: str = "record",
     ) -> None:
         self.shortfalls = tuple(shortfalls)
         if len(self.shortfalls) == 1:
             s = self.shortfalls[0]
             message = (
-                f"{verb} this would leave {format_event_decimal(s.units, 4)} units of "
+                f"{verb} would leave {format_event_decimal(s.units, 4)} units of "
                 f"{s.instrument_name} in {s.account_label} with no matching purchase on or before "
                 f"{s.trade_date.isoformat()}. Add the earlier purchase or import the missing "
                 f"statement. To {confirm_word} it anyway, confirm the shortfall."
             )
         else:
             message = (
-                f"{verb} this would leave {len(self.shortfalls)} disposals with no matching "
+                f"{verb} would leave {len(self.shortfalls)} disposals with no matching "
                 "purchase on or before their dates. Add the earlier purchases or import the "
                 f"missing statements. To {confirm_word} them anyway, confirm the shortfall."
             )
@@ -933,7 +933,7 @@ def check_new_shortfalls(
     instrument_ids: list[int],
     before: dict[tuple[int, int, date], Decimal],
     *,
-    verb: str = "Recording",
+    verb: str = "Recording this",
     confirm_word: str = "record",
 ) -> None:
     """Raise ShortfallRequiredError if replay now has more unmatched units than `before`."""

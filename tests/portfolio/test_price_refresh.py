@@ -434,7 +434,7 @@ def test_mcp_restricted_memo_is_fresh_and_mcp_does_not_mutate_shared_cached_ledg
             payload = body.get("structuredContent") or json.loads(body["content"][0]["text"])
             return payload.get("result", payload) if isinstance(payload, dict) else payload
 
-        events = call(only_a, "list_events", {"limit": 500})
+        events = call(only_a, "list_events", {"limit": 500})["rows"]
         assert events and all(e["owner_pan"] == "******234F" for e in events)
         assert set(cached.memo) == before_keys
         assert cached.memo["events_by_inst"] == {}

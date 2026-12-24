@@ -35,6 +35,7 @@ from chavanni.core.analytics.returns import (
 )
 from chavanni.core.clock import today_ist
 from chavanni.core.config import Config
+from chavanni.core.data_mode import read_active_mode
 from chavanni.core.db.connect import connect_ro, connect_rw
 from chavanni.core.ingest.statement_schema import (
     ALLOWED_EVENT_TYPES,
@@ -63,6 +64,7 @@ from chavanni.core.ledger.engine import (
     scheme_class_on,
 )
 from chavanni.core.ledger.fixed_deposits import deposit_terms, masked_reference
+from chavanni.core.ledger.isin_history import clean_isin, valid_isin_format
 from chavanni.core.ledger.models import ZERO, Ledger
 from chavanni.core.ledger.mutations import (
     ACQUIRED_ON_EVENT_TYPES,
@@ -468,6 +470,20 @@ def _scrub_restricted_data_health(
             summary["all_clear"] = bool(not payload.get("empty") and attention_count == 0)
 
 
+# The values `corporate_action_feed.event_category` can hold (migration 005).
+_FEED_CATEGORIES = (
+    "split",
+    "bonus",
+    "split_and_bonus",
+    "demerger",
+    "merger",
+    "rights",
+    "capital_reduction",
+    "isin_change",
+    "price_ratio",
+    "other_unparsed",
+)
+
 BucketFilter = Literal["all", "mutual_funds", "stocks", "etfs", "equity", "nps", "fixed_gold"]
 
 
@@ -520,6 +536,11 @@ def _clamp_limit(limit: int, *, maximum: int = 500) -> int:
 
 def _clamp_offset(offset: int) -> int:
     return max(0, int(offset))
+
+
+def _page(rows: list[dict[str, Any]], *, total: int, offset: int) -> dict[str, Any]:
+    """One page of a list, saying when more rows follow so that a cut list never looks complete."""
+    return {"rows": rows, "total_count": total, "truncated": offset + len(rows) < total}
 
 
 def _ordered_pans(ledger: Ledger) -> list[str]:
@@ -1472,8 +1493,16 @@ def create_ext_read_service(
         pan: str | None = None,
         bucket: BucketFilter = "all",
         as_of: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """List valued holdings with units, cost basis, price provenance, metadata, and XIRR."""
+        limit: int = 500,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """List valued holdings with units, cost basis, price provenance, metadata, and XIRR.
+
+        Returns `rows` (largest value first), `total_count` and `truncated`. When `truncated` is
+        true, ask again with a higher `offset`. Take totals from `get_overview`; don't add up rows.
+        """
+        safe_limit = _clamp_limit(limit)
+        safe_offset = _clamp_offset(offset)
         eff_date = _parse_as_of(as_of)
         conn = _open_ro()
         try:
@@ -1526,7 +1555,7 @@ def create_ext_read_service(
                 **summary_fields,
             }
 
-        return [
+        rows = [
             {
                 "instrument_id": h.instrument_id,
                 "name": h.name,
@@ -1553,7 +1582,7 @@ def create_ext_read_service(
                     f"{h.unrealized_gain_pct:.1f}" if h.unrealized_gain_pct is not None else None
                 ),
                 "day_change": f"{to_paisa(h.day_change):.2f}" if h.day_change is not None else None,
-                "day_change_pct": str(h.day_change_pct) if h.day_change_pct is not None else None,
+                "day_change_pct": f"{h.day_change_pct:.1f}" if h.day_change_pct is not None else None,
                 "xirr_pct": str(h.xirr_pct) if h.xirr_pct is not None else None,
                 "xirr_annualised": h.xirr_annualised,
                 "xirr_left_out_reasons": _xirr_fields(h)[0],
@@ -1632,8 +1661,9 @@ def create_ext_read_service(
                     for s in h.unmatched_sales
                 ],
             }
-            for h in hs
+            for h in hs[safe_offset : safe_offset + safe_limit]
         ]
+        return _page(rows, total=len(hs), offset=safe_offset)
 
     def get_unmatched_sales(
         pan: str | None = None,
@@ -1671,8 +1701,17 @@ def create_ext_read_service(
         instrument_id: int | None = None,
         bucket: BucketFilter = "all",
         as_of: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """List open FIFO lots with acquisition dates, valuation, and tax classification."""
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """List open FIFO lots with acquisition dates, valuation, and tax classification.
+
+        Returns `rows` (oldest first), `total_count` and `truncated`. Pass `instrument_id` to read
+        the lots of one holding. When `truncated` is true, ask again with a higher `offset`.
+        `limit` is at most 500.
+        """
+        safe_limit = _clamp_limit(limit)
+        safe_offset = _clamp_offset(offset)
         eff_date = _parse_as_of(as_of)
         conn = _open_ro()
         try:
@@ -1684,7 +1723,7 @@ def create_ext_read_service(
         _require_instrument(ledger, instrument_id)
         rep = replay_lots(ledger)
         held_ids = held_instrument_ids(rep, pan=eff_pan)
-        out = []
+        matching = []
         for lot in rep.open_lots:
             if eff_pan and lot.owner_pan != eff_pan:
                 continue
@@ -1694,9 +1733,19 @@ def create_ext_read_service(
                 continue
             if lot.remaining_units <= ZERO:
                 continue
-            inst = ledger.instruments[lot.instrument_id]
-            if not inst.matches_bucket(bucket):
+            if not ledger.instruments[lot.instrument_id].matches_bucket(bucket):
                 continue
+            matching.append(lot)
+
+        def _lot_order(lot):
+            day = lot.acq_date if lot.acquired_known else lot.recorded_on
+            name = ledger.instruments[lot.instrument_id].name
+            return (day.isoformat() if day else "", name, lot.lot_id)
+
+        matching.sort(key=_lot_order)
+        out = []
+        for lot in matching[safe_offset : safe_offset + safe_limit]:
+            inst = ledger.instruments[lot.instrument_id]
             acc = ledger.accounts[lot.account_id]
             px = latest_price(
                 ledger,
@@ -1788,8 +1837,7 @@ def create_ext_read_service(
                     ),
                 }
             )
-        out.sort(key=lambda r: (r["acq_date"] or r["recorded_on"] or "", r["instrument_name"]))
-        return out
+        return _page(out, total=len(matching), offset=safe_offset)
 
     def list_events(
         pan: str | None = None,
@@ -1799,8 +1847,12 @@ def create_ext_read_service(
         to_date: str | None = None,
         limit: int = 50,
         offset: int = 0,
-    ) -> list[dict[str, Any]]:
-        """List append-only ledger events with optional filters and offset pagination."""
+    ) -> dict[str, Any]:
+        """List append-only ledger events with optional filters.
+
+        Returns `rows` (newest first), `total_count` and `truncated`. When `truncated` is true, ask
+        again with a higher `offset`. `limit` is at most 500.
+        """
         d_from = _parse_iso_date(from_date, "from_date")
         d_to = _parse_iso_date(to_date, "to_date")
         safe_limit = _clamp_limit(limit)
@@ -1816,8 +1868,7 @@ def create_ext_read_service(
             ledger = _ledger(conn)
             eff_pan = _resolve_pan(ledger, pan)
             _require_instrument(ledger, instrument_id)
-            selected_events = []
-            skipped = 0
+            matching = []
             for ev in reversed(ledger.listed_events):
                 acc = ledger.accounts[ev.account_id]
                 if eff_pan and acc.owner_pan != eff_pan:
@@ -1830,12 +1881,8 @@ def create_ext_read_service(
                     continue
                 if d_to and ev.trade_date > d_to:
                     continue
-                if skipped < safe_offset:
-                    skipped += 1
-                    continue
-                selected_events.append(ev)
-                if len(selected_events) >= safe_limit:
-                    break
+                matching.append(ev)
+            selected_events = matching[safe_offset : safe_offset + safe_limit]
 
             raw_rows_by_id: dict[int, Any] = {}
             if selected_events:
@@ -1967,7 +2014,7 @@ def create_ext_read_service(
                     ),
                 }
             )
-        return out
+        return _page(out, total=len(matching), offset=safe_offset)
 
     def get_reconcile_status(pan: str | None = None, bucket: BucketFilter = "all") -> list[dict[str, Any]]:
         """Compare statement closing balances against computed FIFO holdings."""
@@ -2055,6 +2102,17 @@ def create_ext_read_service(
         from chavanni.core.jobs import latest_feed_check, latest_feed_run
 
         safe_limit = _clamp_limit(limit, maximum=500)
+        # A filter that can't match anything would read as "no corporate actions".
+        d_from = _parse_iso_date(from_date, "from_date")
+        d_to = _parse_iso_date(to_date, "to_date")
+        norm_isin = clean_isin(isin)
+        if norm_isin and not valid_isin_format(norm_isin):
+            raise ValueError(f"'{isin}' is not an ISIN. An ISIN has 12 characters, such as INE002A01018.")
+        norm_cat = category.strip().lower() if category and category.strip() else None
+        if norm_cat and norm_cat not in _FEED_CATEGORIES:
+            raise ValueError(
+                f"Unknown category '{category}'. Valid categories: {', '.join(_FEED_CATEGORIES)}."
+            )
         scope = _require_read_scope()
         conn = _open_ro()
         try:
@@ -2079,12 +2137,10 @@ def create_ext_read_service(
             # Conditional BSE rows exist only because a share is held, so for restricted tokens
             # they are restricted to that token's own held ISINs even when held_only=False.
             visible: list[dict[str, Any]] = []
-            norm_isin = isin.strip().upper() if isin else None
             norm_symbol = symbol.strip().upper() if symbol else None
             norm_exch = exchange.strip().upper() if exchange else None
-            norm_cat = category.strip().lower() if category else None
-            norm_from = from_date.strip()[:10] if from_date else None
-            norm_to = to_date.strip()[:10] if to_date else None
+            norm_from = d_from.isoformat() if d_from else None
+            norm_to = d_to.isoformat() if d_to else None
 
             for r in all_rows:
                 r_isin = str(r["isin"] or "").upper()
@@ -2736,6 +2792,11 @@ def create_mcp_server(
 
     def _open_rw_for_write(required_permission: str):
         scope = _require_any_permission(required_permission)
+        # A connected app writes to the real Inbox, which nobody sees while sample data is open.
+        if scope.token_id is not None and read_active_mode(get_cfg()) == "sample":
+            raise PermissionError(
+                "Connected app writes are not available while Sample Data mode is active."
+            )
         conn = connect_rw(get_cfg().db_path)
         if scope.token_id is not None:
             fresh = recheck_mcp_token_write_permission(conn, scope.token_id, required_permission)

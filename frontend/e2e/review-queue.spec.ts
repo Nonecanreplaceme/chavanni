@@ -173,7 +173,7 @@ test("agent submits statement & corporate action via MCP, owner reviews, approve
 
   // 4) Bulk transaction edits & deletions via MCP -> Review in Inbox -> untick -> approve -> undo
   const eventsRes = await mcpCall(server.url, rawToken, "list_events", { limit: 20 });
-  const eventsList = (Array.isArray(eventsRes) ? eventsRes : (eventsRes.result as Array<Record<string, unknown>>)) ?? [];
+  const eventsList = eventsRes.rows as Array<Record<string, unknown>>;
   const buyEvents = eventsList.filter((e) => e.event_type === "BUY");
   expect(buyEvents.length).toBeGreaterThanOrEqual(2);
   const ev1 = buyEvents[0];

@@ -391,7 +391,7 @@ def test_lot_and_harvest_show_missing_and_old_price_and_sgb_holding_period(tmp_p
         cands = harvest["gain_suggestions"] + harvest["loss_suggestions"]
         assert cands, harvest
         assert "price_stale" in _reason_codes(cands[0]["quality"])
-        mcp_lots = _mcp(cfg, "get_lots", {"pan": PAN_A})
+        mcp_lots = _mcp(cfg, "get_lots", {"pan": PAN_A})["rows"]
         mcp_eq_lot = next(lot for lot in mcp_lots if lot["instrument_name"] == "Equity Share")
         assert mcp_eq_lot["quality"] == eq_lot["quality"]
         mcp_harvest = _mcp(cfg, "get_tax_harvesting", {"pan": PAN_A, "fy": FY})
@@ -401,7 +401,7 @@ def test_lot_and_harvest_show_missing_and_old_price_and_sgb_holding_period(tmp_p
         set_app_settings(conn, {"staleness_bhavcopy_days": "90"})
         hs = {h["ticker"]: h for h in client.get(f"/api/holdings?pan_id={_pid(conn)}").json()}
         assert "price_stale" not in _reason_codes(hs["EQ"]["quality"])
-        mcp_h = {h["isin"]: h for h in _mcp(cfg, "get_holdings", {"pan": PAN_A})}
+        mcp_h = {h["isin"]: h for h in _mcp(cfg, "get_holdings", {"pan": PAN_A})["rows"]}
         assert "price_stale" not in _reason_codes(mcp_h["INE000A01003"]["quality"])
     conn.close()
 
@@ -1028,7 +1028,7 @@ def test_random_portfolios_agree_web_mcp_and_keep_affected_values_bounded(tmp_pa
                     ov[key], ov["net_worth"], f"seed {seed} {key}"
                 )
             api_h = {h["instrument_id"]: h for h in client.get("/api/holdings").json()}
-            mcp_h = {h["instrument_id"]: h for h in _mcp(cfg, "get_holdings", {})}
+            mcp_h = {h["instrument_id"]: h for h in _mcp(cfg, "get_holdings", {})["rows"]}
             assert set(api_h) == set(mcp_h)
             for iid, h in api_h.items():
                 assert mcp_h[iid]["quality"] == h["quality"], (seed, iid)
@@ -1036,7 +1036,7 @@ def test_random_portfolios_agree_web_mcp_and_keep_affected_values_bounded(tmp_pa
                     h["quality"], h["market_value"], f"seed {seed} holding {iid}"
                 )
             api_lots = client.get("/api/lots").json()
-            mcp_lots = _mcp(cfg, "get_lots", {})
+            mcp_lots = _mcp(cfg, "get_lots", {})["rows"]
             assert len(api_lots) == len(mcp_lots)
             for a, m in zip(api_lots, mcp_lots, strict=True):
                 assert m["quality"] == a["quality"], (seed, a.get("lot_id"))
@@ -1380,7 +1380,7 @@ def test_lot_costs_add_up_to_the_cost_of_the_holding(tmp_path: Path) -> None:
     with _client(cfg, conn) as client:
         (holding,) = client.get("/api/holdings").json()
         web = client.get("/api/lots").json()
-    for lots in (web, _mcp(cfg, "get_lots", {"pan": PAN_A})):
+    for lots in (web, _mcp(cfg, "get_lots", {"pan": PAN_A})["rows"]):
         assert sorted(lot["cost_with_fees"] for lot in lots) == ["2402.50", "2502.50"]
         assert sum(Decimal(lot["paid_cost_with_fees"]) for lot in lots) == Decimal(holding["cost_basis"])
     conn.close()

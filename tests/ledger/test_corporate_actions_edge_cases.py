@@ -729,7 +729,7 @@ def test_mcp_get_holdings_and_overview_report_pending_bonus(world: World) -> Non
         res = await create_mcp_server(world.cfg).call_tool(name, {})
         return res.structured_content.get("result", res.structured_content)
 
-    holdings = asyncio.run(call("get_holdings"))
+    holdings = asyncio.run(call("get_holdings"))["rows"]
     (h,) = holdings
     assert h["pending_bonus_units"] == "100"
     assert "Includes 100 bonus shares due on 15 Dec 2026." in (h["pending_bonus_note"] or "")

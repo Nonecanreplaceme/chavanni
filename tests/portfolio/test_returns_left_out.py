@@ -253,7 +253,7 @@ def test_holding_says_why_its_xirr_is_missing(tmp_path: Path) -> None:
         assert infy["xirr_left_out_reasons"] == ["unmatched_disposal"]
         assert infy["xirr_note"] == "Left out of returns: a sale has no matching earlier purchase."
 
-        mcp = {h["isin"]: h for h in env.mcp("get_holdings", {"pan": PAN1})}
+        mcp = {h["isin"]: h for h in env.mcp("get_holdings", {"pan": PAN1})["rows"]}
         assert mcp[INFY]["xirr_pct"] is None
         assert mcp[INFY]["xirr_left_out_reasons"] == ["unmatched_disposal"]
         assert mcp[INFY]["xirr_note"] == infy["xirr_note"]

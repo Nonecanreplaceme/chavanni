@@ -651,7 +651,7 @@ def test_guessed_open_lot_shows_the_same_term_a_sale_would_get(
             assert bit in x["rule_note"].lower()
     mcp = create_mcp_server(env.cfg)
     res = asyncio.run(mcp.call_tool("get_lots", {"instrument_id": guess}))
-    mcp_lot = res.structured_content["result"][0]
+    mcp_lot = res.structured_content["rows"][0]
     assert (mcp_lot["tax_term"], mcp_lot["tax_section"]) == (term, section)
     assert mcp_lot["holding_from"] == "2023-06-01"
     for bit in note_bits:
@@ -673,7 +673,7 @@ def test_guessed_open_lot_without_a_price_has_an_unknown_term(env: Env) -> None:
     assert "price" in lot["rule_note"].lower()
     mcp = create_mcp_server(env.cfg)
     res = asyncio.run(mcp.call_tool("get_lots", {"instrument_id": guess}))
-    mcp_lot = res.structured_content["result"][0]
+    mcp_lot = res.structured_content["rows"][0]
     assert mcp_lot["tax_term"] is None and mcp_lot["holding_days"] is None
     assert mcp_lot["rule_note"] and mcp_lot["rule_note"].startswith("Not verified")
 

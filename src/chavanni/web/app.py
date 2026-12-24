@@ -57,6 +57,7 @@ from chavanni.web.routes import (
     spa,
     tax,
 )
+from chavanni.web.routes.ext import plain_validation_text
 from chavanni.web.runtime_state import WEB_LOCK_FILENAME as WEB_LOCK_FILENAME
 from chavanni.web.runtime_state import (
     RuntimeHeartbeat,
@@ -405,6 +406,10 @@ def create_app(
     async def _request_validation_error(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        if request.url.path.startswith("/api/ext/"):
+            return JSONResponse(
+                status_code=400, content={"detail": plain_validation_text(exc.errors())}
+            )
         errors = _json_safe_error_value(exc.errors())
         if request.url.path.startswith("/api/alerts/webhook") and isinstance(errors, list):
             sanitized = []

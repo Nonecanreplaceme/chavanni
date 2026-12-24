@@ -592,7 +592,7 @@ def _mcp_lots(b: Book) -> list[dict]:
     res = asyncio.run(create_mcp_server(b.cfg).call_tool("get_lots", {"instrument_id": b.inst}))
     sc = getattr(res, "structured_content", None)
     assert isinstance(sc, dict)
-    return sc["result"]
+    return sc["rows"]
 
 
 @pytest.mark.parametrize(

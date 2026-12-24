@@ -480,7 +480,7 @@ def test_proven_link_same_answer_tax_page_mcp_stdio_http_and_after_class_change(
             limited_pans = _rpc_call(client, one_token, "list_pans", {})
             assert len(limited_pans) == 1
             assert limited_pans[0]["masked_pan"].endswith("111Q")
-            limited_holdings = _rpc_call(client, one_token, "get_holdings", {})
+            limited_holdings = _rpc_call(client, one_token, "get_holdings", {})["rows"]
             assert all(h["name"] != "Secret B Ltd" for h in limited_holdings)
             limited_gains = _rpc_call(
                 client, one_token, "get_realized_gains", {"fy": "2025-26", "include_rows": True}

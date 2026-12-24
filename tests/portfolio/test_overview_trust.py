@@ -297,7 +297,7 @@ def test_day_change_funds_dates_coverage_and_latest_day_units(tmp_path: Path) ->
     assert mcp_mf["day_change_pct"] == "20.0"
     assert mcp_mf["day_change_holdings_count"] == 1
     assert mcp_mf["day_change_dates"] == ["2026-12-15"]
-    mcp_h = {h["instrument_id"]: h for h in _mcp(cfg, "get_holdings", {})}
+    mcp_h = {h["instrument_id"]: h for h in _mcp(cfg, "get_holdings", {})["rows"]}
     assert mcp_h[fund_a]["day_change"] == "40.00"
     assert mcp_h[fund_a]["day_change_pct"] == "20.0"
     assert mcp_h[fund_b]["day_change"] is None
@@ -456,7 +456,7 @@ def test_unpriced_holding_left_out_of_invested_gain_and_allocation_with_count(
     assert mcp_ov["total_invested"] == "1000.00"
     assert mcp_ov["unrealized_gain"] == "200.00"
     assert mcp_ov["unpriced_count"] == 1
-    mcp_h = {h["instrument_id"]: h for h in _mcp(cfg, "get_holdings", {})}
+    mcp_h = {h["instrument_id"]: h for h in _mcp(cfg, "get_holdings", {})["rows"]}
     assert mcp_h[unpriced]["market_value"] is None
     assert mcp_h[unpriced]["cost_basis"] == "250.00"
     conn.close()

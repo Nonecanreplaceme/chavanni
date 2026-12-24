@@ -151,11 +151,14 @@ class RejectPanQueryMiddleware:
         if scope["type"] == "http":
             query = scope.get("query_string", b"")
             if _has_forbidden_query(query):
-                response = PlainTextResponse(
-                    "PAN query parameters are not accepted. Use pan_id.",
-                    status_code=400,
-                    headers={"Cache-Control": "no-store"},
-                )
+                message = "PAN query parameters are not accepted. Use pan_id."
+                headers = {"Cache-Control": "no-store"}
+                response: Response
+                if str(scope.get("path", "")).startswith("/api/ext/"):
+                    # Apps read every refusal there as JSON.
+                    response = JSONResponse({"detail": message}, status_code=400, headers=headers)
+                else:
+                    response = PlainTextResponse(message, status_code=400, headers=headers)
                 if scope.get("method") == "HEAD":
                     async def send_headers_only(message: dict[str, Any]) -> None:
                         if message["type"] == "http.response.body":
