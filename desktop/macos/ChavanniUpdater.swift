@@ -9,6 +9,8 @@ final class ChavanniUpdater: NSObject, SPUUserDriver {
     struct Callbacks {
         /// What the menu bar shows while the update runs.
         let progress: (String) -> Void
+        /// The app must quit now, so that it can be replaced.
+        let quit: () -> Void
         /// Stops the server, then says whether the app can be replaced.
         let prepareToInstall: (@escaping (Bool) -> Void) -> Void
         /// The update ended without a restart, with the reason unless the person knows it already.
@@ -41,6 +43,10 @@ final class ChavanniUpdater: NSObject, SPUUserDriver {
                 callbacks.ended(error.localizedDescription)
                 return
             }
+        }
+        guard !updater.sessionInProgress else {
+            callbacks.ended("The last try is still finishing. Try again in a minute.")
+            return
         }
         callbacks.progress("Getting the update…")
         updater.checkForUpdates()
@@ -76,7 +82,8 @@ final class ChavanniUpdater: NSObject, SPUUserDriver {
     func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) {}
 
     func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
-        problem = error.localizedDescription
+        // Chavanni's own check found one, so Sparkle's "You're up to date!" would only confuse.
+        problem = "The new version can't be downloaded from here yet."
         acknowledgement()
     }
 
@@ -117,6 +124,9 @@ final class ChavanniUpdater: NSObject, SPUUserDriver {
         retryTerminatingApplication: @escaping () -> Void
     ) {
         callbacks.progress("Installing the update…")
+        if !applicationTerminated {
+            callbacks.quit()
+        }
     }
 
     func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {

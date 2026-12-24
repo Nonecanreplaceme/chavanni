@@ -126,6 +126,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var isUpdating: Bool = false
     private lazy var updater = ChavanniUpdater(callbacks: .init(
         progress: { [weak self] text in self?.statusHeaderItem.title = "Chavanni — \(text)" },
+        quit: { [weak self] in self?.quitForUpdate() },
         prepareToInstall: { [weak self] done in self?.stopServerForUpdate(completion: done) },
         ended: { [weak self] problem in self?.updateEnded(problem) }
     ))
@@ -216,7 +217,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 if res.exitCode != 0 {
                     let errText = String(data: res.stderr, encoding: .utf8)?
                         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    showCalmAlert(
+                    showCalmAlertAndWait(
                         title: "Could not open Chavanni",
                         message: errText.isEmpty ? "Could not open Chavanni in your browser." : errText,
                         offerOpenLogs: false
@@ -701,7 +702,10 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         startupErrorShown = true
         serverState = .failed
         updateMenuForState()
+        runOnMainRunLoop { [weak self] in self?.showStartupAlert(message) }
+    }
 
+    private func showStartupAlert(_ message: String) {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -886,9 +890,9 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.isCheckingUpdate = false
-            self.checkUpdatesItem.isEnabled = true
             self.checkUpdatesItem.title = "Check for updates…"
             guard !self.isUpdating else { return }
+            self.checkUpdatesItem.isEnabled = true
 
             guard let result = parsed else {
                 if userInitiated {
@@ -903,7 +907,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
             if self.offerUpdate(from: result) {
                 if userInitiated {
-                    self.showUpdateAlert()
+                    self.runOnMainRunLoop { self.showUpdateAlert() }
                 }
             } else if userInitiated {
                 self.showNoUpdateAlert(result)
@@ -1008,6 +1012,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         isUpdating = true
         updateAvailableItem.isEnabled = false
         checkUpdatesItem.isEnabled = false
+        backupItem.isEnabled = false
 
         // Sample data or a setting may have turned update checks off since the menu item appeared.
         bgQueue.async { [weak self] in
@@ -1037,22 +1042,23 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             )
             return
         }
+
+        // Until the update ends, nothing may start the server: its files are about to be replaced.
+        isStoppingForUpdate = true
+        statusHeaderItem.title = "Chavanni — Stopping to update…"
+        openItem.isEnabled = false
+        restartItem.isEnabled = false
+        quitItem.isEnabled = false
         guard ownsServer, serverPid > 0, let exitGroup = serverExitGroup else {
             completion(true)
             return
         }
-
-        isStoppingForUpdate = true
-        statusHeaderItem.title = "Chavanni — Stopping to update…"
-        openItem.isEnabled = false
-        backupItem.isEnabled = false
         kill(serverPid, SIGTERM)
 
         bgQueue.async { [weak self] in
             let stopped = exitGroup.wait(timeout: .now() + 60.0) == .success
             DispatchQueue.main.async {
                 guard let self else { return }
-                // On success this stays set until the update ends, so that nothing starts the server.
                 self.isStoppingForUpdate = stopped
                 self.restartAfterFailedUpdate = stopped
                 completion(stopped)
@@ -1067,13 +1073,22 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
     }
 
+    /// Sparkle asks the app to quit too, but an open alert makes the app miss that.
+    private func quitForUpdate() {
+        guard NSApp.modalWindow != nil else { return }
+        NSApp.abortModal()
+        NSApp.terminate(nil)
+    }
+
     /// The update ended without a restart: puts the menu and the server back.
     private func updateEnded(_ problem: String?) {
         isUpdating = false
         updateAvailableItem.isEnabled = true
         checkUpdatesItem.isEnabled = true
         openItem.isEnabled = true
+        restartItem.isEnabled = true
         backupItem.isEnabled = true
+        quitItem.isEnabled = true
         let restart = restartAfterFailedUpdate
         isStoppingForUpdate = false
         restartAfterFailedUpdate = false
@@ -1084,6 +1099,10 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
 
         guard let problem else { return }
+        runOnMainRunLoop { [weak self] in self?.showUpdateFailedAlert(problem) }
+    }
+
+    private func showUpdateFailedAlert(_ problem: String) {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -1137,8 +1156,9 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
         let pid = serverPid
         let exitGroup = serverExitGroup
-        // While it starts, it may be upgrading the database, so it gets longer to stop by itself.
-        let patience = isStartingServer ? 300.0 : 20.0
+        // While it starts, it may be upgrading the database. During an update, the new version is
+        // installed as soon as this app has quit. Both get longer to stop by themselves.
+        let patience = isStartingServer || isUpdating ? 300.0 : 20.0
         bgQueue.async { [weak self] in
             // Graceful SIGTERM so uvicorn flushes WAL, removes runtime.json, and releases lock.
             kill(pid, SIGTERM)
@@ -1165,7 +1185,14 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     // MARK: - Alerts
 
+    /// Shows an alert without holding up the main queue, which an update in progress needs.
     private func showCalmAlert(title: String, message: String, offerOpenLogs: Bool) {
+        runOnMainRunLoop { [weak self] in
+            self?.showCalmAlertAndWait(title: title, message: message, offerOpenLogs: offerOpenLogs)
+        }
+    }
+
+    private func showCalmAlertAndWait(title: String, message: String, offerOpenLogs: Bool) {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .informational
