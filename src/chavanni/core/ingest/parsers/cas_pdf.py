@@ -1139,6 +1139,9 @@ def _parse_mf_cas(
                         in ("BUY", "DIVIDEND_REINVEST", "SWITCH_IN", "SWITCH_IN_MERGER")
                         and signed_units < Decimal("0")
                     ):
+                        if signed_units == Decimal("0") and signed_amt == Decimal("0"):
+                            # A rejected instalment printed without figures moved nothing.
+                            continue
                         matched_idx: int | None = None
                         for idx in range(len(staged) - 1, -1, -1):
                             prev = staged[idx]
@@ -1171,10 +1174,11 @@ def _parse_mf_cas(
                                 f"Matched and cancelled {raw_type_str} on {t_date.isoformat()} in folio {folio_no} ({scheme_name})."
                             )
                         else:
-                            warnings.append(
-                                f"Unmatched {raw_type_str} ({signed_units} units) on {t_date.isoformat()} in folio {folio_no} "
-                                f"recorded as non-taxable {rev_mapped}."
-                            )
+                            if signed_units != Decimal("0"):
+                                warnings.append(
+                                    f"Unmatched {raw_type_str} ({signed_units} units) on {t_date.isoformat()} in folio {folio_no} "
+                                    f"recorded as non-taxable {rev_mapped}."
+                                )
                             staged.append(
                                 [txn, rev_mapped, "REVERSAL", t_date, signed_units, signed_amt, False]
                             )

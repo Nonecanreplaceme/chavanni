@@ -1,0 +1,235 @@
+"""Files that were read wrongly, refused or read in part without a word (issue #265).
+
+All PANs, names, folios and statements are made up.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from chavanni.core.ingest.file_guidance import SUPPORTED_FORMATS, UnknownFileError
+from chavanni.core.ingest.models import IngestionError
+from chavanni.core.ingest.parsers.mapped import analyze_mapping
+from chavanni.core.ingest.pipeline import commit_import, preview_import
+from chavanni.core.ingest.recipes.store import set_recipe_enabled
+from chavanni.core.review_queue import submit_external_file
+from chavanni.core.settings import create_mcp_token
+from chavanni.web.app import create_app
+from chavanni.web.auth import create_session, session_cookie_name
+from tests.support.mfcentral_pdf_builder import (
+    SyntheticScheme,
+    SyntheticTxn,
+    build_mfcentral_detailed_pdf,
+)
+from tests.support.statement_import_helpers import CHAV_HEADER, PAN, REL, setup
+
+ORIGIN = {"Origin": "https://localhost"}
+BS_FILE = (
+    f"Dt,Company,ISIN No,B/S,Qty,Rate,Amt\n05-01-2026,Reliance,{REL},B,10,100,1000\n"
+    f"16-01-2026,Reliance,{REL},S,4,110,440\n"
+).encode()
+
+
+@pytest.fixture
+def db(tmp_path: Path):
+    cfg, conn = setup(tmp_path)
+    yield cfg, conn
+    conn.close()
+
+
+def _fields(conn, raw: bytes) -> dict[str, str]:
+    mapping = analyze_mapping(conn, raw, "trades.csv")["mapping"]
+    return dict(zip(mapping["columns"], mapping["fields"], strict=True))
+
+
+# 1. Buy or sell column ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("heading", ["B/S", "Way"])
+def test_a_buy_or_sell_column_is_found_by_heading_or_by_its_words(db, heading: str) -> None:
+    raw = BS_FILE.replace(b"B/S", heading.encode())
+    assert _fields(db[1], raw)[heading] == "type"
+
+
+@pytest.mark.parametrize("word", ["B", "SIP"])
+def test_a_column_with_one_word_is_not_taken_for_buy_or_sell(db, word: str) -> None:
+    raw = BS_FILE.replace(b"B/S", b"Way").replace(b",S,", b",B,").replace(b",B,", b",%b," % word.encode())
+    assert _fields(db[1], raw)["Way"] == "ignore"
+
+
+def test_reading_every_row_as_a_purchase_warns_about_a_column_that_says_sell(db) -> None:
+    mapping = dict(analyze_mapping(db[1], BS_FILE, "trades.csv")["mapping"])
+    mapping["fields"] = ["ignore" if f == "type" else f for f in mapping["fields"]]
+    mapping.update(
+        kind="shares_etf", account_name="Broker", type_source="all_purchases", date_order="dmy"
+    )
+    with_bonus = BS_FILE + f"17-01-2026,Reliance,{REL},Bonus,1,0,0\n".encode()
+    for raw in (BS_FILE, with_bonus):
+        warnings = analyze_mapping(db[1], raw, "trades.csv", mapping=mapping)["warnings"]
+        assert any("B/S" in w and "sales" in w for w in warnings)
+
+    only_buys = BS_FILE.replace(b",S,", b",B,")
+    warnings = analyze_mapping(db[1], only_buys, "trades.csv", mapping=mapping)["warnings"]
+    assert not any("sales" in w for w in warnings)
+
+
+# 2. Broker reports with a recipe ---------------------------------------------------------------
+
+
+def test_guidance_names_the_broker_reports_that_are_turned_on(db) -> None:
+    def names() -> set[str]:
+        with pytest.raises(UnknownFileError) as caught:
+            preview_import(db[1], b"Foo,Bar\n1,2\n", "other.csv")
+        return {f["name"] for f in caught.value.detail()["supported_formats"]}
+
+    assert {
+        "Groww Stocks Order History",
+        "Kuvera Mutual Fund Trades",
+        "Upstox Equity Tradebook",
+        *(f.name for f in SUPPORTED_FORMATS),
+    } <= names()
+    set_recipe_enabled(db[1], "groww_stocks_order_history", False)
+    assert "Groww Stocks Order History" not in names()
+
+
+# 3. A Chavanni CSV that a spreadsheet saved again ----------------------------------------------
+
+ROWS = CHAV_HEADER + f"Broker-1,{PAN},equity,{REL},,Café Ltd,BUY,2026-01-05,10,1500.50,15005,0\n"
+
+
+@pytest.mark.parametrize(
+    ("raw", "asks_to_check_names"),
+    [
+        (ROWS.replace(",", ";").encode("utf-8-sig"), False),
+        (ROWS.replace(",", "\t").encode("utf-16"), False),
+        (ROWS.encode("utf-16"), False),
+        (ROWS.encode("cp1252"), True),
+        (ROWS.replace("\n", "\r").encode(), False),
+    ],
+    ids=["semicolons", "unicode-text", "utf-16", "windows-1252", "old-mac-lines"],
+)
+def test_a_chavanni_csv_saved_by_a_spreadsheet_is_read_the_same(
+    db, raw: bytes, asks_to_check_names: bool
+) -> None:
+    preview = preview_import(db[1], raw, "mine.csv")
+    assert preview.source_kind == "chavanni_csv"
+    (row,) = preview.diff_events
+    assert (row.instrument_name, row.quantity, row.price) == (
+        "Café Ltd",
+        Decimal("10"),
+        Decimal("1500.50"),
+    )
+    assert any("UTF-8" in w for w in preview.warnings) is asks_to_check_names
+
+
+def test_a_brokers_semicolon_file_is_not_taken_for_a_chavanni_csv(db) -> None:
+    raw = f"trade_date;name;Side;quantity;price\n2026-01-05;Reliance {REL};SELL;10;100\n".encode()
+    with pytest.raises(UnknownFileError):
+        preview_import(db[1], raw, "broker.csv")
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [("2026-01-05", "05-01-2026"), ("Broker-1", "1.20816E+15"), ("1500.50", "1500,50")],
+)
+def test_values_a_spreadsheet_changed_are_named(db, before: str, after: str) -> None:
+    with pytest.raises(IngestionError) as caught:
+        preview_import(db[1], ROWS.replace(",", ";").replace(before, after).encode(), "mine.csv")
+    assert "line 2" in str(caught.value)
+    assert after in str(caught.value)
+
+
+# 4 and 5. MFCentral ----------------------------------------------------------------------------
+
+
+def _mfcentral(*extra: SyntheticTxn, closing: str | None = "100.000") -> bytes:
+    scheme = SyntheticScheme(
+        amc="PPFAS Mutual Fund",
+        folio="10293847/01",
+        header_lines=[
+            "Parag Parikh Flexi Cap Fund - Direct Plan - Growth (Advisor: DIRECT) ISIN: INF879O01027"
+        ],
+        opening="0.000",
+        txns=[
+            SyntheticTxn(
+                date="10-Jan-2024",
+                description="Purchase - SIP",
+                amount="10,000.00",
+                units="100.000",
+                nav="100.0000",
+                balance="100.000",
+            ),
+            *extra,
+        ],
+        closing=closing,
+        nav_date="31-Dec-2024",
+        nav_value="160.0000",
+        val_date="31-Dec-2024",
+        val_value="16,000.00",
+    )
+    return build_mfcentral_detailed_pdf([scheme])
+
+
+def test_rejected_instalments_without_figures_add_no_warning(db) -> None:
+    rejected = [
+        SyntheticTxn(date=day, description="*** SIP Rejected - Insufficient Balance ***")
+        for day in ("10-Feb-2024", "10-Mar-2024")
+    ]
+    plain = preview_import(db[1], _mfcentral(), "mf.pdf")
+    preview = preview_import(db[1], _mfcentral(*rejected), "mf.pdf")
+    assert preview.warnings == plain.warnings
+    assert preview.new_count == plain.new_count
+
+
+def test_a_scheme_cut_short_says_that_transactions_may_be_missing(db) -> None:
+    def cut_short(raw: bytes) -> bool:
+        warnings = preview_import(db[1], raw, "mf.pdf").warnings
+        return any("no closing balance for Parag Parikh" in w for w in warnings)
+
+    assert cut_short(_mfcentral(closing=None))
+    assert not cut_short(_mfcentral())
+
+
+# 6. An unknown file in To review ---------------------------------------------------------------
+
+
+def test_an_unknown_file_in_to_review_can_be_fetched_matched_and_undone(db) -> None:
+    cfg, conn = db
+    token_id, _, _ = create_mcp_token(conn, "Uploader", permissions=("submit",))
+    submit_external_file(
+        conn,
+        cfg,
+        raw_bytes=BS_FILE,
+        filename="trades.csv",
+        producer=f"mcp_token:{token_id}",
+        producer_label="Uploader",
+        token_id=token_id,
+        channel="direct",
+    )
+    client = TestClient(create_app(cfg), base_url="https://localhost")
+    assert client.get("/api/review-items/1/file").status_code in (401, 403)
+    client.cookies.set(session_cookie_name(cfg), create_session(conn, scope="full").session_id)
+
+    refused = client.post("/api/review-items/1/preview", json={}, headers=ORIGIN)
+    assert (refused.status_code, refused.json()["code"]) == (400, "column_mapping_required")
+    fetched = client.get("/api/review-items/1/file")
+    assert fetched.content == BS_FILE
+    assert fetched.headers["content-type"] == "application/octet-stream"
+    assert fetched.headers["content-disposition"].startswith("attachment")
+
+    mapping = dict(analyze_mapping(conn, BS_FILE, "trades.csv")["mapping"])
+    mapping.update(kind="shares_etf", account_name="Broker", date_order="dmy")
+    preview = preview_import(conn, BS_FILE, "trades.csv", mapping=mapping)
+    pans = {u.account_key: PAN for u in preview.unconfirmed_accounts}
+    result = commit_import(conn, cfg, preview, BS_FILE, pan_confirmations=pans)
+
+    item = client.get("/api/review-items/1").json()
+    assert item["state"] == "applied"
+    assert item["applied_result"]["import_file_id"] == result.import_file_id
+    assert client.get("/api/review-items/1/file").status_code == 404
+    undone = client.post("/api/review-items/1/undo", headers=ORIGIN)
+    assert undone.json()["applied_result"]["undo"]["reversed_events"] == 2

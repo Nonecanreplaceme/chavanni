@@ -73,9 +73,7 @@ export const InboxUploadTab: React.FC<{
 
           <Card as="form" onSubmit={handlePreview} className="p-5 space-y-4">
             <div className="text-base text-ink-muted leading-relaxed">
-              Drop one or multiple statements (e.g. yearly Zerodha Console CSV/XLSX exports,
-              CAMS/KFintech/MFCentral CAS PDFs, CDSL Easi transaction files or CSV, or Chavanni CSV). Preview
-              shows{" "}
+              Drop one or more statements. Preview shows{" "}
               <span className="font-semibold text-gain">+ New</span>,{" "}
               <span className="font-semibold text-accent">≈ Settles broker trades</span>,{" "}
               <span className="font-semibold text-warning">? Needs answer</span>,{" "}
@@ -135,7 +133,8 @@ export const InboxUploadTab: React.FC<{
                   </span>
                   <span className="block text-xs">
                     Supports: CAMS / KFintech / MFCentral MF CAS PDF · NSDL / CDSL Demat CAS PDF · Zerodha
-                    Console CSV / XLSX · CDSL Easi transaction file or CSV · Chavanni CSV
+                    Console CSV / XLSX · Groww, Kuvera and Upstox CSV · CDSL Easi transaction file or
+                    CSV · Chavanni CSV · any other CSV or Excel file, by matching its columns
                   </span>
                 </span>
               )}
@@ -242,7 +241,7 @@ export const InboxUploadTab: React.FC<{
             >
               <span className="inline-flex items-center gap-2 text-base font-semibold">
                 <BookOpen className="w-4 h-4 text-accent" />
-                <span>How to export statements from CAMS, MFCentral, Zerodha &amp; CDSL</span>
+                <span>How to export your statements</span>
               </span>
               {guideOpen ? (
                 <ChevronDown className="w-4 h-4 text-ink-muted" />
@@ -276,6 +275,26 @@ export const InboxUploadTab: React.FC<{
                 </div>
                 <div className="p-3 rounded-box bg-surface border border-rule space-y-1">
                   <div className="font-semibold text-ink">
+                    Groww, Kuvera &amp; Upstox
+                  </div>
+                  <p className="text-ink-muted leading-relaxed">
+                    Download the CSV: <strong>Groww → Reports → Stocks → Order History</strong>,{" "}
+                    <strong>Kuvera → Reports → Transactions</strong> (mutual funds), or{" "}
+                    <strong>Upstox → Reports → Tradebook → Equity</strong>.
+                  </p>
+                </div>
+                <div className="p-3 rounded-box bg-surface border border-rule space-y-1">
+                  <div className="font-semibold text-ink">
+                    Any Other Broker
+                  </div>
+                  <p className="text-ink-muted leading-relaxed">
+                    Choose the broker&apos;s CSV or Excel list of trades above. If Chavanni doesn&apos;t
+                    know it, you say once what each column means, and later files with the same
+                    columns are read on their own.
+                  </p>
+                </div>
+                <div className="p-3 rounded-box bg-surface border border-rule space-y-1">
+                  <div className="font-semibold text-ink">
                     NSDL / CDSL Demat CAS &amp; CDSL Easi
                   </div>
                   <p className="text-ink-muted leading-relaxed">
@@ -288,7 +307,7 @@ export const InboxUploadTab: React.FC<{
                 </div>
                 <div className="p-3 rounded-box bg-surface border border-rule space-y-1">
                   <div className="font-semibold text-ink">
-                    EPF, PPF, NPS &amp; Other Brokers
+                    EPF, PPF &amp; NPS
                   </div>
                   <p className="text-ink-muted leading-relaxed">
                     Use the <strong>Chavanni CSV template</strong> above for bulk imports

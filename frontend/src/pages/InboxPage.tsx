@@ -87,6 +87,12 @@ export const InboxPage: React.FC<InboxPageProps> = ({
             reviewQueueVersion={reviewQueueVersion}
             onMutated={onReviewMutated}
             onQueueStatus={onQueueStatus}
+            onOpenInImport={(file) => {
+              s.addFiles([file]);
+              setSubTab("upload");
+              void s.handlePreview();
+            }}
+            importBusy={s.previewing || s.committing}
           />
         </Suspense>
       )}

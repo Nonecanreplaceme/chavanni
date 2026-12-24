@@ -35,6 +35,7 @@ from chavanni.core.config import Config
 from chavanni.core.db.connect import write_tx
 from chavanni.core.ingest.models import (
     ImportPreview,
+    ImportResult,
     IngestionError,
     ParsedStatement,
     PasswordRequiredError,
@@ -1951,6 +1952,14 @@ def _load_review_file_bytes(conn: sqlite3.Connection, item_id: int) -> tuple[byt
     return raw, str(frow["filename"]), expected_sha
 
 
+def load_pending_file(conn: sqlite3.Connection, item_id: int) -> bytes:
+    """The submitted file of an item that still waits for the owner."""
+    row = _get_item_row(conn, item_id)
+    if str(row["state"]) != "pending" or json.loads(row["payload_json"]).get("storage") != "file":
+        raise ReviewItemNotFoundError(f"Review item #{item_id} has no file waiting for review.")
+    return _load_review_file_bytes(conn, item_id)[0]
+
+
 def _build_statement_preview(
     conn: sqlite3.Connection,
     payload: Mapping[str, Any],
@@ -2181,6 +2190,60 @@ def preview_review_item(
     return result
 
 
+def resolve_items_for_imported_file(
+    conn: sqlite3.Connection, result: ImportResult, *, now: str
+) -> bool:
+    """Inside the caller's transaction: take a file out of To review when it was imported elsewhere.
+
+    Returns whether a stored file was removed; then call `empty_write_ahead_log` afterwards.
+    """
+    waiting = conn.execute(
+        """
+        SELECT i.id FROM review_items i
+        JOIN review_item_files f ON f.review_item_id = i.id
+        WHERE i.kind = 'statement' AND i.state = 'pending' AND f.content_sha256 = ?
+        """,
+        (result.file_sha256,),
+    ).fetchall()
+    dropped = False
+    for row in waiting:
+        item_id = int(row["id"])
+        applied = _canonical_json(_statement_applied_result(conn, item_id, result))
+        conn.execute(
+            """
+            UPDATE review_items
+            SET state = 'applied', applied_result_json = ?, error = NULL, updated_at = ?,
+                resolved_at = ?
+            WHERE id = ?
+            """,
+            (applied, now, now, item_id),
+        )
+        dropped = drop_inbox_file(conn, item_id) or dropped
+    return dropped
+
+
+def _statement_applied_result(
+    conn: sqlite3.Connection, item_id: int, result: ImportResult
+) -> dict[str, Any]:
+    conn.execute(
+        "UPDATE review_submissions SET import_file_id = ? WHERE review_item_id = ?",
+        (result.import_file_id, item_id),
+    )
+    seq_row = conn.execute(
+        "SELECT MAX(seq) AS max_seq FROM import_commits WHERE import_file_id = ?",
+        (result.import_file_id,),
+    ).fetchone()
+    commit_seq = int(seq_row["max_seq"]) if seq_row and seq_row["max_seq"] is not None else None
+    return {
+        "import_file_id": result.import_file_id,
+        "commit_seq": commit_seq,
+        "inserted_events": result.inserted_events,
+        "inserted_snapshots": result.inserted_snapshots,
+        "skipped_duplicates": result.skipped_duplicates,
+        "already_imported": result.already_imported,
+    }
+
+
 def approve_review_item(
     conn: sqlite3.Connection,
     config: Config,
@@ -2286,23 +2349,7 @@ def approve_review_item(
                     },
                 )
                 store_statement(conn, config, imp_preview.file_sha256, raw_bytes)
-                conn.execute(
-                    "UPDATE review_submissions SET import_file_id = ? WHERE review_item_id = ?",
-                    (outcome.result.import_file_id, item_id),
-                )
-                seq_row = conn.execute(
-                    "SELECT MAX(seq) AS max_seq FROM import_commits WHERE import_file_id = ?",
-                    (outcome.result.import_file_id,),
-                ).fetchone()
-                commit_seq = int(seq_row["max_seq"]) if seq_row and seq_row["max_seq"] is not None else None
-                applied_result = {
-                    "import_file_id": outcome.result.import_file_id,
-                    "commit_seq": commit_seq,
-                    "inserted_events": outcome.result.inserted_events,
-                    "inserted_snapshots": outcome.result.inserted_snapshots,
-                    "skipped_duplicates": outcome.result.skipped_duplicates,
-                    "already_imported": outcome.result.already_imported,
-                }
+                applied_result = _statement_applied_result(conn, item_id, outcome.result)
         else:
             options = payload.get("options") or []
             selected_id = stable_choices.get("selected_option_id")
@@ -2468,14 +2515,14 @@ def undo_review_item(conn: sqlite3.Connection, item_id: int) -> dict[str, Any]:
         if kind == "statement":
             if applied.get("already_imported"):
                 raise ReviewConflictError(
-                    "This statement was already imported before approval; nothing new was added to undo.",
+                    "This statement was already imported earlier; nothing new was added to undo.",
                     code="undo_blocked",
                 )
             inserted_events = int(applied.get("inserted_events") or 0)
             inserted_snapshots = int(applied.get("inserted_snapshots") or 0)
             if inserted_events == 0 and inserted_snapshots == 0:
                 raise ReviewConflictError(
-                    "Approving this statement added no new events or closing balances to undo.",
+                    "This statement added no new events or closing balances to undo.",
                     code="undo_blocked",
                 )
             import_file_id = applied.get("import_file_id")
@@ -2504,7 +2551,7 @@ def undo_review_item(conn: sqlite3.Connection, item_id: int) -> dict[str, Any]:
             )
             if commit_seq is not None and latest_seq != int(commit_seq):
                 raise ReviewConflictError(
-                    "This import was modified or re-read after approval and cannot be undone from Inbox.",
+                    "This import was modified or re-read afterwards and cannot be undone from Inbox.",
                     code="undo_blocked",
                 )
             try:

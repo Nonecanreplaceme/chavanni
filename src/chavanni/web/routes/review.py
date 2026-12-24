@@ -9,15 +9,18 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from chavanni.core.change_sets import ChangeSetValidationError
+from chavanni.core.ingest.file_guidance import UnknownFileError
 from chavanni.core.ingest.models import (
     ColumnMappingSuggestedError,
     IngestionError,
     PasswordRequiredError,
+    RecipeAmbiguousError,
 )
+from chavanni.core.ingest.parsers.mapped import MappingQuestionsError
 from chavanni.core.ingest.parsers.standard_statement import parse_standard_statement_dict
 from chavanni.core.ingest.pipeline.common import (
     group_question_prompt,
@@ -37,6 +40,7 @@ from chavanni.core.review_queue import (
     approve_review_item,
     get_review_item,
     list_review_items,
+    load_pending_file,
     preview_review_item,
     reject_review_item,
     reopen_review_item,
@@ -67,6 +71,20 @@ from chavanni.web.schemas import (
 )
 
 router = APIRouter()
+
+COLUMNS_MESSAGE = (
+    "Chavanni doesn't know this file's columns yet. Open it in Import to say what each column "
+    "means. It leaves this list when you commit it."
+)
+
+
+def needs_columns_matched(exc: Exception) -> bool:
+    """Whether the owner can still import this file by answering questions on the Import page."""
+    if isinstance(exc, UnknownFileError):
+        return exc.info.kind in ("csv", "excel")
+    return isinstance(
+        exc, (ColumnMappingSuggestedError, MappingQuestionsError, RecipeAmbiguousError)
+    )
 
 
 def _data_mode_gen(ctx: DataContextDep) -> str:
@@ -218,6 +236,28 @@ def api_get_review_item(
     return ReviewItemDetailDto(**_mask_detail_choices(conn, item_id, data))
 
 
+@router.get("/api/review-items/{item_id}/file", tags=["review"])
+def api_get_review_item_file(item_id: int, request: Request, conn: DbDep) -> Response:
+    """The file a connected app submitted, as it came, while it waits for the owner."""
+    require_full_session(request, conn, get_config(request))
+    try:
+        raw = load_pending_file(conn, item_id)
+    except ReviewItemNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ReviewQueueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # The name comes from the app that sent it, so the browser gets it from the item instead.
+    return Response(
+        content=raw,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="review-item-{item_id}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.post(
     "/api/review-items/{item_id}/preview",
     response_model=ReviewPreviewResponse,
@@ -252,23 +292,17 @@ def api_preview_review_item(
             status_code=400,
             content={"detail": str(exc), "code": "password_required"},
         )
-    except ColumnMappingSuggestedError:
-        return JSONResponse(
-            status_code=400,
-            content={
-                "detail": (
-                    "This CSV/XLSX file needs a column mapping before it can be imported. "
-                    "Upload it once in Inbox → Upload or configure a Broker Recipe in Settings → Extensions."
-                ),
-                "code": "column_mapping_required",
-            },
-        )
     except ReviewConflictError as exc:
         return JSONResponse(
             status_code=409,
             content={"detail": str(exc), "code": exc.code},
         )
     except (ReviewQueueError, IngestionError, ChangeSetValidationError) as exc:
+        if needs_columns_matched(exc):
+            return JSONResponse(
+                status_code=400,
+                content={"detail": COLUMNS_MESSAGE, "code": "column_mapping_required"},
+            )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     stmt_dto: ReviewStatementPreviewDto | None = None
@@ -427,17 +461,6 @@ def api_approve_review_item(
             status_code=400,
             content={"detail": str(exc), "code": "password_required"},
         )
-    except ColumnMappingSuggestedError:
-        return JSONResponse(
-            status_code=400,
-            content={
-                "detail": (
-                    "This CSV/XLSX file needs a column mapping before it can be imported. "
-                    "Upload it once in Inbox → Upload or configure a Broker Recipe in Settings → Extensions."
-                ),
-                "code": "column_mapping_required",
-            },
-        )
     except ReviewConflictError as exc:
         return JSONResponse(
             status_code=409,
@@ -451,6 +474,11 @@ def api_approve_review_item(
         CorporateActionNotFound,
         CorporateActionConflict,
     ) as exc:
+        if needs_columns_matched(exc):
+            return JSONResponse(
+                status_code=400,
+                content={"detail": COLUMNS_MESSAGE, "code": "column_mapping_required"},
+            )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     schedule_price_refresh_if_needed(cfg, conn)
     return ReviewItemDetailDto(**_mask_detail_choices(conn, item_id, data))

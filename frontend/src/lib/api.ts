@@ -57,6 +57,15 @@ function hasSaveKeyBody(init?: RequestInit): boolean {
 }
 
 export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
+  return (await (await apiResponse(url, init)).json()) as T;
+}
+
+export async function apiBlob(url: string): Promise<Blob> {
+  return (await apiResponse(url)).blob();
+}
+
+/** The response, or an error with the server's own message when it refuses. */
+async function apiResponse(url: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
   if (url.startsWith("/api/") && !headers.has("X-Chavanni-Data-Mode")) {
     headers.set("X-Chavanni-Data-Mode", currentDataMode);
@@ -102,5 +111,5 @@ export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(res.status, msg, detail, body);
   }
-  return (await res.json()) as T;
+  return res;
 }

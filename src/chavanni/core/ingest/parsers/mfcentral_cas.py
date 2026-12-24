@@ -1431,6 +1431,24 @@ def parse_mfcentral_detailed_cas(doc: Any) -> dict[str, Any]:
     if not folios_list:
         raise IngestionError(MFCENTRAL_EMPTY_MESSAGE)
 
+    # The statement prints a closing balance for every scheme, so one without it was cut short.
+    unclosed = [
+        f"{scheme['scheme']} (folio {folio['folio']})"
+        for folio in folios_list
+        for scheme in folio["schemes"]
+        if scheme["close"] is None
+        and (scheme["transactions"] or Decimal(scheme["open"]) != Decimal("0"))
+    ]
+    if unclosed:
+        named = "; ".join(unclosed[:3])
+        if len(unclosed) > 3:
+            named += f"; and {len(unclosed) - 3} more"
+        warnings.insert(
+            0,
+            "This PDF may be damaged and some transactions may be missing: it has no closing "
+            f"balance for {named}. Download it again and compare before you commit.",
+        )
+
     # Ensure every folio has PAN populated (falling back to investor_pan).
     for f in folios_list:
         if not f.get("PAN") and investor_pan:

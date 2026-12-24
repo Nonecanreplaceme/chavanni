@@ -117,8 +117,8 @@ export const OverviewOnboarding: React.FC<{
           </Button>
         </div>
         <p className="text-sm text-ink-muted leading-relaxed">
-          Also accepts NSDL/CDSL demat statements, Zerodha tradebooks, CDSL Easi files and
-          Chavanni CSV.
+          Also accepts NSDL/CDSL demat statements, Zerodha, Groww, Kuvera and Upstox reports, CDSL
+          Easi files, and any other CSV or Excel file.
         </p>
       </Card>
 

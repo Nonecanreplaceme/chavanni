@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import sqlite3
 import zipfile
 from dataclasses import dataclass
 from typing import Any
@@ -349,7 +350,7 @@ def header_row_score(cells: list[str]) -> int | None:
         low = cell.casefold()
         tokens = re.findall(r"[^\W_]+", low)
         joined = "".join(tokens)
-        if set(tokens) & _HEADING_KEYWORDS or joined in ("buysell", "transactiontype", "ordertype"):
+        if set(tokens) & _HEADING_KEYWORDS or joined in ("bs", "buysell", "transactiontype", "ordertype"):
             keyword_cells += 1
     if text_cells == 0:
         return None
@@ -760,9 +761,30 @@ def _looks_like_note(inspection: FileInspection) -> str | None:
     return None
 
 
-def build_unknown_file_info(raw_bytes: bytes, filename: str) -> UnknownFileInfo:
+def _recipe_formats(conn: sqlite3.Connection | None) -> tuple[SupportedFormat, ...]:
+    """The broker reports that recipes read without questions; the owner can turn each one off."""
+    # Imported here because the recipe modules import this one.
+    from chavanni.core.ingest.recipes.store import enabled_recipes, load_bundled_recipes
+
+    recipes = load_bundled_recipes() if conn is None else enabled_recipes(conn)
+    return tuple(
+        SupportedFormat(
+            f"{recipe.broker} {recipe.report_name}",
+            recipe.file_kind.upper(),
+            (recipe.download_hint or f"Download it from {recipe.broker}")
+            .replace("->", "→")
+            .rstrip(".")
+            + ".",
+        )
+        for recipe in recipes
+    )
+
+
+def build_unknown_file_info(
+    raw_bytes: bytes, filename: str, conn: sqlite3.Connection | None = None
+) -> UnknownFileInfo:
     inspection = inspect_file(raw_bytes, filename)
-    supported = SUPPORTED_FORMATS
+    supported = (*SUPPORTED_FORMATS, *_recipe_formats(conn))
     recommended = _recommended_for(inspection)
     parts: list[str] = []
     if str(filename).lower().endswith(".xls"):
@@ -839,8 +861,10 @@ class UnknownFileError(IngestionError):
         }
 
 
-def unknown_file_error(raw_bytes: bytes, filename: str) -> UnknownFileError:
-    return UnknownFileError(build_unknown_file_info(raw_bytes, filename))
+def unknown_file_error(
+    raw_bytes: bytes, filename: str, conn: sqlite3.Connection | None = None
+) -> UnknownFileError:
+    return UnknownFileError(build_unknown_file_info(raw_bytes, filename, conn))
 
 
 def is_unknown_file_error(exc: BaseException) -> bool:

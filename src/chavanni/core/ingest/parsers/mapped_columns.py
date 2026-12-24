@@ -8,8 +8,8 @@ import json
 import re
 import sqlite3
 import unicodedata
-from collections import defaultdict
-from collections.abc import Mapping
+from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -761,6 +761,7 @@ def _suggest_field(name: str) -> str:
     if any(t in token_set for t in ("date", "dt", "day")):
         return "date"
     if any(t in token_set for t in COLUMN_HINTS["type"]) or joined in (
+        "bs",
         "buysell",
         "transactiontype",
         "ordertype",
@@ -916,8 +917,48 @@ def delete_saved_mapping(conn: sqlite3.Connection, mapping_id: int) -> int:
     return int(cur.rowcount or 0)
 
 
+def _column_words(table: LoadedTable, idx: int) -> Counter[str]:
+    """The words of one column, without title and total rows that fill a single cell."""
+    return Counter(
+        row.cells[idx].strip()
+        for row in table.rows
+        if idx < len(row.cells)
+        and row.cells[idx].strip()
+        and sum(1 for cell in row.cells if cell.strip()) > 1
+    )
+
+
+def _buy_sell_column(table: LoadedTable, fields: Sequence[str]) -> int | None:
+    """The column without a meaning that holds both buy and sell words and nothing else.
+
+    One word alone proves nothing: "B" can be a share series, and "SIP" how an order was placed.
+    """
+    for idx, field_name in enumerate(fields):
+        if field_name == "ignore" and {
+            _suggest_word(word) for word in _column_words(table, idx)
+        } == {"buy", "sell"}:
+            return idx
+    return None
+
+
+def column_that_says_sell(table: LoadedTable, fields: Sequence[str]) -> int | None:
+    """A column without a meaning that mostly names transaction types, sales among them."""
+    for idx, field_name in enumerate(fields):
+        if field_name != "ignore":
+            continue
+        words = _column_words(table, idx)
+        known = {word: meaning for word in words if (meaning := _suggest_word(word))}
+        if "sell" in known.values() and sum(words[w] for w in known) * 2 > words.total():
+            return idx
+    return None
+
+
 def _default_mapping(table: LoadedTable) -> dict[str, Any]:
     fields = _suggest_fields(table.columns)
+    if not {"type", "buy_quantity", "sell_quantity"} & set(fields):
+        type_idx = _buy_sell_column(table, fields)
+        if type_idx is not None:
+            fields[type_idx] = "type"
     return {
         "file_kind": table.kind,
         "columns": list(table.columns),

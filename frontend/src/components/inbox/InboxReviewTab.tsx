@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   Bot,
   Check,
+  Download,
   ExternalLink,
   RefreshCw,
   RotateCcw,
@@ -10,7 +11,8 @@ import {
 } from "../ui/icons";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
-import { ApiError, apiJson } from "../../lib/api";
+import { ApiError, apiBlob, apiJson } from "../../lib/api";
+import { downloadBlob } from "../../lib/download";
 import { formatIst } from "../../lib/istDate";
 import { isBalanceAsset } from "../../lib/manualAccounts";
 import { maskPan, maskPanText } from "../../lib/pan";
@@ -78,6 +80,11 @@ function isPasswordRequiredError(err: unknown): boolean {
   return (err.body as { code?: unknown } | undefined)?.code === "password_required";
 }
 
+function needsColumnsMatched(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return false;
+  return (err.body as { code?: unknown } | undefined)?.code === "column_mapping_required";
+}
+
 const AMOUNT_FIELDS = new Set([
   "price",
   "amount",
@@ -123,7 +130,18 @@ export const InboxReviewTab: React.FC<{
   reviewQueueVersion?: string;
   onMutated?: () => Promise<void> | void;
   onQueueStatus?: (pendingCount: number, version: string) => void;
-}> = ({ pans, privacy, reviewQueueVersion = "", onMutated, onQueueStatus }) => {
+  /** Show a waiting file on the Import tab, where its columns can be matched. */
+  onOpenInImport?: (file: File) => void;
+  importBusy?: boolean;
+}> = ({
+  pans,
+  privacy,
+  reviewQueueVersion = "",
+  onMutated,
+  onQueueStatus,
+  onOpenInImport,
+  importBusy = false,
+}) => {
   const [items, setItems] = useState<ReviewItemSummaryDto[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -137,6 +155,7 @@ export const InboxReviewTab: React.FC<{
   const [done, setDone] = useState<{ verb: string; item: ReviewItemDetailDto } | null>(null);
   const [pdfPassword, setPdfPassword] = useState("");
   const [passwordRequired, setPasswordRequired] = useState(false);
+  const [columnsMessage, setColumnsMessage] = useState<string | null>(null);
   const detailReqSeqRef = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLDivElement>(null);
@@ -171,6 +190,7 @@ export const InboxReviewTab: React.FC<{
       setError(null);
       setStaleMessage(null);
       setPasswordRequired(false);
+      setColumnsMessage(null);
       setPdfPassword("");
       try {
         const d = await apiJson<ReviewItemDetailDto>(`/api/review-items/${itemId}`);
@@ -196,9 +216,10 @@ export const InboxReviewTab: React.FC<{
         setDone(null);
         if (isPasswordRequiredError(err)) {
           setPasswordRequired(true);
-          setPreview(null);
         }
-        setError(msg);
+        setPreview(null);
+        if (needsColumnsMatched(err)) setColumnsMessage(msg);
+        else setError(msg);
       } finally {
         if (detailReqSeqRef.current === reqId) {
           setLoadingDetail(false);
@@ -269,6 +290,7 @@ export const InboxReviewTab: React.FC<{
       });
       if (detailReqSeqRef.current !== reqId) return;
       setPasswordRequired(false);
+      setColumnsMessage(null);
       setPreview(p);
       setOwnerChoices((p.owner_choices as Record<string, unknown>) ?? choices);
     } catch (err) {
@@ -278,7 +300,10 @@ export const InboxReviewTab: React.FC<{
       if (isPasswordRequiredError(err)) {
         setPasswordRequired(true);
       }
-      setError(msg);
+      if (needsColumnsMatched(err)) {
+        setPreview(null);
+        setColumnsMessage(msg);
+      } else setError(msg);
     } finally {
       if (detailReqSeqRef.current === reqId) {
         setBusyAction(null);
@@ -384,6 +409,21 @@ export const InboxReviewTab: React.FC<{
       await onMutated?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to undo item.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  /** Fetch the waiting file and hand it on, under the name its sender gave it. */
+  const withWaitingFile = async (action: string, use: (blob: Blob, name: string) => void) => {
+    if (!detail) return;
+    setBusyAction(action);
+    setError(null);
+    try {
+      const blob = await apiBlob(`/api/review-items/${detail.id}/file`);
+      use(blob, detail.filename || "statement");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load the file.");
     } finally {
       setBusyAction(null);
     }
@@ -673,7 +713,7 @@ export const InboxReviewTab: React.FC<{
                                   : "Reject"}
                           
 </Button>
-                        {!detail.needs_details && (
+                        {!detail.needs_details && columnsMessage === null && (
                           <Button
                             variant="primary"
                             icon={<Check />}
@@ -1469,6 +1509,39 @@ export const InboxReviewTab: React.FC<{
                     </div>
                   </form>
                 )}
+
+                {detail.storage === "file" &&
+                  detail.state === "pending" &&
+                  !preview &&
+                  !loadingDetail &&
+                  !passwordRequired && (
+                    <div className="p-3 rounded-box border border-rule bg-surface space-y-2 text-sm">
+                      <p>{columnsMessage ?? "Download the file to check what is in it."}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {columnsMessage !== null && onOpenInImport && (
+                          <Button
+                            variant="primary"
+                            disabled={busyAction !== null || importBusy}
+                            onClick={() =>
+                              void withWaitingFile("open", (blob, name) =>
+                                // A fixed date, so opening it twice doesn't queue it twice.
+                                onOpenInImport(new File([blob], name, { lastModified: 0 }))
+                              )
+                            }
+                          >
+                            {busyAction === "open" ? "Opening…" : "Match columns in Import"}
+                          </Button>
+                        )}
+                        <Button
+                          icon={<Download />}
+                          disabled={busyAction !== null}
+                          onClick={() => void withWaitingFile("download", downloadBlob)}
+                        >
+                          Download file
+                        </Button>
+                      </div>
+                    </div>
+                  )}
 
                 {stmtPrev && (
                   <div className="space-y-4">

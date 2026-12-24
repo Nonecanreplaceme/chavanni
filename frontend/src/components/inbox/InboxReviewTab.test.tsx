@@ -4,12 +4,14 @@ import { ApiError } from "../../lib/api";
 import { InboxReviewTab } from "./InboxReviewTab";
 
 const mockApiJson = vi.fn();
+const mockApiBlob = vi.fn();
 
 vi.mock("../../lib/api", async () => {
   const actual = await vi.importActual<typeof import("../../lib/api")>("../../lib/api");
   return {
     ...actual,
     apiJson: (...args: unknown[]) => mockApiJson(...args),
+    apiBlob: (...args: unknown[]) => mockApiBlob(...args),
   };
 });
 
@@ -20,6 +22,40 @@ const PANS = [
 describe("InboxReviewTab", () => {
   beforeEach(() => {
     mockApiJson.mockReset();
+  });
+
+  it("hands a file with unknown columns to the Import tab instead of offering Approve", async () => {
+    const item = {
+      id: 7,
+      kind: "statement",
+      state: "pending",
+      storage: "file",
+      producer: "mcp_token:1",
+      producer_label: "Mail helper",
+      title: "trades.csv",
+      summary: "CSV file",
+      source_count: 1,
+      created_at: new Date(2026, 0, 10).toISOString(),
+      updated_at: new Date(2026, 0, 10).toISOString(),
+    };
+    const message = "Chavanni doesn't know this file's columns yet.";
+    mockApiJson.mockImplementation(async (url: string) => {
+      if (url.startsWith("/api/review-items?state=all"))
+        return { items: [item], pending_count: 1, review_queue_version: "v1" };
+      if (url === "/api/review-items/7") return { ...item, filename: "trades.csv", sources: [] };
+      throw new ApiError(400, message, message, { code: "column_mapping_required" });
+    });
+    mockApiBlob.mockResolvedValue(new Blob(["Dt,Qty"]));
+    const onOpenInImport = vi.fn();
+    render(<InboxReviewTab pans={PANS} privacy={false} onOpenInImport={onOpenInImport} />);
+
+    const open = await screen.findByRole("button", { name: "Match columns in Import" });
+    expect(screen.getByRole("button", { name: "Download file" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    fireEvent.click(open);
+    await waitFor(() => expect(onOpenInImport).toHaveBeenCalled());
+    expect(mockApiBlob).toHaveBeenCalledWith("/api/review-items/7/file");
+    expect(onOpenInImport.mock.calls[0][0].name).toBe("trades.csv");
   });
 
   it("renders change-set preview, handles 409 preview_stale with Refresh preview preserving option choice", async () => {

@@ -1,21 +1,10 @@
 import React, { useState } from "react";
 import { Download, ExternalLink } from "../ui/icons";
 import { apiJson } from "../../lib/api";
+import { downloadBlob } from "../../lib/download";
 import type { ContributeRecipeResponse, ContributedFormatContext } from "../../lib/inbox";
 import { maskPanText } from "../../lib/pan";
 import { Button, Callout, Dialog, Field, Input, buttonClass } from "../ui";
-
-function downloadBlob(filename: string, data: BlobPart, mimeType: string) {
-  const blob = new Blob([data], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-}
 
 function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
   const bin = atob(b64);
@@ -69,13 +58,16 @@ export const ContributeRecipeModal: React.FC<{
 
   const handleDownloadRecipe = () => {
     if (!result) return;
-    downloadBlob(result.recipe_filename, result.recipe_toml, "text/plain; charset=utf-8");
+    downloadBlob(
+      new Blob([result.recipe_toml], { type: "text/plain; charset=utf-8" }),
+      result.recipe_filename
+    );
   };
 
   const handleDownloadSample = () => {
     if (!result) return;
     const sampleBytes = base64ToBytes(result.sample_base64);
-    downloadBlob(result.sample_filename, sampleBytes, result.sample_mime_type);
+    downloadBlob(new Blob([sampleBytes], { type: result.sample_mime_type }), result.sample_filename);
   };
 
   return (
