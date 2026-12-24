@@ -119,6 +119,6 @@ Signed and notarized macOS releases in `.github/workflows/release.yml` require t
 - `APPLE_NOTARY_KEY_BASE64` — base64-encoded App Store Connect API `.p8` private key
 - `APPLE_NOTARY_KEY_ID` — App Store Connect API Key ID
 - `APPLE_NOTARY_ISSUER_ID` — App Store Connect API Issuer ID (UUID)
-- `SPARKLE_PRIVATE_KEY` — signs Mac updates. Its public half is `SUPublicEDKey` in `desktop/macos/Info.plist.template`. Keep a copy outside GitHub, which never shows a secret again
+- `SPARKLE_PRIVATE_KEY` — signs Mac updates. Its public half is `SUPublicEDKey` in `desktop/macos/Info.plist.template`. The maintainer's login Keychain has the original, as account `chavanni`; print the public half with Sparkle's `generate_keys --account chavanni -p`
 
 The Mac app updates itself with [Sparkle](https://sparkle-project.org). `build_macos.sh` pins its version and checksum. A new minimum macOS version goes in both `Info.plist.template` and `scripts/mac_appcast.py`.

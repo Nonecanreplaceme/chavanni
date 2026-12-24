@@ -41,7 +41,7 @@
     <key>SUFeedURL</key>
     <string>https://github.com/shantanugoel/chavanni/releases/latest/download/appcast.xml</string>
     <key>SUPublicEDKey</key>
-    <string>@SPARKLE_PUBLIC_KEY@</string>
+    <string>tg2MTaOLbbIALBVx+gM+ebkWelsIzgug0mJGENFvPrw=</string>
     <key>SUVerifyUpdateBeforeExtraction</key>
     <true/>
 </dict>
