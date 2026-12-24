@@ -779,39 +779,9 @@ jobs:
         run: |
           set -euo pipefail
           version="${TAG#v}"
-          changelog="$(mktemp)"
           notes="$(mktemp)"
-          trap 'rm -f "$changelog" "$notes"' EXIT
-
-          python3 - "$version" > "$changelog" <<'PY'
-          import re
-          import sys
-          from pathlib import Path
-
-          version = sys.argv[1]
-          match = re.search(
-              rf"^## \[?{re.escape(version)}\]?(?:\s+-\s+\d{{4}}-\d{{2}}-\d{{2}})?\s*$"
-              r"(?P<section>.*?)(?=^## |\Z)",
-              Path("CHANGELOG.md").read_text(),
-              flags=re.MULTILINE | re.DOTALL,
-          )
-          if match is None:
-              raise SystemExit(f"CHANGELOG.md has no section for {version}.")
-          section = match.group("section").strip()
-          if not re.search(r"^[-*] ", section, flags=re.MULTILINE):
-              raise SystemExit(f"CHANGELOG.md section for {version} has no bulleted highlights.")
-          print(section)
-          PY
-
-          {
-            printf '## Container image\n\n'
-            printf 'Public image: `ghcr.io/%s:%s` (also `:%s` and `:latest`)\n\n' \
-              "$GITHUB_REPOSITORY" "$version" "${version%.*}"
-            printf '```bash\n'
-            printf 'docker pull ghcr.io/%s:%s\n' "$GITHUB_REPOSITORY" "$version"
-            printf '```\n\n'
-            cat "$changelog"
-          } > "$notes"
+          trap 'rm -f "$notes"' EXIT
+          python3 scripts/release_notes.py "$version" > "$notes"
 
           gh release create "$TAG" \
             --title "Chavanni ${version}" \

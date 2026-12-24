@@ -33,21 +33,24 @@
 
 ## Quickstart
 
+Already have Chavanni? See [Update or switch](docs/updating.md).
+
 **Option 1 — Desktop app (macOS Apple silicon & Linux x86_64):**
 
-Download the latest signed macOS DMG (`Chavanni-<version>-macos-arm64.dmg`) or Linux package (`.deb` / portable `.tar.gz`) from [GitHub Releases](https://github.com/shantanugoel/chavanni/releases) — no Python, Node, or terminal setup needed. Open **Chavanni** to launch your browser already signed in with a menu bar / system tray icon; see [Getting Started](docs/getting-started.md#desktop-app-mac--linux) for details.
+Pick the file for your computer from the [latest release](https://github.com/shantanugoel/chavanni/releases/latest), install it and open **Chavanni**. It opens in your browser, already signed in. You don't need a terminal. More in [Getting started](docs/getting-started.md#desktop-app-mac--linux).
 
 **Option 2 — Direct source install (`uv` + `pnpm`, macOS & Linux):**
 
 ```bash
 git clone https://github.com/shantanugoel/chavanni.git
 cd chavanni
+git checkout "$(git describe --tags --abbrev=0)"
 uv sync --python 3.12
 pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend build
 uv run chavanni start
 ```
 
-`chavanni start` initializes or upgrades the database, runs the web app and scheduler together, and opens `http://chavanni.localhost:8765` already signed in (passkeys are optional in Settings). For headless servers, use `uv run chavanni web` with `chavanni auth bootstrap` (passkeys require `localhost` or a domain name, never an IP address) — see [Getting Started](docs/getting-started.md).
+The third line picks the latest release. `chavanni start` initializes or upgrades the database, runs the web app and scheduler together, and opens `http://chavanni.localhost:8765` already signed in (passkeys are optional in Settings). For headless servers, use `uv run chavanni web` with `chavanni auth bootstrap` (passkeys require `localhost` or a domain name, never an IP address) — see [Getting Started](docs/getting-started.md).
 
 **Option 3 — Docker Compose (web + scheduler):**
 
@@ -57,11 +60,11 @@ cd chavanni
 mkdir -p ~/.local/share/chavanni ~/.config/chavanni
 cp .env.example .env
 # Edit .env: set CHAVANNI_HOSTNAME, CHAVANNI_RP_ID and CHAVANNI_ORIGIN to your HTTPS domain.
-docker compose up -d --build
+docker compose up -d
 docker compose exec web chavanni auth bootstrap
 ```
 
-Open your configured domain and paste the bootstrap token. Prebuilt multi-arch images are published to the public GitHub Container Registry package `ghcr.io/shantanugoel/chavanni` on each release (for example `:0.5.0`, `:0.5` and `:latest`); set `CHAVANNI_IMAGE=ghcr.io/shantanugoel/chavanni:0.5.0` and run `docker compose up -d --no-build` to use one. For a local plain-HTTP trial without Caddy, see [Getting Started](docs/getting-started.md).
+Open your configured domain and paste the bootstrap token. This runs the published image, `ghcr.io/shantanugoel/chavanni:latest`. For a local plain-HTTP trial without Caddy, see [Getting Started](docs/getting-started.md).
 
 ## Documentation
 
