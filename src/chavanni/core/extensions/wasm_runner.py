@@ -7,6 +7,7 @@ isolated subprocess with minimal environment variables and strict resource limit
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -16,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -56,6 +58,7 @@ def _adaptive_rlimit_as_bytes(requested: int) -> int:
     return requested
 
 _WASM_CHILD_LOCK = threading.Lock()
+_MAX_STDERR_BYTES = 2000
 
 
 class WasmSandboxError(RuntimeError):
@@ -89,6 +92,27 @@ class WasmExecutionResult:
     peak_rss_bytes: int
     stdout_bytes: int
     stderr_excerpt: str
+
+
+def _stderr_tail(path: Path) -> str:
+    """The end of what the plugin printed on stderr, where a panic is."""
+    try:
+        with path.open("rb") as fh:
+            fh.seek(max(0, path.stat().st_size - _MAX_STDERR_BYTES))
+            text = fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    printable = "".join(c if c in "\n\t" or c.isprintable() else " " for c in text)
+    return redact_text(printable.strip())
+
+
+@contextlib.contextmanager
+def _stderr_on_errors(path: Path) -> Iterator[None]:
+    try:
+        yield
+    except WasmSandboxError as exc:
+        exc.stderr_excerpt = exc.stderr_excerpt or _stderr_tail(path)
+        raise
 
 
 def _check_json_depth(value: Any, *, max_depth: int = MAX_JSON_DEPTH, _depth: int = 0) -> None:
@@ -175,7 +199,10 @@ def run_wasm_plugin(
 
     with _WASM_CHILD_LOCK:
         started = time.monotonic()  # waiting for another plugin isn't this one's time
-        with tempfile.TemporaryDirectory(prefix="chavanni-wasm-") as tmpdir:
+        with (
+            tempfile.TemporaryDirectory(prefix="chavanni-wasm-") as tmpdir,
+            _stderr_on_errors(Path(tmpdir) / "err.log"),
+        ):
             os.chmod(tmpdir, 0o700)
             tmp_path = Path(tmpdir)
             in_path = tmp_path / "in.json"
@@ -341,7 +368,6 @@ def run_wasm_plugin(
             duration_ms = int(envelope.get("duration_ms") or elapsed_ms)
             peak_rss = max(int(envelope.get("peak_rss_bytes") or 0), peak_rss_observed[0])
             stdout_bytes = int(envelope.get("stdout_bytes") or 0)
-            stderr_excerpt = redact_text(str(envelope.get("stderr_excerpt") or ""))[:500]
 
             if not envelope.get("ok"):
                 err_kind = str(envelope.get("error_kind") or "runtime_error")
@@ -353,7 +379,6 @@ def run_wasm_plugin(
                     duration_ms=duration_ms,
                     peak_rss_bytes=peak_rss,
                     stdout_bytes=stdout_bytes,
-                    stderr_excerpt=stderr_excerpt,
                 )
 
             if not out_path.exists():
@@ -413,5 +438,5 @@ def run_wasm_plugin(
                 duration_ms=duration_ms,
                 peak_rss_bytes=peak_rss,
                 stdout_bytes=actual_stdout_bytes,
-                stderr_excerpt=stderr_excerpt,
+                stderr_excerpt=_stderr_tail(err_path),
             )

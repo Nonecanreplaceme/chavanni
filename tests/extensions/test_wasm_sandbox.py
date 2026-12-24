@@ -297,6 +297,46 @@ def test_bundled_artifacts_and_wheel_packaging(tmp_path: Path) -> None:
     assert "chavanni/core/extensions/bundled/goal_projection/plugin.wasm" in names
 
 
+_PRINTS_THEN = """
+(module
+  (import "wasi_snapshot_preview1" "fd_write" (func $fd_write (param i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "\\10\\00\\00\\00\\0c\\00\\00\\00")
+  (data (i32.const 16) "price is 42\\0a")
+  (func $loop (call $loop))
+  (func (export "_start")
+    (local $i i32)
+    ;; 300 lines of other text, longer than what is kept.
+    (loop $l
+      (drop (call $fd_write (i32.const 2) (i32.const 0) (i32.const 1) (i32.const 8)))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br_if $l (i32.lt_s (local.get $i) (i32.const 300))))
+    (i32.store8 (i32.const 25) (i32.const 0x39))
+    (drop (call $fd_write (i32.const 2) (i32.const 0) (i32.const 1) (i32.const 8)))
+    CRASH))
+"""
+
+
+@pytest.mark.parametrize(
+    ("crash", "reason"),
+    [
+        ("(unreachable)", "unreachable"),
+        ("(drop (i32.div_s (i32.const 1) (i32.const 0)))", "divide by zero"),
+        ("(drop (i32.load (i32.const 0x7fffffff)))", "out of bounds memory access"),
+        ("(call $loop)", "call stack exhausted"),
+    ],
+)
+def test_a_crash_names_its_reason_and_keeps_the_last_output(crash: str, reason: str) -> None:
+    wasm = _wat_to_wasm_in_subprocess(_PRINTS_THEN.replace("CRASH", crash))
+    with pytest.raises(WasmSandboxError) as failed:
+        run_wasm_plugin(plugin_id="crashes", wasm_bytes=wasm, input_payload={})
+    assert reason in str(failed.value) and "backtrace" not in str(failed.value)
+    assert failed.value.error_kind == "runtime_error"
+    # Only the last line says 92; it is a separate field, so pages can keep it out of the error.
+    assert failed.value.stderr_excerpt.endswith("price is 92")
+    assert "price is" not in str(failed.value)
+
+
 def test_waiting_for_another_plugin_is_not_counted_as_running_time() -> None:
     prints_an_empty_object = r"""
     (module
