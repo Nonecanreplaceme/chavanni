@@ -58,6 +58,7 @@ from chavanni.core.db.full_backup import (
 )
 from chavanni.core.db.restore import RestoreError, restore_database
 from chavanni.core.diagnostics import build_diagnostics_payload, build_diagnostics_text
+from chavanni.core.feeds.bse_bhavcopy import held_equity_instruments
 from chavanni.core.feeds.corporate_actions_coverage import corporate_action_coverage
 from chavanni.core.ingest.accounts import normalize_account_name
 from chavanni.core.ingest.models import IngestionError
@@ -123,6 +124,7 @@ from chavanni.web.routes.common import (
     DbDep,
     RealDbDep,
     get_config,
+    get_ledger_cache,
     get_real_config,
 )
 from chavanni.web.schemas import (
@@ -183,6 +185,16 @@ def _token_pans(conn: sqlite3.Connection, pan_id_list: list[str] | None) -> list
     ]
 
 
+def _corporate_action_coverage(
+    request: Request, conn: sqlite3.Connection
+) -> CorporateActionCoverageDto:
+    # Inbox and Settings ask on every visit, so use the ledger the other pages already loaded.
+    ledger_cache = get_ledger_cache(request)
+    ledger = ledger_cache.get()
+    held = held_equity_instruments(conn, ledger=ledger, replay=ledger_cache.replay(ledger))
+    return CorporateActionCoverageDto(**corporate_action_coverage(conn, held))
+
+
 @router.get("/api/settings/summary", response_model=SettingsSummaryResponse, tags=["settings"])
 def get_settings_summary(request: Request, conn: DbDep) -> SettingsSummaryResponse:
     cfg = get_config(request)
@@ -232,7 +244,7 @@ def get_settings_summary(request: Request, conn: DbDep) -> SettingsSummaryRespon
         raw_statements_size_bytes=raw_size,
         resolved_inbox_files_count=count_resolved_inbox_files(conn),
         second_backup=SecondBackupFolderDto(**second),
-        corporate_action_coverage=CorporateActionCoverageDto(**corporate_action_coverage(conn)),
+        corporate_action_coverage=_corporate_action_coverage(request, conn),
     )
 
 
@@ -298,7 +310,7 @@ def get_corporate_action_feed_api(
         rows=[CorporateActionFeedRowDto(**dict(r)) for r in rows],
         total_count=total,
         truncated=total > len(rows),
-        coverage=CorporateActionCoverageDto(**corporate_action_coverage(conn)),
+        coverage=_corporate_action_coverage(request, conn),
     )
 
 

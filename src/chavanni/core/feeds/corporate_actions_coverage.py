@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from datetime import date
 from typing import Any
 
-from chavanni.core.clock import today_ist
-from chavanni.core.feeds.bse_bhavcopy import held_equity_instruments, latest_nse_isin_membership
+from chavanni.core.feeds.bse_bhavcopy import HeldEquitySummary, latest_nse_isin_membership
 from chavanni.core.feeds.corporate_actions_sync import latest_nse_ca_ok
 from chavanni.core.jobs import latest_feed_data_date
 
@@ -18,12 +18,14 @@ def _fmt_short_date(d: date) -> str:
 
 def corporate_action_coverage(
     conn: sqlite3.Connection,
+    held: Sequence[HeldEquitySummary],
     *,
     allowed_pans: set[str] | None = None,
-    as_of: date | None = None,
 ) -> dict[str, Any]:
-    """Compute live corporate-action coverage across currently held equity/ETF shares."""
-    held = held_equity_instruments(conn, as_of=as_of or today_ist(), allowed_pans=allowed_pans)
+    """Corporate-action coverage of `held`, the shares from `held_equity_instruments`.
+
+    `allowed_pans` must be the one `held` was listed for.
+    """
     nse_isins, nse_membership_date = latest_nse_isin_membership(conn)
     checked_through = latest_feed_data_date(conn, "sync-corporate-actions")
 

@@ -1316,6 +1316,7 @@ def create_ext_read_service(
         rec_rows = compute_reconcile(ledger, pan=eff_pan, bucket=bucket)
         eff_scope_pan = _effective_scope_pan(ledger, eff_pan)
         ov_pid = _pan_id_for(ledger, eff_scope_pan)
+        mcp_left_out = returns_left_out(ledger, rep, pan=eff_pan, bucket=bucket)
         hq = {
             h.instrument_id: holding_quality(
                 ledger,
@@ -1326,6 +1327,7 @@ def create_ext_read_service(
                 bucket=bucket,
                 pan_id=ov_pid or (_pan_id_for(ledger, h.owner_pans[0]) if len(h.owner_pans) == 1 else None),
                 staleness_days=staleness,
+                left_out=mcp_left_out,
             )
             for h in hs
         }
@@ -1361,7 +1363,6 @@ def create_ext_read_service(
             empty=is_empty,
             pan_id=ov_pid,
         )
-        mcp_left_out = returns_left_out(ledger, rep, pan=eff_pan, bucket=bucket)
         xirr_quality = returns_quality(
             mcp_left_out,
             hs,
@@ -1514,9 +1515,8 @@ def create_ext_read_service(
         rep = replay_lots(ledger)
         hs = compute_holdings(ledger, rep, pan=eff_pan, bucket=bucket)
         rec_rows = compute_reconcile(ledger, pan=eff_pan, bucket=bucket)
-        scope_left = returns_left_out(
-            ledger, rep, pan=eff_pan, bucket=bucket
-        ).reasons
+        holdings_left_out = returns_left_out(ledger, rep, pan=eff_pan, bucket=bucket)
+        scope_left = holdings_left_out.reasons
         def _xirr_fields(h):
             from chavanni.core.ledger.quality import CORPORATE_ACTION_SIDE, left_out_note
 
@@ -1606,6 +1606,7 @@ def create_ext_read_service(
                         pan_id=_pan_id_for(ledger, eff_pan)
                         or (_pan_id_for(ledger, h.owner_pans[0]) if len(h.owner_pans) == 1 else None),
                         staleness_days=staleness,
+                        left_out=holdings_left_out,
                     ),
                     pan_id=_pan_id_for(ledger, eff_pan)
                     or (_pan_id_for(ledger, h.owner_pans[0]) if len(h.owner_pans) == 1 else None),
@@ -2175,7 +2176,7 @@ def create_ext_read_service(
                     item["ex_date"] = None  # the exchange gave only a record date
                 visible.append(item)
 
-            coverage = corporate_action_coverage(conn, allowed_pans=allowed_pans)
+            coverage = corporate_action_coverage(conn, held, allowed_pans=allowed_pans)
             run = latest_feed_run(conn, "sync-corporate-actions")
             check = latest_feed_check(conn, "sync-corporate-actions")
             err_text = run.error

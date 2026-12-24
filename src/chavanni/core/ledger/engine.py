@@ -1365,18 +1365,39 @@ def ledger_instrument_id(ledger: Ledger, instrument_id: int) -> int:
     return int(instrument_id)
 
 
+def events_for_instrument(ledger: Ledger, instrument_id: int) -> list[LedgerEvent]:
+    """The rows of one instrument, in ledger order, without reading every row for each one."""
+    # The value holds the rows it was made from: loading replaces the list, and some callers copy
+    # a ledger with other rows.
+    cached = ledger.memo.get("events_by_instrument")
+    if cached is None or cached[0] is not ledger.events:
+        by_instrument: dict[int, list[LedgerEvent]] = defaultdict(list)
+        for ev in ledger.events:
+            by_instrument[ev.instrument_id].append(ev)
+        cached = ledger.memo["events_by_instrument"] = (ledger.events, dict(by_instrument))
+    return cached[1].get(instrument_id, [])
+
+
+def _stored_instrument_of_event(ledger: Ledger, event_id: int) -> int | None:
+    cached = ledger.memo.get("stored_instrument_by_event")
+    if cached is None or cached[0] is not ledger.events:
+        by_id: dict[int, int] = {}
+        for ev in ledger.events:
+            if ev.stored_instrument_id is not None:
+                by_id.setdefault(ev.id, int(ev.stored_instrument_id))
+        cached = ledger.memo["stored_instrument_by_event"] = (ledger.events, by_id)
+    return cached[1].get(event_id)
+
+
 def isin_for_sale(
     ledger: Ledger, instrument_id: int, sell_event_id: int | None, sell_date: date
 ) -> str | None:
     """The ISIN a sale is listed under on its sale date (old ISIN before an ISIN change)."""
     inst_isins = ledger.instrument_isins or ledger.memo.get("_instrument_isins") or {}
     links = ledger.instrument_links or ledger.memo.get("_instrument_links") or []
-    stored: int | None = None
-    if sell_event_id is not None:
-        for ev in ledger.events:
-            if ev.id == sell_event_id and ev.stored_instrument_id is not None:
-                stored = int(ev.stored_instrument_id)
-                break
+    stored = (
+        _stored_instrument_of_event(ledger, sell_event_id) if sell_event_id is not None else None
+    )
     current = stored if stored is not None else int(instrument_id)
     # Follow active links forward up to the sale date.
     seen: set[int] = set()
@@ -3448,9 +3469,10 @@ def _lots_checkpoint(lots: deque[OpenLot], pending_units: Decimal = ZERO) -> Che
     for lot in lots:
         if lot.remaining_units > ZERO:
             units += lot.remaining_units
-            cost += lot.paid_cost_with_fees
+            paid = lot.paid_cost_with_fees
+            cost += paid
             if lot.cost_known:
-                known_cost += lot.paid_cost_with_fees
+                known_cost += paid
     return (units, cost, None, known_cost, pending_units)
 
 
@@ -9159,9 +9181,7 @@ def _statement_price_points(ledger: Ledger, instrument_id: int) -> list[PricePoi
         ledger.memo[key] = []
         return []
     by_day: dict[date, PricePoint] = {}
-    for ev in ledger.events:
-        if ev.instrument_id != instrument_id:
-            continue
+    for ev in events_for_instrument(ledger, instrument_id):
         acc = ledger.accounts.get(ev.account_id)
         if acc is None or acc.status == "superseded":
             continue
@@ -9221,12 +9241,8 @@ def _trade_price_pairs(
     pairs = ledger.memo.get(key)
     if pairs is None:
         totals: dict[date, tuple[Decimal, Decimal]] = {}
-        for ev in ledger.events:
-            if (
-                ev.instrument_id != instrument_id
-                or ev.event_type not in MARKET_PRICE_EVENTS
-                or ev.price <= ZERO
-            ):
+        for ev in events_for_instrument(ledger, instrument_id):
+            if ev.event_type not in MARKET_PRICE_EVENTS or ev.price <= ZERO:
                 continue
             acc = ledger.accounts.get(ev.account_id)
             if acc is None or acc.status == "superseded":
