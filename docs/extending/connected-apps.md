@@ -20,7 +20,7 @@ Use a connected app when you need to read portfolio data externally, submit stat
 3. Call the server with `Authorization: Bearer chv_...`. The token is shown once at creation.
 4. Restore safety: restoring a backup pauses every token until you resume it in Settings or with `chavanni mcp-token resume <id>`.
 
-The default local server is `http://127.0.0.1:8765` (`http://chavanni.localhost:8765` also works, but not every program on Linux can find that name); use your configured HTTPS domain for Docker/remote installs. `/api/ext/*` accepts Bearer tokens only — never browser cookies or `?pan=` parameters.
+The default local server is `http://127.0.0.1:8765` (`http://chavanni.localhost:8765` also works, but not every program on Linux can find that name). If another program uses that port, Chavanni takes the next free one, so check the address in **Settings → Connected apps & AI**; use your configured HTTPS domain for Docker/remote installs. `/api/ext/*` accepts Bearer tokens only — never browser cookies or `?pan=` parameters.
 
 ## REST examples
 

@@ -264,7 +264,7 @@ def test_check_for_update_opt_out_and_offline_safety(
     monkeypatch.delenv("CHAVANNI_NO_UPDATE_CHECK")
 
     def _offline_get(*_args: Any, **_kwargs: Any) -> Any:
-        raise httpx.ConnectError("offline")
+        raise httpx.ConnectError("[Errno 8] nodename nor servname provided")
 
     monkeypatch.setattr(updates.httpx, "get", _offline_get)
     offline = updates.check_for_update(cfg, current_version="0.3.4")
@@ -272,7 +272,16 @@ def test_check_for_update_opt_out_and_offline_safety(
     assert offline["update_available"] is False
     assert offline["latest_version"] is None
     assert offline["release_url"] is None
-    assert "offline" in str(offline["error"])
+    assert "internet connection" in offline["error"]
+    assert "Errno" not in offline["error"]
+
+    request = httpx.Request("GET", "https://api.github.com/")
+    for response, words in [
+        (httpx.Response(403, request=request), "error 403"),
+        (httpx.Response(200, text="<html>", request=request), "could not be read"),
+    ]:
+        monkeypatch.setattr(updates.httpx, "get", lambda *_a, response=response, **_k: response)
+        assert words in updates.check_for_update(cfg, current_version="0.3.4", force=True)["error"]
 
 
 def test_check_for_update_sample_mode_zero_network(
@@ -560,6 +569,33 @@ def test_linux_installer_takes_an_empty_folder_but_not_a_used_one(tmp_path: Path
     for args in (["--prefix"], ["--prefix", ""]):
         refused = install(*args)
         assert refused.returncode == 1 and "needs a folder" in refused.stderr
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may write everywhere")
+@pytest.mark.parametrize("initialised", [True, False])
+def test_a_data_folder_without_permission_is_named_once(
+    initialised: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = _cfg(tmp_path, init_db=initialised)
+    cfg.data_dir.mkdir(exist_ok=True)
+    monkeypatch.setenv("CHAVANNI_DATA_DIR", str(cfg.data_dir))
+    monkeypatch.setenv("CHAVANNI_CONFIG_DIR", str(cfg.config_dir))
+    folders = [cfg.data_dir, *(path for path in cfg.data_dir.rglob("*") if path.is_dir())]
+    read_fd, write_fd = os.pipe()
+    try:
+        for folder in folders:
+            folder.chmod(0o500)
+        with pytest.raises(SystemExit) as exc_info:
+            cli_main.main(["start", "--no-browser", "--status-fd", str(write_fd)])
+    finally:
+        for folder in folders:
+            folder.chmod(0o700)
+    assert exc_info.value.code == 1
+    (event,) = _read_ndjson_fd(read_fd)
+    assert event["event"] == "error"
+    assert "no permission" in event["message"] and str(cfg.data_dir) in event["message"]
+    assert "Errno" not in event["message"]
+    assert event["message"] in capsys.readouterr().err
 
 
 # --- 6. desktop-helper JSON CLI commands --------------------------------------------------------
