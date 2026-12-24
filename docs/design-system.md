@@ -90,7 +90,7 @@ A person picks a theme and, separately, light, dark or system. The choice is kep
 | Theme | Look | Drawn by |
 | --- | --- | --- |
 | Passbook | Paper and ink, serif titles. The default | Our components |
-| Graphite | Plain greys, orange links, round corners. The look proposed in [shantanugoel/chavanni#205](https://github.com/shantanugoel/chavanni/pull/205) | Our components |
+| Graphite | Plain greys, orange links, round corners. Designed by [ayush-that](https://github.com/ayush-that) in [shantanugoel/chavanni#205](https://github.com/shantanugoel/chavanni/pull/205) | Our components |
 | High contrast | The strongest text and edges | Our components |
 | Quartz, Glaze, Lime, Sodium | The four systems from [design.how](https://design.how) | Each system's own components |
 
