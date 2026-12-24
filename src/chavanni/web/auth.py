@@ -135,9 +135,8 @@ def _existing_handoff_files(locks_dir: Path) -> list[Path]:
     found: list[Path] = []
     with contextlib.suppress(OSError):
         found.extend(locks_dir.glob("signin-*.html"))
-    # Path.home() raises RuntimeError for a user without a home folder.
-    with contextlib.suppress(OSError, RuntimeError):
-        found.extend(Path.home().glob(_HOME_HANDOFF_GLOB))
+        if SNAP_APPS_DIR.is_dir():
+            found.extend(Path.home().glob(_HOME_HANDOFF_GLOB))
     return found
 
 
@@ -147,13 +146,17 @@ def sweep_handoff_files(
     max_age_seconds: float = 90.0,
     remove_all: bool = False,
 ) -> None:
-    """Safely remove stale (or all) sign-in handoff files."""
+    """Safely remove stale sign-in handoff files, or all those in `locks_dir`.
+
+    A fresh one in the home folder can belong to a Chavanni with another data folder.
+    """
     now = time.time()
     for entry in _existing_handoff_files(locks_dir):
         try:
             if entry.is_symlink() or not entry.is_file():
                 continue
-            if not remove_all and (now - entry.stat().st_mtime) < max_age_seconds:
+            any_age = remove_all and entry.parent == locks_dir
+            if not any_age and (now - entry.stat().st_mtime) < max_age_seconds:
                 continue
             entry.unlink(missing_ok=True)
         except OSError:

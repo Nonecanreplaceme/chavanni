@@ -1804,6 +1804,7 @@ def test_sign_in_file_is_outside_hidden_folders_when_snap_browsers_may_open_it(
     )
     assert status == 200, payload
     assert not used.exists()
+    web_auth.sweep_handoff_files(cfg.locks_dir, remove_all=True)  # Another Chavanni shuts down.
     assert unused.exists()
 
     own_file = home / "Chavanni-sign-in-notes.html"
