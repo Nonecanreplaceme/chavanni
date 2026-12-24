@@ -1190,6 +1190,11 @@ def _run_command(
                         file=sys.stderr,
                     )
                     raise SystemExit(1)
+            from chavanni.cli.start import port_answers
+
+            if port_answers(args.port, args.host):
+                print(f"Error: Port {args.port} is already in use.", file=sys.stderr)
+                raise SystemExit(1)
             instance_id = secrets.token_hex(16)
             now_iso = datetime.now(UTC).isoformat()
             initial_record = RuntimeRecord(

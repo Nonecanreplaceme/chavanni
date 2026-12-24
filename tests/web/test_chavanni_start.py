@@ -1264,10 +1264,60 @@ def test_a_program_listening_on_all_addresses_keeps_its_port() -> None:
     for family, host in listeners:
         with socket.create_server((host, 0), family=family, dualstack_ipv6=host == "::") as other:
             port = int(other.getsockname()[1])
-            assert start_cli._something_answers(port)  # Linux refuses the bind also without this
+            assert start_cli.port_answers(port)  # Linux refuses the bind also without this
             with pytest.raises(start_cli.StartError, match="already in use"):
                 start_cli.bind_loopback_sockets(port)
-        assert not start_cli._something_answers(port)
+        assert not start_cli.port_answers(port)
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0"])
+def test_web_refuses_a_port_that_a_program_on_all_addresses_uses(
+    host: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cfg = Config.load(data_dir=tmp_path / "data", config_dir=tmp_path / "config")
+    monkeypatch.setenv("CHAVANNI_DATA_DIR", str(cfg.data_dir))
+    monkeypatch.setenv("CHAVANNI_CONFIG_DIR", str(cfg.config_dir))
+    monkeypatch.setattr(
+        cli_main.uvicorn, "run", lambda *_a, **_k: pytest.fail("the server must not start")
+    )
+    dual = socket.has_dualstack_ipv6()
+    with socket.create_server(
+        ("::" if dual else "0.0.0.0", 0),
+        family=socket.AF_INET6 if dual else socket.AF_INET,
+        dualstack_ipv6=dual,
+    ) as other:
+        port = int(other.getsockname()[1])
+        with pytest.raises(SystemExit) as exc:
+            cli_main.main(["web", "--host", host, "--port", str(port)])
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert f"Error: Port {port} is already in use." in captured.err
+    assert "in your browser" not in captured.out
+    assert not cfg.db_path.exists()
+    assert not runtime_record_path(cfg).exists()
+    lock = WebProcessLock.acquire(cfg)
+    assert lock is not None
+    lock.release()
+
+
+def test_only_the_address_to_bind_is_checked_and_no_other_computer_is_contacted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tried: list[tuple[str, str]] = []
+
+    def connect(address: tuple[str, int], timeout: float, source_address: tuple[str, int]) -> None:
+        tried.append((address[0], source_address[0]))
+        raise OSError
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    assert not start_cli.port_answers(8765, "192.0.2.7")
+    assert tried == [("192.0.2.7", "192.0.2.7")]
+    tried.clear()
+    assert not start_cli.port_answers(8765, "::")
+    assert sorted(tried) == [("127.0.0.1", "127.0.0.1"), ("::1", "::1")]
 
 
 @pytest.mark.parametrize(
