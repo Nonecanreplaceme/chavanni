@@ -466,6 +466,9 @@ class RecentEventDto(BaseModel):
     instrument_kind: str | None = Field(
         default=None, description="Instrument kind, so edit forms know when to show EPF amounts."
     )
+    account_id: int | None = Field(
+        default=None, description="The account the row is in, so a copy of it lands in the same one."
+    )
     account_label: str
     owner_pan: str | None
     quantity: str
@@ -2790,6 +2793,10 @@ class ReverseImportDto(BaseModel):
     decisions: list[UndoDecisionDto]
 
 
+# Ten years of a monthly entry, besides the first.
+MAX_MORE_DATES = 119
+
+
 class ManualEventRequest(BaseModel):
     pan: str
     save_key: str | None = Field(
@@ -2811,6 +2818,14 @@ class ManualEventRequest(BaseModel):
     name: str
     event_type: str
     trade_date: str
+    more_dates: list[str] = Field(
+        default_factory=list,
+        max_length=MAX_MORE_DATES,
+        description=(
+            "Further dates to add the same entry on, such as a monthly contribution. Only for a "
+            "CONTRIBUTION or INTEREST of an EPF, a PPF or a fixed deposit. All dates are saved, or none."
+        ),
+    )
     fd_reference: str | None = Field(default=None, max_length=128)
     fd_rate_pct: str | None = Field(default=None, max_length=16)
     fd_maturity_date: str | None = Field(default=None, max_length=10)

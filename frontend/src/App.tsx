@@ -5,6 +5,8 @@ import { PageLoadErrorBoundary } from "./components/common/PageLoadError";
 import { QualityUiContext } from "./components/common/QualityBadge";
 import type { EventEditPayload } from "./lib/eventEdit";
 import type { ManualPrefill } from "./components/holdings/ManualEventPanel";
+import { duplicateForm } from "./lib/duplicateEvent";
+import { manualPanelTitle } from "./lib/manualEntry";
 import { holdingFixIn, type HoldingFix } from "./lib/holdingsPanel";
 import { AppShell, pageName, type NavBadge, type NavTab } from "./components/shell/AppShell";
 import { leavePanel, panelHasTypedText, RightPanel } from "./components/shell/RightPanel";
@@ -20,7 +22,7 @@ import { bucketLabel } from "./lib/buckets";
 import { panById, panOptionLabel, setKnownPans, splitPanFromHash, splitPanFromSearch } from "./lib/pan";
 import { signInCode, signInWithCode } from "./lib/signInLink";
 import { buildSameOriginUrl } from "./lib/url";
-import { currentFyIst } from "./lib/istDate";
+import { currentFyIst, todayIst } from "./lib/istDate";
 import { takesTyping } from "./lib/keyboard";
 import { apiJson, setApiDataMode, setSignedOutHandler } from "./lib/api";
 
@@ -1055,6 +1057,16 @@ const AppRoot: React.FC = () => {
     return out;
   }, [overview, reconcileRows, loadedTabs.reconcile, dataHealth, pendingReviewCount, otherAlertCount]);
 
+  const closeManualPanel = useCallback(() => {
+    setManualPanelOpen(false);
+    setManualPrefill(null);
+    const back = manualPrefill?.returnTo;
+    if (back) {
+      setTab(back.tab);
+      setSelectedInstrumentId(back.instrumentId);
+    }
+  }, [manualPrefill]);
+
   // Escape closes a panel even while its holding detail is still loading (before the panel's
   // focus trap is mounted). When a trap is mounted it handles Escape itself as the topmost trap.
   useEffect(() => {
@@ -1063,8 +1075,7 @@ const AppRoot: React.FC = () => {
       if (e.key !== "Escape" || e.defaultPrevented || hasOpenFocusTrap()) return;
       e.preventDefault();
       if (manualPanelOpen) {
-        setManualPanelOpen(false);
-        setManualPrefill(null);
+        closeManualPanel();
         return;
       }
       setSelectedInstrumentId(null);
@@ -1074,7 +1085,7 @@ const AppRoot: React.FC = () => {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedInstrumentId, manualPanelOpen]);
+  }, [selectedInstrumentId, manualPanelOpen, closeManualPanel]);
 
   // Close a holding detail panel when the person or asset filter changes: it belonged to the
   // old scope and must not stay interactive while the new scope loads. A deep-link that opens a
@@ -1148,8 +1159,7 @@ const AppRoot: React.FC = () => {
 
   const closeRightPanel = () => {
     if (manualPanelOpen) {
-      setManualPanelOpen(false);
-      setManualPrefill(null);
+      closeManualPanel();
       return;
     }
     setSelectedInstrumentId(null);
@@ -1158,7 +1168,7 @@ const AppRoot: React.FC = () => {
     setPendingFix(null);
   };
   const rightPanelTitle = manualPanelOpen
-    ? "Add manual transaction or asset"
+    ? manualPanelTitle(!!manualPrefill?.duplicate)
     : holdingDetail?.holding.name || "Holding details";
 
   const panelContent =
@@ -1214,6 +1224,7 @@ const AppRoot: React.FC = () => {
               eventType: "VALUATION",
               ...(accountId !== null && pan ? { account: { id: accountId, pan } } : {}),
             });
+            setTab("holdings");
             setManualPanelOpen(true);
           })
         }
@@ -1234,9 +1245,36 @@ const AppRoot: React.FC = () => {
                 fixedDeposit: { instrumentId: holding.instrument_id, accountId: fdAccountId, pan: fdPan },
               } : {}),
             });
+            setTab("holdings");
             setManualPanelOpen(true);
           });
         }}
+        onDuplicateEvent={(holding, ev) =>
+          leavePanel(() => {
+            setSelectedInstrumentId(null);
+            setBonusCreditOpen(null);
+            setPendingFix(null);
+            setManualPrefill({
+              kind: holding.kind,
+              name: holding.name,
+              isin: holding.isin || "",
+              ticker: holding.ticker || "",
+              price: "",
+              duplicate: duplicateForm(ev, holding, todayIst()),
+              takenDates: holdingDetail.events
+                .filter((e) => e.account_id === ev.account_id && e.event_type === ev.event_type)
+                .map((e) => e.trade_date),
+              returnTo: { tab: tab === "tax" ? "tax" : "holdings", instrumentId: holding.instrument_id },
+              ...(holding.kind === "fixed_deposit" && ev.account_id && ev.owner_pan ? {
+                fixedDeposit: {
+                  instrumentId: holding.instrument_id, accountId: ev.account_id, pan: ev.owner_pan,
+                },
+              } : {}),
+            });
+            setTab("holdings");
+            setManualPanelOpen(true);
+          })
+        }
         onFixedDepositChanged={async (instrumentId) => {
           setSelectedInstrumentId(instrumentId);
           await refreshData();

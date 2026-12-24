@@ -58,6 +58,8 @@ function renderTxns(kind: string, event: Record<string, unknown>) {
       setConfirmDeleteEvId={vi.fn()}
       setCostEntryEvId={vi.fn()}
       onEditEvent={vi.fn().mockResolvedValue(undefined)}
+      duplicateReason={() => undefined}
+      onDuplicateEvent={vi.fn()}
       onDeleteEvent={vi.fn().mockResolvedValue(undefined)}
     />
   );

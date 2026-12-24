@@ -170,6 +170,35 @@ test("in sample data, ✕ closes a holding after scrolling, and the page stays w
   }
 });
 
+test("a contribution can be repeated every month, and the holding opens again with all of them", async ({
+  appServer,
+  page,
+}) => {
+  await open(appServer, page, "#holdings");
+  await page.evaluate(() => fetch("/api/sample-data/enter", { method: "POST" }));
+  await page.reload();
+  const epf = "Employees' Provident Fund (Aarav)";
+  await page.locator("tr", { hasText: epf }).first().click();
+  const holding = page.getByRole("complementary", { name: epf });
+  const heading = holding.getByRole("heading", { name: /^Transactions \(/ });
+  const count = async () => Number((await heading.innerText()).match(/\d+/)?.[0]);
+  const before = await count();
+  await holding.getByRole("button", { name: /^Duplicate transaction/ }).first().click();
+
+  const form = page.getByRole("complementary", { name: "Duplicate transaction" });
+  const first = form.getByLabel("Trade date");
+  await expect(first).toBeFocused();
+  await expect(form.getByLabel("Contribution amount (₹)")).not.toHaveValue("");
+  const [year, month, day] = (await first.inputValue()).split("-");
+  await form.getByLabel(/Repeat every month until/).fill([year, month, day].join("-"));
+  await first.fill([Number(year) - 1, month, day].join("-"));
+  const save = form.getByRole("button", { name: /^Save \d+ transactions$/ });
+  const adding = Number((await save.innerText()).match(/\d+/)?.[0]);
+  expect(adding).toBeGreaterThan(10);
+  await save.click();
+  await expect.poll(count).toBe(before + adding);
+});
+
 test("a page not opened before still opens while the server is down, and recovers", async ({
   appServer,
   page,

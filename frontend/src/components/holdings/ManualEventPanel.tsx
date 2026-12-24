@@ -8,14 +8,17 @@ import { ShortfallNotice } from "../common/ShortfallNotice";
 import { RightPanel } from "../shell/RightPanel";
 import { chosenAccountId, eventTypeForKind } from "../../lib/manualAccounts";
 import {
+  canRepeatMonthly,
   catalogSearchPlaceholder,
   manualFieldPlan,
+  manualPanelTitle,
   showsInstrumentIdentifiers,
   submittedPrice,
   submittedQuantity,
   supportsCatalogSearch,
 } from "../../lib/manualEntry";
-import { ManualEventFields } from "./ManualEventFields";
+import { MAX_REPEATS, monthlyDates, monthOf } from "../../lib/monthly";
+import { ManualEventFields, type ManualFormState } from "./ManualEventFields";
 import { Button, Callout, Field, Input } from "../ui";
 import { instrumentKindLabel } from "../../lib/labels";
 
@@ -34,6 +37,40 @@ export interface ManualPrefill {
   /** The account to start with. */
   account?: { id: number; pan: string };
   fixedDeposit?: { instrumentId: number; accountId: number; pan: string };
+  /** A copy of an existing entry: its values fill the form. */
+  duplicate?: Partial<ManualFormState>;
+  /** Dates on which its account already has an entry of the same type. */
+  takenDates?: string[];
+  /** The page and holding to show again after the form closes. */
+  returnTo?: { tab: "holdings" | "tax"; instrumentId: number };
+}
+
+export type ManualPayload = Record<string, string | boolean | string[]>;
+
+function emptyForm(pan: string): ManualFormState {
+  return {
+    pan,
+    kind: "equity",
+    name: "",
+    ticker: "",
+    isin: "",
+    event_type: "BUY",
+    trade_date: todayIst(),
+    quantity: "1",
+    price: "",
+    amount: "",
+    fees: "0",
+    employee_amount: "",
+    employer_amount: "",
+    taxable_corpus: "",
+    account_id: "",
+    account_external_id: "",
+    fd_reference: "",
+    fd_rate_pct: "",
+    fd_maturity_date: "",
+    repeat_until: "",
+    skipped_months: [],
+  };
 }
 
 export interface ManualEntryResult {
@@ -50,7 +87,7 @@ export interface ManualEventPanelProps {
   onClose: () => void;
   onSaved?: (message: string) => void;
   onAddManualEvent: (
-    payload: Record<string, string | boolean>
+    payload: ManualPayload
   ) => Promise<ManualEntryResult | void>;
 }
 
@@ -80,31 +117,12 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
   const [saveKey, setSaveKey] = useState(() => makeSaveKey());
   const skipSearchForRef = useRef<string | null>(null);
   const kindInputRef = useRef<HTMLSelectElement | null>(null);
+  const dateInputRef = useRef<HTMLInputElement | null>(null);
   // The key stays the same until a save is answered, also when fields change: after a lost answer
   // the first version may be saved already, and only the server can tell. Closing the form removes
   // it, so the next one starts with a new key.
 
-  const [mForm, setMForm] = useState({
-    pan: pans[0]?.pan || "",
-    kind: "equity",
-    name: "",
-    ticker: "",
-    isin: "",
-    event_type: "BUY",
-    trade_date: todayIst(),
-    quantity: "1",
-    price: "",
-    amount: "",
-    fees: "0",
-    employee_amount: "",
-    employer_amount: "",
-    taxable_corpus: "",
-    account_id: "",
-    account_external_id: "",
-    fd_reference: "",
-    fd_rate_pct: "",
-    fd_maturity_date: "",
-  });
+  const [mForm, setMForm] = useState(() => emptyForm(pans[0]?.pan || ""));
 
   useEffect(() => {
     if (!mForm.pan && pans[0]?.pan) {
@@ -121,7 +139,9 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
       setDropdownOpen(false);
       skipSearchForRef.current = null;
       setCustomPanMode(pans.length === 0);
-      if (prefill) {
+      if (prefill?.duplicate) {
+        setMForm({ ...emptyForm(pans[0]?.pan || ""), ...prefill.duplicate });
+      } else if (prefill) {
         setMForm((prev) => ({
           ...prev,
           kind: prefill.kind,
@@ -142,7 +162,8 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
           } : {}),
         }));
       }
-      setTimeout(() => kindInputRef.current?.focus(), 50);
+      const first = prefill?.duplicate ? dateInputRef : kindInputRef;
+      setTimeout(() => first.current?.focus(), 50);
     }
     // Deliberately not keyed on pans/accounts: a data refresh while this form is open keeps the
     // same save key, so pressing Save again after a lost answer does not record a second entry.
@@ -201,6 +222,20 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
     return null;
   }, [mForm.quantity, mForm.price]);
 
+  // They say nothing once the entry is for something else.
+  const original = prefill?.duplicate;
+  const isLikeOriginal = (["account_id", "event_type", "kind", "name"] as const).every(
+    (field) => original?.[field] === mForm[field]
+  );
+  const takenDates = isLikeOriginal ? prefill?.takenDates ?? [] : [];
+  const monthly = canRepeatMonthly(mForm.kind, mForm.event_type)
+    ? monthlyDates(mForm.trade_date, mForm.repeat_until)
+    : [];
+  const repeatDates = monthly.filter(
+    (day) => !mForm.skipped_months.includes(monthOf(day)) && !takenDates.includes(day)
+  );
+  const tooManyDates = monthly.length > MAX_REPEATS;
+
   const buildManualPayload = () => {
     const plan = manualFieldPlan(mForm.kind, mForm.event_type);
     const quantity = submittedQuantity(plan, mForm.quantity);
@@ -225,7 +260,7 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
     } else {
       amt = mForm.amount;
     }
-    const payload: Record<string, string> = {
+    const payload: ManualPayload = {
       pan: mForm.pan,
       kind: mForm.kind,
       event_type: mForm.event_type,
@@ -268,6 +303,7 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
     if (mForm.kind === "epf" && mForm.event_type === "OPENING_LOT") {
       payload.taxable_corpus = mForm.taxable_corpus;
     }
+    if (repeatDates.length > 0) payload.more_dates = repeatDates;
     payload.save_key = saveKey;
     return payload;
   };
@@ -306,7 +342,7 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
     });
   };
 
-  const sendManual = async (payload: Record<string, string | boolean>) => {
+  const sendManual = async (payload: ManualPayload) => {
     setBusy(true);
     setFormErr(null);
     try {
@@ -329,6 +365,8 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
         fd_reference: "",
         fd_rate_pct: "",
         fd_maturity_date: "",
+        repeat_until: "",
+        skipped_months: [],
       }));
       onClose();
     } catch (err) {
@@ -439,8 +477,12 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
   return (
     <RightPanel
       open={open}
-      title="Add manual transaction or asset"
-      subtitle="Adds a dated transaction you can edit or reverse later"
+      title={manualPanelTitle(!!prefill?.duplicate)}
+      subtitle={
+        prefill?.duplicate
+          ? "Check the date and fill in what changed"
+          : "Adds a dated transaction you can edit or reverse later"
+      }
       onClose={onClose}
     >
       <form onSubmit={submitManual} className="space-y-5 text-base">
@@ -457,6 +499,9 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
           searchSlot={searchSlot}
           onKindChange={changeKind}
           kindInputRef={kindInputRef}
+          dateInputRef={dateInputRef}
+          repeatDates={repeatDates}
+          takenDates={[mForm.trade_date, ...monthly].filter((day) => takenDates.includes(day))}
         />
 
         {manualShortfall && (
@@ -495,8 +540,22 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
 
         <div className="sticky -bottom-4 -mx-4 -mb-4 space-y-3 border-t border-rule bg-surface-raised px-4 py-3">
           {formErr && <Callout tone="error">{formErr}</Callout>}
-          <Button type="submit" variant="primary" disabled={busy} className="w-full">
-            {busy ? "Saving…" : "Save transaction"}
+          {tooManyDates && (
+            <Callout tone="warning">
+              Up to 10 years can be added at once. Pick an earlier date to repeat until.
+            </Callout>
+          )}
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={busy || tooManyDates}
+            className="w-full"
+          >
+            {busy
+              ? "Saving…"
+              : repeatDates.length > 0
+                ? `Save ${repeatDates.length + 1} transactions`
+                : "Save transaction"}
           </Button>
         </div>
       </form>

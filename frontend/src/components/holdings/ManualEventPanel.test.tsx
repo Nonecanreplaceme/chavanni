@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ApiError } from "../../lib/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
-import { ManualEventPanel } from "./ManualEventPanel";
+import { ManualEventPanel, type ManualPayload } from "./ManualEventPanel";
 
 type PanDto = components["schemas"]["PanDto"];
 
@@ -14,7 +14,7 @@ const pans = [
 describe("ManualEventPanel", () => {
   it("says which account the entry was saved in using the API answer", async () => {
     const onAddManualEvent = vi.fn(
-      async (_payload: Record<string, string | boolean>) => ({
+      async (_payload: ManualPayload) => ({
         account_label: "Zerodha · HOME-1-111Q",
         account_external_id: "HOME-1-111Q",
       })
@@ -536,7 +536,7 @@ describe("ManualEventPanel edge cases", () => {
     props: Partial<Parameters<typeof ManualEventPanel>[0]> = {}
   ) => {
     const onAddManualEvent = vi.fn(
-      async (_payload: Record<string, string | boolean>) => ({
+      async (_payload: ManualPayload) => ({
         account_label: "Manual · HOME-1",
       })
     );
@@ -624,5 +624,86 @@ describe("ManualEventPanel edge cases", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+/** An ISO date, written without a literal that looks like a financial year. */
+const on = (y: number, m: number, d: number) =>
+  [y, String(m).padStart(2, "0"), String(d).padStart(2, "0")].join("-");
+
+describe("duplicating an entry", () => {
+  const accounts = [
+    { id: 7, kind: "fixed_income", institution: "EPFO", external_id: "EPF-1", owner_pan: "QQQQQ1111Q" },
+  ] as unknown as components["schemas"]["AccountDto"][];
+
+  it("adds it every month except where it is already entered or left out", async () => {
+    const save = vi.fn(async (_payload: ManualPayload) => undefined);
+    render(
+      <ManualEventPanel
+        open
+        pans={pans}
+        accounts={accounts}
+        prefill={{
+          kind: "epf", name: "My EPF", isin: "", ticker: "", price: "",
+          duplicate: {
+            pan: "QQQQQ1111Q", account_id: "7", kind: "epf", name: "My EPF",
+            event_type: "CONTRIBUTION", trade_date: on(2025, 1, 31), amount: "7200",
+          },
+          takenDates: [on(2025, 3, 31)],
+        }}
+        onClose={vi.fn()}
+        onAddManualEvent={save}
+      />
+    );
+    fireEvent.change(screen.getByLabelText(/Repeat every month until/), {
+      target: { value: on(2025, 5, 31) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Leave out 30 Apr/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save 3 transactions" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0][0]).toMatchObject({
+      pan: "QQQQQ1111Q", account_id: "7", trade_date: on(2025, 1, 31), amount: "7200",
+      more_dates: [on(2025, 2, 28), on(2025, 5, 31)],
+    });
+  });
+
+  it("refuses a run that is too long instead of cutting it short", () => {
+    render(
+      <ManualEventPanel
+        open
+        pans={pans}
+        prefill={{
+          kind: "ppf", name: "PPF", isin: "", ticker: "", price: "",
+          duplicate: { kind: "ppf", name: "PPF", event_type: "CONTRIBUTION", trade_date: on(2010, 1, 5), amount: "500" },
+        }}
+        onClose={vi.fn()}
+        onAddManualEvent={vi.fn()}
+      />
+    );
+    const until = screen.getByLabelText(/Repeat every month until/);
+    fireEvent.change(until, { target: { value: on(2020, 1, 5) } });
+    expect((screen.getByRole("button", { name: /^Save/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(until, { target: { value: on(2019, 12, 5) } });
+    expect((screen.getByRole("button", { name: "Save 120 transactions" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps the type of an SGB interest payment", async () => {
+    const save = vi.fn(async (_payload: ManualPayload) => undefined);
+    render(
+      <ManualEventPanel
+        open
+        pans={pans}
+        prefill={{
+          kind: "sgb", name: "SGB", isin: "", ticker: "", price: "",
+          duplicate: { kind: "sgb", name: "SGB", event_type: "INTEREST", amount: "625" },
+        }}
+        onClose={vi.fn()}
+        onAddManualEvent={save}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save transaction" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0][0]).toMatchObject({ event_type: "INTEREST", amount: "625" });
+    expect(save.mock.calls[0][0]).not.toHaveProperty("more_dates");
   });
 });
