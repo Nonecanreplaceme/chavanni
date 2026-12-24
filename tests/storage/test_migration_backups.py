@@ -16,6 +16,7 @@ from chavanni.core.db.connect import SCHEMA_VERSION, connect_rw
 from chavanni.core.db.migrate import MIGRATIONS_DIR, migrate
 from chavanni.core.db.restore import restore_database
 from chavanni.core.seed_demo import seed_demo_data
+from tests.conftest import schema_after
 
 
 def _migrations_with(tmp_path: Path, extra: dict[str, str]) -> Path:
@@ -51,7 +52,7 @@ def test_checkpoint_lock_backup_warns_and_dedupes_byte_identical_copies(
     db_path = tmp_path / "data" / "chavanni.db"
     migrate(db_path)
     _seed(db_path)
-    broken = SCHEMA_VERSION + 1
+    broken = schema_after(SCHEMA_VERSION)
     monkeypatch.setattr(
         migrate_mod,
         "MIGRATIONS_DIR",
@@ -76,8 +77,8 @@ def test_intermediate_version_is_backed_up_before_later_migrations(
     db_path = tmp_path / "data" / "chavanni.db"
     migrate(db_path)
     _seed(db_path)
-    v_next = SCHEMA_VERSION + 1
-    v_last = SCHEMA_VERSION + 2
+    v_next = schema_after(SCHEMA_VERSION)
+    v_last = schema_after(schema_after(SCHEMA_VERSION))
     mig = _migrations_with(
         tmp_path,
         {

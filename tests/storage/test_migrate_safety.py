@@ -14,7 +14,7 @@ import pytest
 from chavanni.core.db import migrate as migrate_mod
 from chavanni.core.db.connect import SCHEMA_VERSION, connect_rw, write_tx
 from chavanni.core.db.migrate import MIGRATIONS_DIR, migrate
-from tests.conftest import real_migration_files
+from tests.conftest import real_migration_files, schema_after
 
 BROKEN_MIGRATION = """
 -- A migration that does real work and then fails part-way through.
@@ -83,7 +83,7 @@ def test_failing_migration_leaves_database_unchanged_and_usable(
     before = _snapshot(db_path)
     assert before[0] == SCHEMA_VERSION
 
-    broken_version = SCHEMA_VERSION + 1
+    broken_version = schema_after(SCHEMA_VERSION)
     mig_dir = _migrations_with(tmp_path, {f"{broken_version:03d}_broken.sql": BROKEN_MIGRATION})
     monkeypatch.setattr(migrate_mod, "MIGRATIONS_DIR", mig_dir)
 
@@ -111,7 +111,7 @@ def test_failed_migration_reports_version_and_backup(tmp_path: Path, monkeypatch
     db_path = tmp_path / "data" / "chavanni.db"
     migrate(db_path)
     _seed_some_rows(db_path)
-    broken_version = SCHEMA_VERSION + 1
+    broken_version = schema_after(SCHEMA_VERSION)
     mig_dir = _migrations_with(tmp_path, {f"{broken_version:03d}_broken.sql": BROKEN_MIGRATION})
     monkeypatch.setattr(migrate_mod, "MIGRATIONS_DIR", mig_dir)
 
@@ -133,7 +133,7 @@ def test_migration_with_transaction_control_is_refused_before_running(
     db_path = tmp_path / "data" / "chavanni.db"
     migrate(db_path)
     before = _snapshot(db_path)
-    v = SCHEMA_VERSION + 1
+    v = schema_after(SCHEMA_VERSION)
     script = (
         "CREATE TABLE early (id INTEGER PRIMARY KEY);\n"
         "COMMIT;\n"
@@ -151,8 +151,8 @@ def test_successful_multi_step_upgrade_applies_each_migration(
 ) -> None:
     db_path = tmp_path / "data" / "chavanni.db"
     _make_current_db(db_path)
-    v2 = SCHEMA_VERSION + 1
-    v3 = SCHEMA_VERSION + 2
+    v2 = schema_after(SCHEMA_VERSION)
+    v3 = schema_after(schema_after(SCHEMA_VERSION))
     step_two = (
         "CREATE TABLE step_two (id INTEGER PRIMARY KEY, note TEXT) STRICT;\n"
         "INSERT INTO step_two (id, note) VALUES (1, 'first');\n"
@@ -261,7 +261,7 @@ def test_repeated_failed_attempts_keep_one_pre_migration_backup(
     db_path = tmp_path / "data" / "chavanni.db"
     migrate(db_path)
     _seed_some_rows(db_path)
-    broken = SCHEMA_VERSION + 1
+    broken = schema_after(SCHEMA_VERSION)
     mig_dir = _migrations_with(tmp_path, {f"{broken:03d}_broken.sql": BROKEN_MIGRATION})
     monkeypatch.setattr(migrate_mod, "MIGRATIONS_DIR", mig_dir)
 
@@ -307,7 +307,7 @@ def test_failed_attempts_with_pending_wal_keep_one_backup(tmp_path: Path, monkey
         holder.execute(
             "INSERT INTO pans (pan, label, is_primary, created_at) VALUES ('ABCDE1234F', 'W', 1, '2026-01-01')"
         )
-    broken = SCHEMA_VERSION + 1
+    broken = schema_after(SCHEMA_VERSION)
     monkeypatch.setattr(
         migrate_mod, "MIGRATIONS_DIR", _migrations_with(tmp_path, {f"{broken:03d}_broken.sql": BROKEN_MIGRATION})
     )
@@ -350,7 +350,7 @@ def test_table_rebuild_of_referenced_table_works(tmp_path: Path, monkeypatch: py
     db_path = tmp_path / "data" / "chavanni.db"
     migrate(db_path)
     _seed_pan_and_account(db_path)
-    v3 = SCHEMA_VERSION + 1
+    v3 = schema_after(SCHEMA_VERSION)
     monkeypatch.setattr(migrate_mod, "MIGRATIONS_DIR", _migrations_with(tmp_path, {f"{v3:03d}_rebuild.sql": REBUILD_PANS}))
     monkeypatch.setattr(migrate_mod, "SCHEMA_VERSION", v3)
 
@@ -380,7 +380,7 @@ def test_migration_breaking_foreign_keys_is_rolled_back(tmp_path: Path, monkeypa
     migrate(db_path)
     _seed_pan_and_account(db_path)
     before = _snapshot(db_path)
-    v3 = SCHEMA_VERSION + 1
+    v3 = schema_after(SCHEMA_VERSION)
     script = "CREATE TABLE extra (x TEXT);\nDELETE FROM pans;\n"
     monkeypatch.setattr(migrate_mod, "MIGRATIONS_DIR", _migrations_with(tmp_path, {f"{v3:03d}_orphan.sql": script}))
 
@@ -394,7 +394,7 @@ def test_pragma_foreign_keys_in_migration_is_rejected(tmp_path: Path, monkeypatc
     db_path = tmp_path / "data" / "chavanni.db"
     migrate(db_path)
     before = _snapshot(db_path)
-    v3 = SCHEMA_VERSION + 1
+    v3 = schema_after(SCHEMA_VERSION)
     script = "PRAGMA foreign_keys = OFF;\n" + REBUILD_PANS + "PRAGMA foreign_keys = ON;\n"
     monkeypatch.setattr(migrate_mod, "MIGRATIONS_DIR", _migrations_with(tmp_path, {f"{v3:03d}_fk.sql": script}))
 
@@ -427,7 +427,7 @@ def test_cli_prints_one_line_for_migration_errors(
     monkeypatch.setenv("CHAVANNI_CONFIG_DIR", str(tmp_path / "cfg"))
     migrate(data / "chavanni.db")
     conn = sqlite3.connect(str(data / "chavanni.db"))
-    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+    conn.execute(f"PRAGMA user_version = {schema_after(SCHEMA_VERSION)}")
     conn.close()
 
     with pytest.raises(SystemExit) as excinfo:
@@ -440,7 +440,7 @@ def test_cli_prints_one_line_for_migration_errors(
     conn = sqlite3.connect(str(data / "chavanni.db"))
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.close()
-    broken = SCHEMA_VERSION + 1
+    broken = schema_after(SCHEMA_VERSION)
     monkeypatch.setattr(
         migrate_mod, "MIGRATIONS_DIR", _migrations_with(tmp_path, {f"{broken:03d}_broken.sql": BROKEN_MIGRATION})
     )
@@ -504,7 +504,7 @@ def test_preexisting_orphan_row_does_not_block_migration(
     migrate(db_path)
     _seed_pan_and_account(db_path)
     orphan = _insert_orphan_account(db_path)
-    v3 = SCHEMA_VERSION + 1
+    v3 = schema_after(SCHEMA_VERSION)
     script = "ALTER TABLE pans ADD COLUMN nickname TEXT;\n"
     monkeypatch.setattr(migrate_mod, "MIGRATIONS_DIR", _migrations_with(tmp_path, {f"{v3:03d}_addcol.sql": script}))
     monkeypatch.setattr(migrate_mod, "SCHEMA_VERSION", v3)
@@ -563,7 +563,7 @@ def test_preexisting_orphan_survives_rebuild_of_its_table(
     ]:  # pragma: no cover - guards the hand-written rebuild above against schema drift
         pytest.skip("accounts schema changed; update REBUILD_ACCOUNTS")
     _insert_orphan_account(db_path)
-    v3 = SCHEMA_VERSION + 1
+    v3 = schema_after(SCHEMA_VERSION)
     monkeypatch.setattr(
         migrate_mod, "MIGRATIONS_DIR", _migrations_with(tmp_path, {f"{v3:03d}_rebuild.sql": REBUILD_ACCOUNTS})
     )
@@ -581,7 +581,7 @@ def test_new_violation_still_rolls_back_when_orphans_already_exist(
     _seed_pan_and_account(db_path)
     orphan = _insert_orphan_account(db_path)
     before = _snapshot(db_path)
-    v3 = SCHEMA_VERSION + 1
+    v3 = schema_after(SCHEMA_VERSION)
     script = "CREATE TABLE extra (x TEXT);\nDELETE FROM pans;\n"
     monkeypatch.setattr(migrate_mod, "MIGRATIONS_DIR", _migrations_with(tmp_path, {f"{v3:03d}_orphan.sql": script}))
 
@@ -622,7 +622,7 @@ def test_blocked_retry_does_not_write_another_backup(tmp_path: Path, monkeypatch
     db_path = tmp_path / "data" / "chavanni.db"
     migrate(db_path)
     _seed_some_rows(db_path)
-    broken = SCHEMA_VERSION + 1
+    broken = schema_after(SCHEMA_VERSION)
     monkeypatch.setattr(
         migrate_mod, "MIGRATIONS_DIR", _migrations_with(tmp_path, {f"{broken:03d}_broken.sql": BROKEN_MIGRATION})
     )
@@ -659,7 +659,7 @@ def test_two_processes_retrying_a_slow_failing_migration_keep_one_backup(
     db_path = tmp_path / "data" / "chavanni.db"
     migrate(db_path)
     _seed_some_rows(db_path)
-    broken = SCHEMA_VERSION + 1
+    broken = schema_after(SCHEMA_VERSION)
     monkeypatch.setattr(
         migrate_mod,
         "MIGRATIONS_DIR",
@@ -702,7 +702,7 @@ def test_no_fingerprints_left_after_partial_then_fixed_upgrade(
     db_path = tmp_path / "data" / "chavanni.db"
     migrate(db_path)
     _seed_some_rows(db_path)
-    v3, v4 = SCHEMA_VERSION + 1, SCHEMA_VERSION + 2
+    v3, v4 = schema_after(SCHEMA_VERSION), schema_after(schema_after(SCHEMA_VERSION))
     mig_dir = _migrations_with(
         tmp_path,
         {f"{v3:03d}_good.sql": "CREATE TABLE step_three (x TEXT);\n", f"{v4:03d}_broken.sql": BROKEN_MIGRATION},
@@ -730,7 +730,7 @@ def test_no_fingerprints_left_after_successful_multi_step_upgrade(
 ) -> None:
     db_path = tmp_path / "data" / "chavanni.db"
     _make_current_db(db_path)
-    v3, v4 = SCHEMA_VERSION + 1, SCHEMA_VERSION + 2
+    v3, v4 = schema_after(SCHEMA_VERSION), schema_after(schema_after(SCHEMA_VERSION))
     mig_dir = _migrations_with(
         tmp_path, {f"{v3:03d}_a.sql": "CREATE TABLE a (x TEXT);\n", f"{v4:03d}_b.sql": "CREATE TABLE b (x TEXT);\n"}
     )
@@ -755,7 +755,7 @@ def test_damaged_reusable_backup_is_replaced(
     db_path = tmp_path / "data" / "chavanni.db"
     migrate(db_path)
     _seed_some_rows(db_path)
-    broken = SCHEMA_VERSION + 1
+    broken = schema_after(SCHEMA_VERSION)
     monkeypatch.setattr(
         migrate_mod, "MIGRATIONS_DIR", _migrations_with(tmp_path, {f"{broken:03d}_broken.sql": BROKEN_MIGRATION})
     )
@@ -794,7 +794,7 @@ def test_reused_backup_for_wrong_version_is_not_named(tmp_path: Path, monkeypatc
     db_path = tmp_path / "data" / "chavanni.db"
     migrate(db_path)
     _seed_some_rows(db_path)
-    broken = SCHEMA_VERSION + 1
+    broken = schema_after(SCHEMA_VERSION)
     monkeypatch.setattr(
         migrate_mod, "MIGRATIONS_DIR", _migrations_with(tmp_path, {f"{broken:03d}_broken.sql": BROKEN_MIGRATION})
     )
@@ -817,7 +817,7 @@ def test_committed_change_pinned_in_wal_by_a_reader_gets_its_own_backup(
     db_path = tmp_path / "data" / "chavanni.db"
     migrate(db_path)
     _seed_some_rows(db_path)
-    broken = SCHEMA_VERSION + 1
+    broken = schema_after(SCHEMA_VERSION)
     monkeypatch.setattr(
         migrate_mod, "MIGRATIONS_DIR", _migrations_with(tmp_path, {f"{broken:03d}_broken.sql": BROKEN_MIGRATION})
     )
@@ -867,7 +867,7 @@ def test_backup_is_not_reused_while_another_process_holds_the_checkpoint_lock(
     db_path = tmp_path / "data" / "chavanni.db"
     migrate(db_path)
     _seed_some_rows(db_path)
-    broken = SCHEMA_VERSION + 1
+    broken = schema_after(SCHEMA_VERSION)
     monkeypatch.setattr(
         migrate_mod, "MIGRATIONS_DIR", _migrations_with(tmp_path, {f"{broken:03d}_broken.sql": BROKEN_MIGRATION})
     )

@@ -15,7 +15,7 @@ from typing import Any
 
 from chavanni import __version__
 from chavanni.core.config import Config
-from chavanni.core.db.connect import SCHEMA_VERSION, connect_ro
+from chavanni.core.db.connect import SCHEMA_VERSION, connect_ro, read_schema_version
 from chavanni.core.install_kind import is_in_docker
 from chavanni.core.log_redaction import (
     PanRedactingFilter,
@@ -299,8 +299,7 @@ def _read_db_schema_version(real_config: Config) -> int | None:
     except Exception:
         return None
     try:
-        row = conn.execute("PRAGMA user_version").fetchone()
-        return int(row[0]) if row is not None else None
+        return read_schema_version(conn)
     except Exception:
         return None
     finally:

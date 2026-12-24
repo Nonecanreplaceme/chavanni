@@ -31,6 +31,7 @@ from __future__ import annotations
 import errno
 import logging
 import os
+import sqlite3
 import stat
 from collections.abc import Sequence
 from pathlib import Path
@@ -183,8 +184,40 @@ def harden_owned_paths(
     return warnings
 
 
+def primary_sqlite_code(exc: sqlite3.Error) -> int:
+    return int(getattr(exc, "sqlite_errorcode", 0) or 0) & 0xFF
+
+
+_DISK_FULL = "The disk is full. Free some space, then try again."
+_DAMAGED = (
+    "The database is damaged. Restore a copy from the `backups` folder in your data folder: "
+    "`chavanni restore <file>`."
+)
+_SQLITE_PROBLEMS = {
+    sqlite3.SQLITE_BUSY: "The database is busy: another Chavanni process is writing to it. Try again in a moment.",
+    sqlite3.SQLITE_LOCKED: "The database is busy. Try again in a moment.",
+    sqlite3.SQLITE_FULL: _DISK_FULL,
+    sqlite3.SQLITE_READONLY: "Chavanni can't change the database. Check the permissions of the data folder.",
+    sqlite3.SQLITE_CANTOPEN: "Chavanni can't open the database. Check the permissions of the data folder.",
+    sqlite3.SQLITE_IOERR: "Chavanni can't read or write the database. Check the disk and its free space.",
+    sqlite3.SQLITE_CORRUPT: _DAMAGED,
+    sqlite3.SQLITE_NOTADB: _DAMAGED,
+}
+
+
 def plain_error(exc: BaseException) -> str:
-    """The error for a person: names the path when Chavanni isn't allowed to use it."""
+    """The error for a person, in plain words where the cause is known."""
+    return known_problem(exc) or str(exc)
+
+
+def known_problem(exc: BaseException) -> str | None:
+    """What went wrong, for problems with the disk or the database that the user can act on."""
+    if isinstance(exc, sqlite3.Error):
+        # `run_read_only` explains some problems itself.
+        written = str(exc) if str(exc).startswith("Could not read ") else None
+        return written or _SQLITE_PROBLEMS.get(primary_sqlite_code(exc))
+    if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+        return _DISK_FULL
     if isinstance(exc, OSError) and exc.filename:
         path = os.fspath(exc.filename)
         if not os.path.exists(path):  # it couldn't be made, so the folder is what to look at
@@ -193,4 +226,4 @@ def plain_error(exc: BaseException) -> str:
             return f"Chavanni has no permission to use {path}. Check who owns it and its permissions."
         if exc.errno == errno.EROFS:
             return f"Chavanni can't change {path}: the disk is read-only."
-    return str(exc)
+    return None

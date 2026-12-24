@@ -11,11 +11,17 @@ from pathlib import Path
 from urllib.parse import quote
 
 SCHEMA_VERSION = 9
+# 0.1.0 and 0.2.0 numbered their schema 11. Then the numbers started again: the same tables became
+# version 1. So 11 always means that old data, and no migration may be numbered 011.
+EARLY_SCHEMA_VERSION = 11
 _SIDECARS = ("-wal", "-shm", "-journal")
 # How often, and how far apart, a read is tried again before a `-journal` counts as left over. A
 # writer in rollback-journal mode has one beside the database for a moment during every commit.
 _JOURNAL_RETRIES = 10
 _JOURNAL_RETRY_SECONDS = 0.05
+
+
+assert SCHEMA_VERSION != EARLY_SCHEMA_VERSION
 
 
 class SchemaVersionError(RuntimeError):
@@ -32,9 +38,17 @@ def _configure_common(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA busy_timeout = 5000")
 
 
+def schema_version(stored: int) -> int:
+    """The schema version that a stored number stands for."""
+    return 1 if stored == EARLY_SCHEMA_VERSION else stored
+
+
+def read_schema_version(conn: sqlite3.Connection) -> int:
+    return schema_version(int(conn.execute("PRAGMA user_version").fetchone()[0]))
+
+
 def verify_schema_version(conn: sqlite3.Connection) -> None:
-    row = conn.execute("PRAGMA user_version").fetchone()
-    version = int(row[0]) if row is not None else 0
+    version = read_schema_version(conn)
     if version == SCHEMA_VERSION:
         return
     if version > SCHEMA_VERSION:

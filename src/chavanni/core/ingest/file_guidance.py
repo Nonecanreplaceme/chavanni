@@ -139,7 +139,6 @@ _ARTICLE = {
     "pdf": "a",
     "locked_pdf": "a",
     "damaged_pdf": "a",
-    "other": "an",
 }
 
 # Every word of a cell must be one of these for the cell to be shown as a column heading.
@@ -795,7 +794,7 @@ def build_unknown_file_info(
         parts.append("Unrecognized file format.")
     if inspection.brand:
         parts.append(f"This looks like a {inspection.brand} export ({inspection.kind_label}).")
-    else:
+    elif inspection.kind != "other":
         label = inspection.kind_label
         parts.append(f"This looks like {_ARTICLE.get(inspection.kind, 'a')} {label}.")
     note = _looks_like_note(inspection)

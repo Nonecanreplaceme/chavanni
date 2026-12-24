@@ -28,8 +28,10 @@ def _load_json_arg(raw: str) -> dict[str, Any]:
     path = Path(raw)
     if path.is_file():
         data = json.loads(path.read_text(encoding="utf-8"))
-    else:
+    elif raw.lstrip().startswith("{"):
         data = json.loads(raw)
+    else:
+        raise ValueError(f"There is no file {path}. Give a JSON file or a JSON object like '{{...}}'.")
     if not isinstance(data, dict):
         raise ValueError("JSON override must be an object.")
     return data
