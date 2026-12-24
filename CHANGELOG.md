@@ -5,7 +5,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 ## [Unreleased]
 
 ### Added
-- **In-app backup restore and diagnostics** under **Settings → Sync & Backups**, with pre-restore safety snapshots and automatic pausing of webhooks, submit/propose tokens, and user plugins on restore.
+- **In-app backup restore and diagnostics** under **Settings → Sync & Backups**, with pre-restore safety snapshots and automatic pausing of webhooks, connected-app tokens, and user plugins on restore.
 - **Broker recipes** (bundled and custom TOML mappings) with synthetic format contribution for community broker CSV/XLSX statements.
 - **Built-in MFCentral Detailed CAS PDF parser** supporting Detailed CAS statements from 1 Jan 2023 onwards.
 - **Inbox review queue** for reviewing, approving, rejecting, and undoing statement imports, corporate-action proposals, and **bulk transaction edits and deletions**.
