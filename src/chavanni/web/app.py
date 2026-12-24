@@ -26,6 +26,7 @@ from chavanni.core.config import Config, ConfigHolder
 from chavanni.core.data_mode import DataModeController
 from chavanni.core.db.restore import DatabaseAccessLock
 from chavanni.core.diagnostics import ensure_ring_handler_attached
+from chavanni.core.install_kind import build_version
 from chavanni.core.ledger.cache import LedgerCache
 from chavanni.core.scheduler import ManagedScheduler
 from chavanni.core.updates import BackgroundUpdateCheck
@@ -305,7 +306,7 @@ def create_app(
                     started_at=started_at,
                     updated_at=now_iso,
                     instance_id=effective_instance_id,
-                    version=__version__,
+                    version=build_version(),
                 )
                 write_runtime_record_if_owner(cur_cfg, runtime_record)
             elif held_web_lock is not None and effective_instance_id:
@@ -322,7 +323,7 @@ def create_app(
                         started_at=existing.started_at,
                         updated_at=now_iso,
                         instance_id=existing.instance_id,
-                        version=__version__,
+                        version=build_version(),
                     )
                     write_runtime_record_if_owner(cur_cfg, runtime_record)
 

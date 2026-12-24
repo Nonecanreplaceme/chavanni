@@ -26,6 +26,7 @@ from chavanni.core.db.backup import integrity_problems
 from chavanni.core.db.connect import connect_rw, write_tx
 from chavanni.core.db.migrate import migrate
 from chavanni.core.ingest import limited_child
+from chavanni.core.install_kind import build_version
 from chavanni.core.ledger_export import export_ledger_archive, parse_ledger_export
 from chavanni.core.settings import get_app_settings
 from chavanni.web.runtime_state import RuntimeRecord, WebProcessLock, write_runtime_record
@@ -485,7 +486,7 @@ def test_status_fd_emits_reopened(
             started_at="2026-06-01T00:00:00+00:00",
             updated_at="2026-06-01T00:00:00+00:00",
             instance_id="live-instance",
-            version=__version__,
+            version=build_version(),
         )
         write_runtime_record(cfg, record, exclusive=True)
         monkeypatch.setattr(start_cli, "check_frontend_built", lambda: tmp_path / "index.html")

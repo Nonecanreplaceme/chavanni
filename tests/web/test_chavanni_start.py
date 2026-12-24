@@ -27,7 +27,6 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from chavanni import __version__
 from chavanni.cli import main as cli_main
 from chavanni.cli import start as start_cli
 from chavanni.core.config import Config
@@ -35,6 +34,7 @@ from chavanni.core.db.connect import SCHEMA_VERSION, connect_rw, write_tx
 from chavanni.core.db.migrate import migrate
 from chavanni.core.ingest.models import IngestionError
 from chavanni.core.ingest.pipeline import commit_import, preview_import
+from chavanni.core.install_kind import build_version
 from chavanni.core.ledger_export import (
     export_ledger_archive,
     parse_ledger_export,
@@ -1952,7 +1952,7 @@ def test_sign_in_file_is_outside_hidden_folders_when_snap_browsers_may_open_it(
 
 @pytest.mark.parametrize(
     ("running_version", "schema"),
-    [(__version__, 2), (None, SCHEMA_VERSION), ("0.0.1", SCHEMA_VERSION)],
+    [(build_version(), 2), (None, SCHEMA_VERSION), ("0.0.1", SCHEMA_VERSION)],
     ids=["older-database", "0.5.0-or-older", "same-database"],
 )
 def test_opening_a_new_version_while_the_old_one_runs_says_to_quit_it(
@@ -2013,7 +2013,7 @@ def test_start_reopen_waits_briefly_for_runtime_record_after_lock_acquired(
         started_at=now,
         updated_at=now,
         instance_id="delayed-start-instance",
-        version=__version__,
+        version=build_version(),
     )
 
     def _delayed_write() -> None:

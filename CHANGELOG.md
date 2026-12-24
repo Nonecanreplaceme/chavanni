@@ -58,7 +58,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - Connected apps can use `http://127.0.0.1:8765` with `chavanni start` and the desktop apps, because not every program on Linux finds `chavanni.localhost`. **Settings → Connected apps & AI** shows that address.
 - `chavanni start` and the desktop apps no longer take a port that another program uses. When 8765 is busy they take the next free one, so the address that connected apps saved is less likely to change.
 - Quitting the Mac app while it starts works at once.
-- Opening a newly installed version while the old one is still running asks you to quit the old one first. Before, it could open the old version without saying so.
+- Opening a newly installed version while the old one is still running asks you to quit the old one first. Before, it could open the old version without saying so. For a source install, `chavanni --version` and **Diagnostics** also name the commit.
 - Checking for updates while offline, and a data folder that Chavanni has no permission for, give a plain message.
 - Restoring an encrypted backup on a second computer no longer makes both replace each other's copies in the second backup folder. After moving to a new computer, press **Use this folder for this installation** once in **Settings → Sync & Backups**.
 - `chavanni backup-encrypted --overwrite` replaces only an earlier encrypted backup, never the database or another file.

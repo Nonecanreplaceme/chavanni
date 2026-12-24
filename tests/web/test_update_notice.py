@@ -198,7 +198,7 @@ def test_a_started_server_records_its_version(cfg: Config, runtime_port: int | N
             started_at=now,
             updated_at=now,
             instance_id="this-one",
-            version=__version__,
+            version=install_kind.build_version(),
         ),
     )
     app = create_app(cfg, held_web_lock=lock, instance_id="this-one", runtime_port=runtime_port)
@@ -209,4 +209,37 @@ def test_a_started_server_records_its_version(cfg: Config, runtime_port: int | N
         lock.release()
     assert record is not None
     assert record.status == "ready"
-    assert record.version == __version__
+    assert record.version == install_kind.build_version()
+
+
+COMMIT = "1a2b3c4d5e6f70819283a4b5c6d7e8f901234567"
+
+
+@pytest.mark.parametrize("layout", ["release", "branch", "packed", "worktree"])
+def test_a_source_install_names_its_commit(
+    layout: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git = tmp_path / ".git"
+    files = {
+        "release": {git / "HEAD": COMMIT},
+        "branch": {git / "HEAD": "ref: refs/heads/main", git / "refs/heads/main": COMMIT},
+        "packed": {
+            git / "HEAD": "ref: refs/heads/main",
+            git / "packed-refs": f"# pack-refs with: peeled\n{COMMIT} refs/heads/main",
+        },
+        "worktree": {
+            git: f"gitdir: {tmp_path / 'repo/worktrees/one'}",
+            tmp_path / "repo/worktrees/one/HEAD": "ref: refs/heads/fix",
+            tmp_path / "repo/worktrees/one/commondir": "../..",
+            tmp_path / "repo/refs/heads/fix": COMMIT,
+        },
+    }[layout]
+    for path, text in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text + "\n", encoding="utf-8")
+    monkeypatch.setattr(install_kind, "SOURCE_ROOT", tmp_path)
+    monkeypatch.setattr(install_kind, "install_kind", lambda: "source")
+    version = install_kind.build_version.__wrapped__
+    assert version() == f"{__version__}+1a2b3c4"
+    monkeypatch.setattr(install_kind, "install_kind", lambda: "app")
+    assert version() == __version__

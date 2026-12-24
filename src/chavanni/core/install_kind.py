@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import sys
+from functools import cache
 from pathlib import Path
 from typing import Literal
+
+from chavanni import __version__
 
 InstallKind = Literal["docker", "source", "app"]
 UpdateKind = Literal["docker", "source", "mac", "deb", "tar"]
@@ -96,13 +100,50 @@ def update_download_url(version: str) -> str | None:
     return f"{GITHUB_URL}/releases/download/v{version}/{name}" if name else None
 
 
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def _git_dir() -> Path:
+    git = SOURCE_ROOT / ".git"
+    # In a worktree, .git is a file that names the real folder.
+    pointer = _read(git) if git.is_file() else ""
+    return SOURCE_ROOT / pointer.removeprefix("gitdir:").strip() if pointer else git
+
+
+def _source_commit() -> str | None:
+    """The commit that a source install is on, read from its files so that git isn't needed."""
+    git_dir = _git_dir()
+    head = _read(git_dir / "HEAD")
+    if head.startswith("ref:"):
+        ref = head.removeprefix("ref:").strip()
+        shared = git_dir / (_read(git_dir / "commondir") or ".")
+        head = _read(shared / ref)
+        if not head:
+            packed = re.search(
+                rf"^([0-9a-f]+) {re.escape(ref)}$", _read(shared / "packed-refs"), re.MULTILINE
+            )
+            head = packed.group(1) if packed else ""
+    return head if re.fullmatch(r"[0-9a-f]{40,64}", head) else None
+
+
+@cache
+def build_version() -> str:
+    """The version, with the commit for a source install: `0.5.0+1a2b3c4`.
+
+    Kept from the first call, so a running server goes on naming the code that it started with.
+    """
+    commit = _source_commit() if install_kind() == "source" else None
+    return f"{__version__}+{commit[:7]}" if commit else __version__
+
+
 def _is_on_a_branch() -> bool:
     """Whether the source folder follows a branch, such as `main`, instead of a release."""
-    try:
-        head = (SOURCE_ROOT / ".git" / "HEAD").read_text(encoding="utf-8")
-    except OSError:
-        return True
-    return head.startswith("ref:")
+    head = _read(_git_dir() / "HEAD")
+    return not head or head.startswith("ref:")
 
 
 def update_commands(version: str) -> list[str]:
