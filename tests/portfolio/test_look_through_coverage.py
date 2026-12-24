@@ -1850,3 +1850,75 @@ def test_a_newer_month_with_no_weights_does_not_hide_an_older_usable_one(
     }
     assert stored == {(renamed, "2026-10", HDFC), (same_entry, "2026-10", ITC)}
     conn.close()
+
+
+def test_scheme_name_drops_the_fund_houses_own_code_before_it() -> None:
+    from chavanni.core.feeds.mf_portfolios import _normalize_scheme_name
+
+    for name in ("IB01-Sample Large Cap Fund", "ib01 - Sample Large Cap Fund", "Sample Large Cap Fund"):
+        assert _normalize_scheme_name(name)[0] == "sample largecap", name
+    # Numbers that are part of the name, and codes that say which series it is, stay.
+    assert _normalize_scheme_name("360 ONE Focused Fund")[0] == "360 one focused"
+    assert _normalize_scheme_name("FMP95-12M Sample Fund")[0] == "fmp95 12m sample"
+    assert _normalize_scheme_name("CP3SR2 - Sample Capital Protection Fund")[0] == (
+        "cp3sr2 sample capital protection"
+    )
+
+
+def test_entries_with_one_house_code_are_one_fund_even_when_the_name_is_shortened() -> None:
+    from chavanni.core.feeds.mf_portfolios import _match_held_to_scheme_id
+
+    feed: list[Any] = [
+        {"scheme_id": "FULL", "amc": "Sample AMC", "name": "IB21-Sample Non-Cyclical Consumer Fund"},
+        {"scheme_id": "SHORT", "amc": "Sample AMC", "name": "IB21-Sample Non-Cycl Consumer Fund"},
+        {"scheme_id": "OTHER_CODE", "amc": "Sample AMC", "name": "IB22-Sample Value Fund"},
+        {"scheme_id": "OTHER_HOUSE", "amc": "Second AMC", "name": "IB21-Second Value Fund"},
+    ]
+    held: list[Any] = [
+        {
+            "id": 1, "isin": None, "amfi_code": None, "amc": "",
+            "name": "Sample Non-Cyclical Consumer Fund - Direct Plan - Growth",
+        }
+    ]
+    months = {"FULL": "2026-10", "SHORT": "2026-11", "OTHER_CODE": "2026-12", "OTHER_HOUSE": "2026-12"}
+    assert _match_held_to_scheme_id(held, feed, isin_map={}, amfi_map={}, latest_month=months) == {
+        1: "SHORT"
+    }
+    # With no fund house given, the same code could be another house's fund: only the name counts.
+    no_house = [{**entry, "amc": ""} for entry in feed]
+    assert _match_held_to_scheme_id(held, no_house, isin_map={}, amfi_map={}, latest_month=months) == {
+        1: "FULL"
+    }
+
+
+def test_sync_reads_the_entry_that_has_a_code_before_the_funds_name(tmp_path: Path) -> None:
+    from chavanni.core.feeds.mf_portfolios import sync_mf_portfolios
+
+    cfg, conn = _setup(tmp_path)
+    _pan(conn)
+    mf_acc = _account(conn, external_id="MF-1", kind="mf_folio")
+    fund = _inst(
+        conn, kind="mutual_fund", isin="INF000A93001", name="Sample Large Cap Fund - Direct Plan - Growth",
+        category="Equity Scheme", sub_category="Large Cap Fund",
+    )
+    _event(conn, mf_acc, fund, "10")
+    _price(conn, fund, "100")
+
+    def row(sid: str, month: str, name: str, isin: str) -> tuple[object, ...]:
+        return (sid, month, f"{month}-28", "Equity & Equity Related", "Listed", name, isin, "Banks", 1, 1, 60, None)
+
+    zst = _sync_feed(
+        tmp_path,
+        [
+            ("PLAIN", "Sample AMC", "Sample Large Cap Fund", ""),
+            ("CODED", "Sample AMC", "IB01-Sample Large Cap Fund", ""),
+        ],
+        [row("PLAIN", "2024-11", "HDFC Bank Ltd", HDFC), row("CODED", "2026-11", "Infosys Ltd", INFY)],
+    )
+    sync_mf_portfolios(conn, local_zst_path=zst)
+    stored = [
+        (int(r["scheme_id"]), r["month"], r["holding_isin"])
+        for r in conn.execute("SELECT scheme_id, month, holding_isin FROM mf_portfolio_holdings")
+    ]
+    assert stored == [(fund, "2026-11", INFY)]
+    conn.close()
