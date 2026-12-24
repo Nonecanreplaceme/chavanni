@@ -642,7 +642,7 @@ def test_caddyfile_has_matching_body_limits_and_read_timeout() -> None:
     assert f"@restore path {restore} request_body @restore {{ max_size 513MiB }}" in text
     assert f"@other not path {restore} request_body @other {{ max_size 54MB }}" in text
     assert request_limit("POST", restore) == 513 * 1024 * 1024
-    assert "read_body" in text
+    assert "read_body 30m" in text
 
 
 # --------------------------------------------------------------------------------------

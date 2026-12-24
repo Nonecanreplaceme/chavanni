@@ -111,7 +111,7 @@ If the database being replaced is damaged, its files are copied unchecked into `
 
 ### Restoring a local backup
 
-**In the app:** press **Restore** next to a copy in **Settings → Sync & Backups → Database & Backups**. To restore an encrypted full backup, choose its file further down the same page. You stay signed in on this browser; other sessions are signed out. Connected-app tokens, the phone webhook, and plugins you uploaded are paused until you turn them on again.
+**In the app:** press **Restore** next to a copy in **Settings → Sync & Backups → Database & Backups**. To restore an encrypted full backup, choose its file further down the same page. Other sessions are signed out. This browser normally stays signed in, but an encrypted full backup from another setup can ask you to sign in again. Connected-app tokens, the phone webhook, and plugins you uploaded are paused until you turn them on again.
 
 If the scheduler runs separately, stop it first, because it keeps the database open:
 

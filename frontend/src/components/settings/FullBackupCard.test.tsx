@@ -55,6 +55,7 @@ describe("FullBackupCard", () => {
     fireEvent.change(screen.getByLabelText(/Backup passphrase/i), { target: { value: "a passphrase" } });
     fireEvent.click(screen.getByRole("button", { name: /Restore from encrypted backup/i }));
     expect(screen.getByText("docker compose stop scheduler")).toBeTruthy();
+    expect(screen.getByText("systemctl --user stop chavanni-scheduler")).toBeTruthy();
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.click(screen.getByRole("button", { name: /Restore backup/i }));
     expect((await screen.findByRole("alert")).textContent).toMatch(/web server .* because of its size/);

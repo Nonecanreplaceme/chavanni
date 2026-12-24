@@ -44,7 +44,13 @@ def stdio_mcp_argv() -> list[str]:
 
 def other_process_restore_error() -> str:
     """Why an in-app restore can't start, and the way past it for this kind of install."""
-    if install_kind() == "docker":
+    kind = install_kind()
+    if kind == "app":
+        return (
+            "Another program is using the database, most likely an AI app that runs Chavanni's MCP "
+            "server on this computer. Close it, then restore again here."
+        )
+    if kind == "docker":
         return (
             "The scheduler container is using the database. In the folder that holds "
             "docker-compose.yml, run `docker compose stop scheduler`, restore again here, then run "

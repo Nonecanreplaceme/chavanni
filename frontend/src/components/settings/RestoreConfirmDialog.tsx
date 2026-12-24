@@ -113,11 +113,16 @@ export const RestoreConfirmDialog: React.FC<RestoreConfirmDialogProps> = ({
           </div>
           {mayHaveScheduler && (
             <p>
-              If you run the scheduler separately, as in the Docker setup, stop it first with{" "}
+              If the scheduler runs separately, stop it first and start it again afterwards. With
+              Docker, use{" "}
               <span className="font-mono-code text-[var(--cv-ink)]">
                 docker compose stop scheduler
               </span>
-              , and start it again afterwards.
+              . With systemd, use{" "}
+              <span className="font-mono-code text-[var(--cv-ink)]">
+                systemctl --user stop chavanni-scheduler
+              </span>
+              .
             </p>
           )}
         </div>
