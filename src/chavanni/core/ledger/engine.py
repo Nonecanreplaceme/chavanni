@@ -2648,10 +2648,12 @@ def _run_action_step(
     closed_matches: list[ClosedLotMatch] | None = None,
     cutoff: date | None = None,
     rounded_with: Mapping[int, Sequence[int]] | None = None,
+    pools: Sequence[Sequence[int]] = (),
 ) -> None:
     """Run one step of a corporate action on every account of the instrument.
 
     `rounded_with` gives the demats whose shares are rounded together with these brokers' shares.
+    `pools` gives the accounts whose sales can take each other's shares.
     """
     ca = step.action
     rounded_with = rounded_with or {}
@@ -2717,6 +2719,9 @@ def _run_action_step(
         and source_instrument_id is not None
         and len(resolution.group_of(source_instrument_id)) > 1
     )
+    split_units = (
+        _split_lot_units(pools, lots_by_acc, ca) if ca.action_kind == "SPLIT" else {}
+    )
     for aid in account_ids:
         if ca.action_kind != "BONUS":
             before_split = ZERO
@@ -2729,7 +2734,7 @@ def _run_action_step(
                     ),
                     ZERO,
                 )
-            _apply_corporate_action(lots_by_acc[aid], ca, owner_pan, aid)
+            _apply_corporate_action(lots_by_acc[aid], ca, owner_pan, aid, split_units)
             if ca.action_kind == "SPLIT":
                 if linked_split and split_credit_units is not None and before_split > ZERO:
                     after_split = sum(
@@ -2914,8 +2919,75 @@ def _run_action_step_guarded(
                 )
 
 
+_SPLIT_UNIT = Decimal("1E-12")
+_WHOLE_UNIT = Decimal("1E-8")  # event quantities are kept to 8 decimals
+
+
+def _split_total(exact: Decimal) -> Decimal:
+    """Total units after a split. A sliver left by an earlier split's rounding is taken as whole."""
+    whole = exact.quantize(_WHOLE_UNIT)
+    return whole if abs(whole - exact) <= Decimal("1E-10") else exact.quantize(_SPLIT_UNIT)
+
+
+def _split_lot_units(
+    pools: Iterable[Sequence[int]],
+    lots_by_acc: Mapping[int, Iterable[OpenLot]],
+    ca: CorporateAction,
+) -> dict[int, Decimal]:
+    """Units of each lot after a split or consolidation, by `id(lot)`.
+
+    A ratio like 1:3 rarely divides a lot evenly. The parts are cut to 12 decimals, and what that
+    leaves over goes to the last uneven lot of the account and then of the pool that its sales are
+    taken from. So 10 + 20 shares at 1:3 are exactly 10, and selling 10 leaves nothing behind. Lots
+    that divide evenly are never touched.
+    """
+    out: dict[int, Decimal] = {}
+    if ca.ratio_den <= ZERO or ca.ratio_num <= ZERO:
+        return out
+    with localcontext() as ctx:
+        ctx.prec = 60
+        for pool in pools:
+            old_total = new_total = ZERO
+            pool_rest: int | None = None
+            for aid in pool:
+                account_old = account_new = ZERO
+                uneven = last = None
+                for lot in lots_by_acc[aid]:
+                    if lot.acq_date >= ca.ex_date:
+                        continue
+                    exact = lot.remaining_units * ca.ratio_num / ca.ratio_den
+                    units = exact.quantize(_SPLIT_UNIT, rounding=ROUND_FLOOR)
+                    last = id(lot)
+                    if units == exact:
+                        units = exact
+                    else:
+                        uneven = last
+                    out[last] = units
+                    account_old += lot.remaining_units
+                    account_new += units
+                exact = account_old * ca.ratio_num / ca.ratio_den
+                rounded = _split_total(exact)
+                rest = uneven or last
+                if rest is not None and rounded != account_new:
+                    out[rest] += rounded - account_new
+                    account_new = rounded
+                if rest is not None and rounded != rounded.quantize(_WHOLE_UNIT):
+                    pool_rest = rest
+                old_total += account_old
+                new_total += account_new
+            if pool_rest is not None:
+                left = _split_total(old_total * ca.ratio_num / ca.ratio_den) - new_total
+                if out[pool_rest] + left > ZERO:
+                    out[pool_rest] += left
+    return out
+
+
 def _apply_corporate_action(
-    lots: deque[OpenLot], ca: CorporateAction, owner_pan: str | None, account_id: int
+    lots: deque[OpenLot],
+    ca: CorporateAction,
+    owner_pan: str | None,
+    account_id: int,
+    split_units: Mapping[int, Decimal],
 ) -> None:
     """Apply a split or demerger to existing open lots in place (a bonus: `_bonus_effect`).
 
@@ -2929,13 +3001,15 @@ def _apply_corporate_action(
         # split. Which of the two dates a sale counts from depends on gain or loss, and the
         # grandfathering test, so it is decided where the sale is classified, not here
         # (docs/tax-rules.md#corporate-actions-and-transfers, decision 1, #68).
-        if ca.ratio_den <= ZERO or ca.ratio_num <= ZERO:
-            return
-        factor = ca.ratio_num / ca.ratio_den
         for lot in lots:
-            if lot.acq_date < ca.ex_date:
-                lot.remaining_units *= factor
-                lot.original_units *= factor
+            units = split_units.get(id(lot))
+            if units is not None:
+                lot.original_units = (
+                    units
+                    if lot.original_units == lot.remaining_units
+                    else lot.original_units * ca.ratio_num / ca.ratio_den
+                )
+                lot.remaining_units = units
                 lot.unit_cost = (
                     lot.remaining_cost / lot.remaining_units
                     if lot.remaining_units > ZERO
@@ -6041,6 +6115,11 @@ def _replay_core(
             for aid in p_account_ids:
                 pool_by_account[aid] = (pooled, p_account_ids, has_dep)
             group_events_by_pool.append((pkey, p_account_ids, pooled, events_pool))
+        unit_pools = [
+            accounts
+            for _pkey, ids, pooled, _events in group_events_by_pool
+            for accounts in ([ids] if pooled else [[aid] for aid in ids])
+        ]
 
         # Same-day matching owns the speculative/intraday rule (issue #16). It is per account
         # and per pool, so #14 pan pooling does not net trades across accounts or brokers.
@@ -6571,6 +6650,7 @@ def _replay_core(
             _split_credit_units: dict[tuple[int, int], Decimal] = split_credit_units,
             _assigned: _BrokerAssignments = broker_assigned,
             _rounded_with: Mapping[int, Sequence[int]] = rounded_with,
+            _unit_pools: Sequence[Sequence[int]] = unit_pools,
         ) -> None:
             before = (
                 _linked_broker_units(ledger, _lots_by_acc, links)
@@ -6594,6 +6674,7 @@ def _replay_core(
                 closed_matches=closed_matches,
                 cutoff=cutoff,
                 rounded_with=_rounded_with,
+                pools=_unit_pools,
             )
             if before:
                 # A split or bonus changes the units that left a demat like all the others.
@@ -7573,6 +7654,7 @@ def _replay_core(
                 next_corporate_lot_id=next_corporate_lot_id,
                 closed_matches=closed_matches,
                 rounded_with=rounded_with,
+                pools=unit_pools,
             )
             ca_idx += 1
         _slices_for_closed_rows()

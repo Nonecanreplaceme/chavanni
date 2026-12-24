@@ -84,13 +84,13 @@ class World:
         self.acc_a = self.account(PAN_A, "A1")
         self.acc_b = self.account(PAN_B, "B1")
 
-    def account(self, pan: str, ext: str) -> int:
+    def account(self, pan: str, ext: str, institution: str = "Example Broking") -> int:
         with write_tx(self.conn):
             return int(
                 self.conn.execute(
                     "INSERT INTO accounts (kind, institution, external_id, owner_pan, created_at) "
-                    "VALUES ('demat', 'Example Broking', ?, ?, '2026-01-01')",
-                    (ext, pan),
+                    "VALUES ('demat', ?, ?, ?, '2026-01-01')",
+                    (institution, ext, pan),
                 ).lastrowid
             )
 
