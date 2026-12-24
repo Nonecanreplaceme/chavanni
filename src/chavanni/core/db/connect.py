@@ -21,6 +21,9 @@ _JOURNAL_RETRIES = 10
 _JOURNAL_RETRY_SECONDS = 0.05
 
 
+assert SCHEMA_VERSION != EARLY_SCHEMA_VERSION
+
+
 class SchemaVersionError(RuntimeError):
     """Raised when the database user_version does not match code expectations."""
 

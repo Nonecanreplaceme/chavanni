@@ -189,6 +189,10 @@ def primary_sqlite_code(exc: sqlite3.Error) -> int:
 
 
 _DISK_FULL = "The disk is full. Free some space, then try again."
+_DAMAGED = (
+    "The database is damaged. Restore a copy from the `backups` folder in your data folder: "
+    "`chavanni restore <file>`."
+)
 _SQLITE_PROBLEMS = {
     sqlite3.SQLITE_BUSY: "The database is busy: another Chavanni process is writing to it. Try again in a moment.",
     sqlite3.SQLITE_LOCKED: "The database is busy. Try again in a moment.",
@@ -196,8 +200,8 @@ _SQLITE_PROBLEMS = {
     sqlite3.SQLITE_READONLY: "Chavanni can't change the database. Check the permissions of the data folder.",
     sqlite3.SQLITE_CANTOPEN: "Chavanni can't open the database. Check the permissions of the data folder.",
     sqlite3.SQLITE_IOERR: "Chavanni can't read or write the database. Check the disk and its free space.",
-    sqlite3.SQLITE_CORRUPT: "The database is damaged. Restore a backup with `chavanni restore <file>`.",
-    sqlite3.SQLITE_NOTADB: "The database is damaged. Restore a backup with `chavanni restore <file>`.",
+    sqlite3.SQLITE_CORRUPT: _DAMAGED,
+    sqlite3.SQLITE_NOTADB: _DAMAGED,
 }
 
 

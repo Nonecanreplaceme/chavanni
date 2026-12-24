@@ -22,6 +22,7 @@ from chavanni.core.db.restore import (
 )
 from chavanni.core.jobs import backup_database
 from chavanni.core.seed_demo import seed_demo_data
+from tests.conftest import schema_after
 
 
 def _snapshot(db_path: Path) -> tuple[int, list[str]]:
@@ -195,13 +196,13 @@ def test_newer_schema_backup_is_refused(tmp_path: Path) -> None:
     cfg = _setup(tmp_path)
     backup = _take_backup(cfg, tmp_path)
     conn = sqlite3.connect(str(backup))
-    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+    conn.execute(f"PRAGMA user_version = {schema_after(SCHEMA_VERSION)}")
     conn.close()
     before = _snapshot(cfg.db_path)
 
     with pytest.raises(RestoreError, match="newer version of Chavanni") as excinfo:
         restore_database(cfg, backup)
-    assert f"schema version {SCHEMA_VERSION + 1}" in str(excinfo.value)
+    assert f"schema version {schema_after(SCHEMA_VERSION)}" in str(excinfo.value)
     assert _snapshot(cfg.db_path) == before
     assert _pre_restore_files(cfg) == []
 

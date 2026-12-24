@@ -201,6 +201,13 @@ def test_plugin_timeout_outside_its_range_is_refused(
     assert "at most 30" in capsys.readouterr().err
 
 
+def test_a_missing_plugin_settings_file_is_named(capsys: pytest.CaptureFixture[str]) -> None:
+    plugin = Path(__file__).resolve().parents[2] / "plugins" / "asset-drift"
+    assert "no file nowhere.json" in _error(
+        capsys, "ext", "test", str(plugin), "--settings", "nowhere.json"
+    )
+
+
 def test_help_hides_the_desktop_helper_and_version_is_shown(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

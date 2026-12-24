@@ -589,7 +589,7 @@ def _parse_manifest(zf: zipfile.ZipFile) -> tuple[int, str, str, int, int]:
     action_seq = _need_int(MANIFEST_FILE, 2, "user_actions_seq", row["user_actions_seq"])
     if commit_seq < 0 or action_seq < 0:
         raise IngestionError("The ledger archive manifest has a negative sequence number.")
-    return int(version_text), row["exported_at"], schema_text, commit_seq, action_seq
+    return int(version_text), row["exported_at"], str(schema_version), commit_seq, action_seq
 
 
 def parse_ledger_export(raw_bytes: bytes) -> ExportArchive:
