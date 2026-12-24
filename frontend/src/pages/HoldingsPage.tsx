@@ -4,6 +4,7 @@ import type { components } from "../api/schema";
 import { HoldingsEventsTab } from "../components/holdings/HoldingsEventsTab";
 import { HoldingsLotsTab } from "../components/holdings/HoldingsLotsTab";
 import { HoldingsPositionsTab, type PosFilter } from "../components/holdings/HoldingsPositionsTab";
+import { useAllEvents } from "../hooks/useAllEvents";
 import { useHoldingsEvents } from "../hooks/useHoldingsEvents";
 import { ShortfallNotice } from "../components/common/ShortfallNotice";
 import type { EventEditPayload } from "../lib/eventEdit";
@@ -43,7 +44,7 @@ export interface HoldingsPageProps {
 export const HoldingsPage: React.FC<HoldingsPageProps> = ({
   holdings,
   lots,
-  events,
+  events: newestEvents,
   unmatchedSales,
   selectedPan,
   selectedInstrumentId = null,
@@ -68,6 +69,18 @@ export const HoldingsPage: React.FC<HoldingsPageProps> = ({
   const [subTab, setSubTab] = useState<"positions" | "lots" | "events">("positions");
   // Kept here so the chosen filter is still set after a visit to another tab.
   const [posFilter, setPosFilter] = useState<PosFilter>("all");
+  const eventTotal = Math.max(summary?.ledger_event_count ?? 0, newestEvents.length);
+  const {
+    events,
+    error: eventsError,
+    retry: retryEvents,
+  } = useAllEvents({
+    events: newestEvents,
+    total: eventTotal,
+    wanted: subTab === "events",
+    panId: selectedPan ?? "",
+    bucket,
+  });
   const ev = useHoldingsEvents({
     events,
     subTab,
@@ -88,6 +101,12 @@ export const HoldingsPage: React.FC<HoldingsPageProps> = ({
     setConfirmBulkDelete,
   } = ev;
 
+  // Most people have no NPS, so the block comes first only for those who do.
+  const npsFirst = bucket === "nps" || holdings.some((h) => h.kind === "nps");
+  const npsPanel = (bucket === "all" || bucket === "nps") && (
+    <NpsPanel privacy={privacy} selectedPan={selectedPan} onChanged={onDataChanged} />
+  );
+
   return (
     <div className="space-y-4">
       <h1 className="sr-only">Holdings</h1>
@@ -99,7 +118,7 @@ export const HoldingsPage: React.FC<HoldingsPageProps> = ({
           items={[
             { value: "positions", label: `Positions (${holdings.length})` },
             { value: "lots", label: `Open lots (${lots.length})` },
-            { value: "events", label: `Ledger events (${events.length})` },
+            { value: "events", label: `Ledger events (${eventTotal})` },
           ]}
         />
 
@@ -140,9 +159,7 @@ export const HoldingsPage: React.FC<HoldingsPageProps> = ({
           <Callout tone="success">{notice}</Callout>
         </div>
       )}
-      {(bucket === "all" || bucket === "nps") && (
-        <NpsPanel privacy={privacy} selectedPan={selectedPan} onChanged={onDataChanged} />
-      )}
+      {npsFirst && npsPanel}
 
       {actionMsg && (
         <div role="status">
@@ -203,6 +220,7 @@ export const HoldingsPage: React.FC<HoldingsPageProps> = ({
           ownerByAccount={ownerByAccount}
         />
       )}
+      {!npsFirst && subTab === "positions" && npsPanel}
 
       {subTab === "lots" && (
         <HoldingsLotsTab lots={lots} privacy={privacy} onSelectInstrument={onSelectInstrument} />
@@ -211,6 +229,10 @@ export const HoldingsPage: React.FC<HoldingsPageProps> = ({
       {subTab === "events" && (
         <HoldingsEventsTab
           ev={ev}
+          loaded={events.length}
+          total={eventTotal}
+          loadError={eventsError}
+          onRetryLoad={retryEvents}
           onEditEvent={onEditEvent}
           onSelectInstrument={onSelectInstrument}
           onBulkDeleteEvents={onBulkDeleteEvents}

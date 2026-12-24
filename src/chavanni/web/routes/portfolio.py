@@ -71,6 +71,8 @@ from chavanni.core.ledger.isin_history import (
 )
 from chavanni.core.ledger.models import (
     ZERO,
+    Ledger,
+    LedgerEvent,
     effective_instrument_kind,
 )
 from chavanni.core.ledger.mutations import (
@@ -676,6 +678,7 @@ def get_holdings_summary(
         parts = reasons_except(hq.values(), {UNITS_MISMATCH}) + mismatches
         pid = _pan_id_for(ledger, pan)
         return HoldingsSummaryResponse(
+            ledger_event_count=len(_events_in_scope(ledger, pan, bucket)),
             invested_quality=_quality_dto(
                 figure_quality(
                     "invested",
@@ -1220,13 +1223,23 @@ def get_lots(
     return ledger_cache.derived(ledger, key, build, key_check=key_check)
 
 
+def _events_in_scope(ledger: Ledger, pan: str | None, bucket: str) -> list[LedgerEvent]:
+    """The rows of the Ledger events list, oldest first."""
+    return [
+        ev
+        for ev in ledger.listed_events
+        if (not pan or ledger.accounts[ev.account_id].owner_pan == pan)
+        and ledger.instruments[ev.instrument_id].matches_bucket(bucket)
+    ]
+
+
 @router.get("/api/events", response_model=list[RecentEventDto], tags=["portfolio"])
 def get_events(
     request: Request,
     conn: DbDep,
     pan_id: str | None = Query(default=None),
     bucket: str = Query(default="all"),
-    limit: int = Query(default=1000, ge=1, le=5000),
+    limit: int = Query(default=1000, ge=1, le=1_000_000),
 ) -> list[RecentEventDto]:
     cfg = get_config(request)
     ledger_cache = get_ledger_cache(request)
@@ -1237,14 +1250,10 @@ def get_events(
 
     def build() -> list[RecentEventDto]:
         out: list[RecentEventDto] = []
-        for ev in reversed(ledger.listed_events):
+        for ev in reversed(_events_in_scope(ledger, pan, bucket)):
             ev = ledger.settlement_remainders.get(ev.id, ev)
             acc = ledger.accounts[ev.account_id]
             inst = ledger.instruments[ev.instrument_id]
-            if pan and acc.owner_pan != pan:
-                continue
-            if not inst.matches_bucket(bucket):
-                continue
             out.append(
                 RecentEventDto(
                     id=ev.id,

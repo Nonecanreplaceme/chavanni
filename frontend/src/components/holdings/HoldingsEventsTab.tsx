@@ -6,14 +6,18 @@ import { LedgerTable } from "../common/LedgerTable";
 import { HoldingsEventEditForm } from "./HoldingsEventEditForm";
 import type { HoldingsEventsState } from "../../hooks/useHoldingsEvents";
 import type { EventEditPayload } from "../../lib/eventEdit";
-import { Button, SegmentedControl } from "../ui";
+import { Button, Callout, SegmentedControl, Spinner } from "../ui";
 
 export const HoldingsEventsTab: React.FC<{
   ev: HoldingsEventsState;
+  loaded: number;
+  total: number;
+  loadError: string | null;
+  onRetryLoad: () => void;
   onEditEvent: (eventId: number, payload: EventEditPayload) => Promise<void>;
   onSelectInstrument: (id: number | null) => void;
   onBulkDeleteEvents: (eventIds: number[], confirmShortfall?: boolean) => Promise<void>;
-}> = ({ ev, onEditEvent, onSelectInstrument, onBulkDeleteEvents }) => {
+}> = ({ ev, loaded, total, loadError, onRetryLoad, onEditEvent, onSelectInstrument, onBulkDeleteEvents }) => {
   const {
     evFilter,
     setEvFilter,
@@ -50,6 +54,26 @@ export const HoldingsEventsTab: React.FC<{
   return (
     <div className="space-y-3">
       <HoldingsEventEditForm ev={ev} onEditEvent={onEditEvent} />
+      {loaded < total &&
+        (loadError ? (
+          <Callout
+            tone="error"
+            title={`Only the newest ${loaded.toLocaleString("en-IN")} of ${total.toLocaleString("en-IN")} transactions are shown`}
+            action={
+              <Button size="sm" onClick={onRetryLoad}>
+                Try again
+              </Button>
+            }
+          >
+            {loadError}
+          </Callout>
+        ) : (
+          <p role="status" className="text-sm text-ink-muted flex items-center gap-2">
+            <Spinner className="size-3 text-accent" />
+            Newest {loaded.toLocaleString("en-IN")} of {total.toLocaleString("en-IN")}{" "}
+            transactions. Loading the rest…
+          </p>
+        ))}
           <LedgerTable
             data={filteredEvents}
             columns={eventColumns}
@@ -59,6 +83,7 @@ export const HoldingsEventsTab: React.FC<{
                 : "No transactions match this filter."
             }
             getRowId={(r) => r.id}
+            rowsAtOnce={500}
             numericColumnIds={["quantity", "price", "amount"]}
             onRowClick={(e) => onSelectInstrument(e.instrument_id)}
             isRowExpanded={(r) => confirmDeleteEvId === r.id}
@@ -143,7 +168,7 @@ export const HoldingsEventsTab: React.FC<{
                       setSelectedEventIds(new Set(filtered.map((r) => r.id)));
                     }}
                   >
-                    Select visible ({filtered.length})
+                    Select all ({filtered.length})
                   </Button>
                 )}
                 {selectedEventIds.size > 0 && (

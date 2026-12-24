@@ -5893,6 +5893,11 @@ export interface components {
             invested_quality: components["schemas"]["QualityDto"];
             market_value_quality: components["schemas"]["QualityDto"];
             gain_quality: components["schemas"]["QualityDto"];
+            /**
+             * Ledger Event Count
+             * @description All ledger events in this scope; `/api/events` gives the newest `limit`.
+             */
+            ledger_event_count: number;
         };
         /** IgnoredInstrumentDto */
         IgnoredInstrumentDto: {

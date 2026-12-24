@@ -7,6 +7,26 @@ export function setApiDataMode(mode: string): void {
   currentDataMode = mode === "sample" ? "sample" : "real";
 }
 
+let onSignedOut: (() => void) | null = null;
+
+/** Called when the server says that this browser isn't signed in. */
+export function setSignedOutHandler(handler: (() => void) | null): void {
+  onSignedOut = handler;
+}
+
+const SIGNED_OUT_MESSAGE = "You were signed out. Sign in, then try again.";
+
+/** `fetch` for the app's own API, for callers that read the answer themselves. */
+export async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(url, init);
+  if (res.status !== 401 || !url.startsWith("/api/") || url.startsWith("/api/auth/")) return res;
+  onSignedOut?.();
+  return new Response(JSON.stringify({ detail: SIGNED_OUT_MESSAGE }), {
+    status: 401,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
 /** Headers for raw fetches that write data, so a stale tab is refused after a switch. */
 export function dataModeHeaders(): Record<string, string> {
   return { "X-Chavanni-Data-Mode": currentDataMode };
@@ -72,7 +92,7 @@ async function apiResponse(url: string, init?: RequestInit): Promise<Response> {
   }
   let res: Response;
   try {
-    res = await fetch(url, { ...init, headers });
+    res = await apiFetch(url, { ...init, headers });
   } catch (err) {
     if ((err as { name?: string } | null)?.name === "AbortError") throw err;
     const method = (init?.method || "GET").toUpperCase();

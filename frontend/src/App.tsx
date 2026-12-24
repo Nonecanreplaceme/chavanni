@@ -6,7 +6,8 @@ import { QualityUiContext } from "./components/common/QualityBadge";
 import type { EventEditPayload } from "./lib/eventEdit";
 import type { ManualPrefill } from "./components/holdings/ManualEventPanel";
 import { AppShell, type NavBadge, type NavTab } from "./components/shell/AppShell";
-import { leavePanel, RightPanel } from "./components/shell/RightPanel";
+import { leavePanel, panelHasTypedText, RightPanel } from "./components/shell/RightPanel";
+import { SessionEnded } from "./components/shell/SessionEnded";
 import { Button, Callout, Card, Spinner, TooltipProvider } from "./components/ui";
 import { hasOpenFocusTrap } from "./hooks/useFocusTrap";
 import { useAuthStatus } from "./hooks/useAuthStatus";
@@ -20,49 +21,63 @@ import { signInCode, signInWithCode } from "./lib/signInLink";
 import { buildSameOriginUrl } from "./lib/url";
 import { currentFyIst } from "./lib/istDate";
 import { takesTyping } from "./lib/keyboard";
-import { apiJson, setApiDataMode } from "./lib/api";
+import { apiJson, setApiDataMode, setSignedOutHandler } from "./lib/api";
 
-// Each page and the holding panels load only when they are first needed. ECharts loads separately
-// when a chart actually renders (see charts/echartsLoader.ts).
-const AuthScreen = React.lazy(() =>
+// Each page and the holding panels load only when they are first needed, or when the first page is
+// ready: a page not opened before then still opens while the server is down. ECharts loads
+// separately when a chart actually renders (see charts/echartsLoader.ts).
+const pageFiles: Array<() => Promise<unknown>> = [];
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the same bound as React.lazy
+function lazyPage<T extends React.ComponentType<any>>(load: () => Promise<{ default: T }>) {
+  pageFiles.push(load);
+  return React.lazy(load);
+}
+
+async function loadPageFiles() {
+  for (const load of pageFiles) await load().catch(() => undefined);
+}
+
+const AuthScreen = lazyPage(() =>
   import("./pages/AuthScreen").then((m) => ({ default: m.AuthScreen }))
 );
-const DataHealthPage = React.lazy(() =>
+const DataHealthPage = lazyPage(() =>
   import("./pages/DataHealthPage").then((m) => ({ default: m.DataHealthPage }))
 );
-const HoldingsPage = React.lazy(() =>
+const HoldingsPage = lazyPage(() =>
   import("./pages/HoldingsPage").then((m) => ({ default: m.HoldingsPage }))
 );
-const InboxPage = React.lazy(() =>
+const InboxPage = lazyPage(() =>
   import("./pages/InboxPage").then((m) => ({ default: m.InboxPage }))
 );
-const OverlapRiskPage = React.lazy(() =>
+const OverlapRiskPage = lazyPage(() =>
   import("./pages/OverlapRiskPage").then((m) => ({ default: m.OverlapRiskPage }))
 );
-const OverviewPage = React.lazy(() =>
+const OverviewPage = lazyPage(() =>
   import("./pages/OverviewPage").then((m) => ({ default: m.OverviewPage }))
 );
-const ReconcilePage = React.lazy(() =>
+const ReconcilePage = lazyPage(() =>
   import("./pages/ReconcilePage").then((m) => ({ default: m.ReconcilePage }))
 );
-const SettingsPage = React.lazy(() =>
+const SettingsPage = lazyPage(() =>
   import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage }))
 );
-const TaxPage = React.lazy(() =>
+const TaxPage = lazyPage(() =>
   import("./pages/TaxPage").then((m) => ({ default: m.TaxPage }))
 );
-const HoldingDetailPanel = React.lazy(() =>
+const HoldingDetailPanel = lazyPage(() =>
   import("./components/holdings/HoldingDetailPanel").then((m) => ({
     default: m.HoldingDetailPanel,
   }))
 );
-const ManualEventPanel = React.lazy(() =>
+const ManualEventPanel = lazyPage(() =>
   import("./components/holdings/ManualEventPanel").then((m) => ({
     default: m.ManualEventPanel,
   }))
 );
 
 type PreferencesUpdateResponse = components["schemas"]["PreferencesUpdateResponse"];
+type AuthStatusResponse = components["schemas"]["AuthStatusResponse"];
 type RestoreResponse = components["schemas"]["RestoreResponse"];
 
 type ReverseImportDto = components["schemas"]["ReverseImportDto"];
@@ -346,7 +361,7 @@ const AppRoot: React.FC = () => {
   const [restoreBanner, setRestoreBanner] = useState<RestoreResponse | null>(null);
   const setBannerError = useCallback((message: string | null) => setBannerErrorState(message), []);
   const { key: themeKey } = useTheme();
-  const { auth, authError, signInError, loadAuth } = useAuthStatus(
+  const { auth, setAuth, authError, signInError, loadAuth } = useAuthStatus(
     setBannerError,
     INITIAL_URL_STATE.signIn
   );
@@ -408,6 +423,65 @@ const AppRoot: React.FC = () => {
     setSelectedFy,
     setBannerError,
   });
+  // The session can end while the app is open: signed out from another browser, or expired. `auth`
+  // stays as it was, so the pages and drafts stay; this is what the sign-in screen works with.
+  const [sessionEnded, setSessionEnded] = useState<{
+    status: AuthStatusResponse;
+    linkError: string | null;
+  } | null>(null);
+  const sessionEndedRef = useRef(false);
+  sessionEndedRef.current = sessionEnded !== null;
+  const focusBeforeEndRef = useRef<HTMLElement | null>(null);
+  const checkSession = useCallback(
+    async (linkError: string | null = null) => {
+      let status: AuthStatusResponse;
+      try {
+        status = await apiJson<AuthStatusResponse>("/api/auth/status");
+      } catch {
+        return; // The server is away; the next request asks again.
+      }
+      if (!status.authenticated || status.scope !== "full") {
+        if (!sessionEndedRef.current) {
+          const focused = document.activeElement;
+          focusBeforeEndRef.current = focused instanceof HTMLElement ? focused : null;
+        }
+        setPaletteOpen(false);
+        setShortcutsOpen(false);
+        setSessionEnded({ status, linkError });
+        return;
+      }
+      if (!sessionEndedRef.current) return;
+      if ((status.data_mode === "sample" ? "sample" : "real") !== dataMode) {
+        reloadApp();
+        return;
+      }
+      setSessionEnded(null);
+      setAuth(status);
+      void refreshData();
+    },
+    [dataMode, refreshData, setAuth]
+  );
+  const checkSessionRef = useRef(checkSession);
+  checkSessionRef.current = checkSession;
+  const signedIn = Boolean(auth?.authenticated && auth.scope === "full");
+  useEffect(() => {
+    if (!signedIn) return;
+    setSignedOutHandler(() => void checkSessionRef.current());
+    return () => setSignedOutHandler(null);
+  }, [signedIn]);
+  useEffect(() => {
+    if (sessionEnded) return;
+    focusBeforeEndRef.current?.focus({ preventScroll: true });
+    focusBeforeEndRef.current = null;
+  }, [sessionEnded]);
+
+  const firstPageReady = signedIn && loadedTabs[tab];
+  useEffect(() => {
+    if (!firstPageReady) return;
+    const timer = window.setTimeout(() => void loadPageFiles(), 1000);
+    return () => window.clearTimeout(timer);
+  }, [firstPageReady]);
+
   const noteLedgerVersionRef = useRef(noteLedgerVersion);
   noteLedgerVersionRef.current = noteLedgerVersion;
   const notePluginsVersionRef = useRef(notePluginsVersion);
@@ -475,6 +549,8 @@ const AppRoot: React.FC = () => {
           alerts_version?: string;
           plugins_version?: string;
         }>("/api/data-mode");
+        // Signed in again from another tab.
+        if (!stopped && sessionEndedRef.current) void checkSessionRef.current();
         if (!stopped && res.data_mode !== dataMode) {
           reloadApp();
           return;
@@ -535,6 +611,11 @@ const AppRoot: React.FC = () => {
   );
   const gChordRef = useRef<number>(0);
 
+  // The page and address this effect last wrote. Choosing another page adds to the browser's
+  // history, so Back returns to the page before. An address from somewhere else, such as Back
+  // itself or a link, is only corrected.
+  const syncedRef = useRef<{ tab: NavTab; url: string } | null>(null);
+
   // Sync URL hash for deep-linking right panel & screen
   useEffect(() => {
     const base = `#${tab}`;
@@ -565,22 +646,41 @@ const AppRoot: React.FC = () => {
     const searchText = cleanSearch.toString() ? `?${cleanSearch.toString()}` : "";
     const nextUrl = buildSameOriginUrl(window.location.pathname, searchText, nextHash);
     const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const synced = syncedRef.current;
     if (current !== nextUrl) {
       try {
-        window.history.replaceState(null, "", nextUrl);
+        if (synced && synced.tab !== tab && synced.url === current) {
+          window.history.pushState(null, "", nextUrl);
+        } else {
+          window.history.replaceState(null, "", nextUrl);
+        }
       } catch {
         // Keep the current URL rather than crashing the app.
       }
     }
+    syncedRef.current = { tab, url: nextUrl };
   }, [tab, selectedInstrumentId, inboxSubTab, inboxJob, settingsSubTabRequest]);
 
   // Clean pasted fragments and apply any opaque scope they carry.
   const [hashPanTick, setHashPanTick] = useState(0);
   useEffect(() => {
     const onHashChange = () => {
-      if (signInCode(window.location.hash)) {
+      const code = signInCode(window.location.hash);
+      if (code && !sessionEndedRef.current) {
         // A sign-in link opened in this tab changes only the hash, so start again with it.
         window.location.reload();
+        return;
+      }
+      const synced = syncedRef.current;
+      if (sessionEndedRef.current) {
+        // The pages wait behind the sign-in screen and must not change.
+        if (synced) window.history.replaceState(null, "", synced.url);
+        if (code) void signInWithCode(code).then((error) => checkSessionRef.current(error));
+        return;
+      }
+      if (synced && panelHasTypedText()) {
+        window.history.pushState(null, "", synced.url);
+        leavePanel(() => window.history.back());
         return;
       }
       const { panRef, hash } = splitPanFromHash(window.location.hash);
@@ -597,9 +697,14 @@ const AppRoot: React.FC = () => {
       if (panRef) {
         pendingPanRefFromUrl.current = panRef;
       }
-      const inst = hash.match(/[?&]instrument=(\d+)/);
-      if (inst) setSelectedInstrumentId(Number(inst[1]));
       const nextTab = hash.replace("#", "").split("?")[0] as NavTab;
+      const inst = nextTab === "settings" ? null : hash.match(/[?&]instrument=(\d+)/);
+      setSelectedInstrumentId(inst ? Number(inst[1]) : null);
+      setManualPanelOpen(false);
+      setManualPrefill(null);
+      setPendingEditEventId(null);
+      setPendingFmvOpen(false);
+      setBonusCreditOpen(null);
       const hashQuery = hash.includes("?") ? new URLSearchParams(hash.split("?")[1]) : null;
       if (nextTab === "inbox") {
         const hashJob = hashQuery?.get("job") ?? null;
@@ -1149,8 +1254,30 @@ const AppRoot: React.FC = () => {
   const pagePan = tabDataStaleForChoice ? loadedScopePan : selectedPan;
   const pageBucket = tabDataStaleForChoice ? loadedScopeBucket : selectedBucket;
 
+  const signInAgain = sessionEnded && (
+    <PageLoadErrorBoundary resetKey="auth">
+      <React.Suspense fallback={null}>
+        <AuthScreen
+          key={sessionEnded.linkError ?? ""}
+          hasPasskeys={sessionEnded.status.has_passkeys}
+          rpId={sessionEnded.status.rp_id ?? ""}
+          webauthnError={sessionEnded.status.webauthn_error ?? null}
+          signInError={sessionEnded.linkError}
+          sessionEnded
+          scope={sessionEnded.status.scope}
+          dataMode={dataMode}
+          launchMode={sessionEnded.status.launch_mode ?? "web"}
+          isDesktopApp={Boolean(sessionEnded.status.is_desktop_app)}
+          hasLegacyPasskeys={Boolean(sessionEnded.status.has_legacy_passkeys)}
+          onAuthenticated={() => void checkSession()}
+        />
+      </React.Suspense>
+    </PageLoadErrorBoundary>
+  );
+
   return (
     <QualityUiContext.Provider value={qualityUi}>
+    <SessionEnded signIn={signInAgain || null}>
     <AppShell
       activeTab={tab}
       onSelectTab={(t) =>
@@ -1201,7 +1328,7 @@ const AppRoot: React.FC = () => {
       }}
       loading={tabLoading}
       dataMode={dataMode}
-      onLeaveSample={handleLeaveSample}
+      onLeaveSample={() => leavePanel(() => void handleLeaveSample())}
       rightPanel={tabDataStaleForChoice ? undefined : activeRightPanel}
     >
       {bannerError && (
@@ -1771,6 +1898,7 @@ const AppRoot: React.FC = () => {
         </React.Suspense>
       </PageLoadErrorBoundary>
     </AppShell>
+    </SessionEnded>
     <CommandPalette
       open={paletteOpen}
       onClose={() => setPaletteOpen(false)}

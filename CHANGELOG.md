@@ -57,6 +57,9 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - Restoring an encrypted backup on a second computer no longer makes both replace each other's copies in the second backup folder. After moving to a new computer, press **Use this folder for this installation** once in **Settings → Sync & Backups**.
 - `chavanni backup-encrypted --overwrite` replaces only an earlier encrypted backup, never the database or another file.
 - Partial copies left by a backup, upgrade or restore that was stopped are deleted.
+- **Holdings:** **Ledger events** lists every transaction instead of the newest 1,000, and its filter searches all of them. On a laptop screen the names, **P&L** and **XIRR** fit without scrolling, and closing the sample-data bar no longer moves the page.
+- When your session ends, the page and what you typed are still there after you sign in again. The browser's Back button closes a panel or returns to the page you came from.
+- When Chavanni has stopped, pages say that it can't be reached instead of asking you to update.
 - Buttons, tabs and switches show the hand cursor in every theme, by [Karan Sharma](https://github.com/mr-karan) (#295).
 
 ## [0.5.0] - 2026-12-24

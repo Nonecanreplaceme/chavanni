@@ -29,6 +29,8 @@ export interface AuthScreenProps {
   webauthnError?: string | null;
   /** Why a sign-in link didn't work. */
   signInError?: string | null;
+  /** The person was signed in on this page, and their work waits behind this screen. */
+  sessionEnded?: boolean;
 }
 
 async function readErrorDetail(res: Response, fallback: string): Promise<string> {
@@ -72,6 +74,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onAuthenticated,
   webauthnError = null,
   signInError = null,
+  sessionEnded = false,
 }) => {
   const [mode, setMode] = useState<"passkey" | "recovery" | "bootstrap">(
     scope === "passkey_recovery_only" || !hasPasskeys ? "bootstrap" : "passkey"
@@ -362,7 +365,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         <ThemeMenu variant="secondary" className="self-end sm:absolute sm:top-5 sm:right-5" />
 
         <Card className="w-full max-w-md p-6 sm:p-8 space-y-5">
-          {dataMode === "sample" && (
+          {sessionEnded && (
+            <div role="status">
+              <Callout tone="info">
+                <strong>You were signed out.</strong> Sign in to carry on where you were. What you
+                typed is still there.
+              </Callout>
+            </div>
+          )}
+          {dataMode === "sample" && !sessionEnded && (
             <div role="status">
               <Callout tone="info">
                 <strong>Sample data is active.</strong> Sign in to explore the made-up sample

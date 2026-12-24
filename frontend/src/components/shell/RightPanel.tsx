@@ -3,7 +3,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { Button, IconButton } from "../ui";
 
-const NON_MODAL_QUERY = "(min-width: 1500px)";
+// The width from which the classes below dock the panel (`min-[1440px]:`).
+const NON_MODAL_QUERY = "(min-width: 1440px)";
 
 function useNonModalWidth(): boolean {
   const [matches, setMatches] = useState(() => {
@@ -24,12 +25,20 @@ function useNonModalWidth(): boolean {
 const TYPED_FIELDS =
   'form textarea, form input:not([type="search"]):not([type="checkbox"]):not([type="radio"])';
 
-let askBeforeLeaving: ((leave: () => void) => void) | null = null;
+let askBeforeLeaving: {
+  wouldAsk: () => boolean;
+  ask: (leave: () => void) => void;
+} | null = null;
 
 /** Do something that closes the open panel, after asking if text typed in it would be lost. */
 export function leavePanel(leave: () => void): void {
-  if (askBeforeLeaving) askBeforeLeaving(leave);
+  if (askBeforeLeaving) askBeforeLeaving.ask(leave);
   else leave();
+}
+
+/** Whether `leavePanel` would ask first. */
+export function panelHasTypedText(): boolean {
+  return askBeforeLeaving?.wouldAsk() ?? false;
 }
 
 export interface RightPanelProps {
@@ -57,11 +66,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const lastField = useRef<HTMLElement | null>(null);
   const [leaving, setLeaving] = useState<{ leave: () => void } | null>(null);
 
-  const askThen = (leave: () => void) => {
-    const typed = [...startValues.current].some(
+  const hasTyped = () =>
+    [...startValues.current].some(
       ([field, start]) => field.isConnected && field.value !== start
     );
-    if (typed) setLeaving({ leave });
+  const askThen = (leave: () => void) => {
+    if (hasTyped()) setLeaving({ leave });
     else leave();
   };
   const keepEditing = () => {
@@ -76,7 +86,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   askThenRef.current = askThen;
   useEffect(() => {
     if (!open) return;
-    const ask = (leave: () => void) => askThenRef.current(leave);
+    const ask = { wouldAsk: hasTyped, ask: (leave: () => void) => askThenRef.current(leave) };
     askBeforeLeaving = ask;
     return () => {
       if (askBeforeLeaving === ask) askBeforeLeaving = null;
@@ -109,7 +119,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           lastField.current = input;
           if (!startValues.current.has(input)) startValues.current.set(input, input.value);
         }}
-        className="cv-panel-slide fixed top-header bottom-0 right-0 z-(--z-panel) w-full sm:w-[448px] min-[1440px]:sticky min-[1440px]:top-header min-[1440px]:h-[calc(100vh-var(--spacing-header))] min-[1440px]:z-auto min-[1440px]:shrink-0 bg-surface-raised border-l border-rule-strong shadow-raised flex flex-col outline-none"
+        className="cv-panel-slide fixed top-header bottom-0 right-0 z-(--z-panel) w-full sm:w-[448px] min-[1440px]:sticky min-[1440px]:top-[var(--cv-top-bar,53px)] min-[1440px]:h-[calc(100vh-var(--cv-top-bar,53px))] min-[1440px]:z-auto min-[1440px]:shrink-0 bg-surface-raised border-l border-rule-strong shadow-raised flex flex-col outline-none"
       >
         <div className="flex items-start justify-between gap-3 px-4 py-3.5 border-b border-rule bg-surface/50 shrink-0">
           <div className="min-w-0">

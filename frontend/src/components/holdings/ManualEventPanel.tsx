@@ -1,7 +1,7 @@
 import { Search } from "../ui/icons";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { components } from "../../api/schema";
-import { ApiError, type Shortfall } from "../../lib/api";
+import { ApiError, apiFetch, type Shortfall } from "../../lib/api";
 import { todayIst } from "../../lib/istDate";
 import { makeSaveKey } from "../../lib/saveKey";
 import { ShortfallNotice } from "../common/ShortfallNotice";
@@ -161,7 +161,7 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(
+        const res = await apiFetch(
           `/api/instruments/search?q=${encodeURIComponent(q)}&kind=${encodeURIComponent(mForm.kind)}`
         );
         if (res.ok && !cancelled) {

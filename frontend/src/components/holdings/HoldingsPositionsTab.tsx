@@ -80,9 +80,9 @@ export const HoldingsPositionsTab: React.FC<{
           const h = row.original;
           const unmatchedSales = h.unmatched_sales ?? [];
           return (
-            <div className="min-w-[165px]">
+            <div className="min-w-[165px] max-w-[190px] sm:max-w-[280px]">
               <div className="font-semibold text-ink flex flex-wrap items-center gap-x-1.5">
-                <span className="truncate max-w-[215px]">{h.name}</span>
+                <span>{h.name}</span>
                 {h.nps_details?.locked && (
                   <Badge className="shrink-0">Locked</Badge>
                 )}
