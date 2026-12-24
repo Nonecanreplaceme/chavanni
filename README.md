@@ -44,7 +44,7 @@ Pick the file for your computer from the [latest release](https://github.com/sha
 ```bash
 git clone https://github.com/shantanugoel/chavanni.git
 cd chavanni
-git checkout "$(git describe --tags --abbrev=0)"
+git checkout "$(git describe --tags --abbrev=0 --exclude '*-*')"
 uv sync --python 3.12
 pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend build
 uv run chavanni start

@@ -45,7 +45,7 @@ Open **Chavanni** from your applications menu. It opens your browser already sig
 ```bash
 git clone https://github.com/shantanugoel/chavanni.git
 cd chavanni
-git checkout "$(git describe --tags --abbrev=0)"
+git checkout "$(git describe --tags --abbrev=0 --exclude '*-*')"
 uv sync --python 3.12
 pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend build

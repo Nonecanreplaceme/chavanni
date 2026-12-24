@@ -19,41 +19,54 @@
 
 ## Update Docker
 
-Open a terminal in the folder that has `docker-compose.yml`, then run:
+1. **First time only:** in the folder that has `docker-compose.yml`, open the `.env` file. Make sure it has this line, without a `#` in front:
 
-```bash
-docker compose pull
-docker compose up -d
-```
+   ```bash
+   CHAVANNI_IMAGE=ghcr.io/shantanugoel/chavanni:latest
+   ```
 
-**First time only:** open the `.env` file in that folder and make sure it has this line, without a `#` in front:
+   Without it, the next step keeps the version you have.
+2. **Open a terminal in that folder** and run:
 
-```bash
-CHAVANNI_IMAGE=ghcr.io/shantanugoel/chavanni:latest
-```
+   ```bash
+   docker compose pull
+   docker compose up -d
+   ```
 
-If you build the image yourself, run `git pull --ff-only` and `docker compose up -d --build` instead.
+If you'd rather build the image yourself, leave that line out, and run `git pull --ff-only` and `docker compose up -d --build` instead.
 
 ## Update a source install
 
-Stop Chavanni with Ctrl+C. Then, in the `chavanni` folder, run:
+1. **Stop Chavanni** with Ctrl+C.
+2. **In the `chavanni` folder, run `git status`.** The first line says what you have:
+   - **`On branch main`** (most people). Run:
 
-```bash
-git fetch
-git checkout "$(git describe --tags --abbrev=0 origin/main)"
-uv sync --python 3.12
-pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend build
-uv run chavanni start
-```
+     ```bash
+     git pull --ff-only
+     ```
 
-- **If you use systemd,** stop and start it with `systemctl --user stop chavanni-web chavanni-scheduler` and `systemctl --user start chavanni-web chavanni-scheduler`.
-- **If you run the `main` branch,** replace the first two lines with `git checkout main && git pull --ff-only`. Don't move to a release until a newer one comes out: the current one may not open your data, even if it shows the same version number.
+   - **`HEAD detached at v…`** (a release). Run:
+
+     ```bash
+     git fetch
+     git checkout "$(git describe --tags --abbrev=0 --exclude '*-*' origin/main)"
+     ```
+
+3. **Build and start it:**
+
+   ```bash
+   uv sync --python 3.12
+   pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend build
+   uv run chavanni start
+   ```
+
+**If you use systemd,** stop it with `systemctl --user stop chavanni-web chavanni-scheduler` instead of Ctrl+C. Instead of the last line, run `systemctl --user start chavanni-web chavanni-scheduler`.
 
 ## Switch to another way of installing
 
-For example, from Docker to the Mac app. You don't need to export anything: the new install finds your data by itself.
+For example, from Docker to the Mac app. On the same computer, the new install finds your data by itself. To move to another computer, use an [encrypted full backup](operations.md#encrypted-full-backup-and-recovery).
 
-1. **Update the old install first.** An older Chavanni can't open data from a newer one.
+1. **Check that you can switch now.** The latest release opens data from any older version. But if you have a source install and `git status` says `On branch main`, wait for the next release: the current one may not open your data, even if it shows the same version number.
 2. **Stop and remove the old install.** Never run two at once.
 
    | You have | Do this |
@@ -65,7 +78,7 @@ For example, from Docker to the Mac app. You don't need to export anything: the 
    | Source | Press Ctrl+C |
    | Source with systemd | Run `systemctl --user disable --now chavanni-web chavanni-scheduler` |
 
-3. **Install the new one** by following [Getting started](getting-started.md).
+3. **Install the latest release** by following [Getting started](getting-started.md).
 
 ### After you switch
 
@@ -77,13 +90,18 @@ For example, from Docker to the Mac app. You don't need to export anything: the 
 
 ### If you chose your own data folders
 
-The app looks for your data in two folders: `~/.local/share/chavanni` and `~/.config/chavanni`. If you told Docker or a source install to use others, stop Chavanni and move both folders there before you open the app. The second one holds the key to your saved passwords, so don't leave it behind.
+The app looks for your data in two folders: `~/.local/share/chavanni` and `~/.config/chavanni`. If you told Docker or a source install to use others, stop Chavanni before you open the app, then:
 
-If a folder with that name is already there, rename it first. Don't mix the two.
+1. If either of those folders is already there, rename it. Don't mix old and new files.
+2. Move your data folder so that it becomes `~/.local/share/chavanni`.
+3. Move your config folder so that it becomes `~/.config/chavanni`. It holds the key to your saved passwords, so don't leave it behind.
 
 ## Go back to an older version
 
-An older version can't open your data after an update has changed it. [Restore the backup](operations.md#restoring-a-local-backup) that Chavanni made before the update.
+An older version can't open your data after an update has changed it. You need the backup from before the update, and **you lose anything you added since**.
+
+- **Docker or source:** install the older version, then [restore with the command line](operations.md#restoring-a-local-backup). The backup is the newest file in `backups/pre-migration/` in your data folder.
+- **Mac or Linux app:** the app can't do this yet. [Open an issue](https://github.com/shantanugoel/chavanni/issues) if an update causes you trouble.
 
 ## How database upgrades work
 
