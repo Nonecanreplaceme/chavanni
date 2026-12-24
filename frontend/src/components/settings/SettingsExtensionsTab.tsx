@@ -12,7 +12,6 @@ import {
 } from "../ui/icons";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
-import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { apiJson, dataModeHeaders } from "../../lib/api";
 import { ToggleSwitch } from "../common/ToggleSwitch";
 import { PluginCardView } from "../overview/OverviewPluginCards";
@@ -163,12 +162,6 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
   const [previewData, setPreviewData] = useState<PluginPreviewResponse | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewErr, setPreviewErr] = useState<string | null>(null);
-
-  const modalRef = useRef<HTMLDivElement | null>(null);
-  const modalCloseRef = useRef<HTMLButtonElement | null>(null);
-  useFocusTrap(modalPlugin !== null, modalRef, () => setModalPlugin(null), {
-    initialFocusRef: modalCloseRef,
-  });
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 

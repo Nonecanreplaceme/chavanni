@@ -88,7 +88,7 @@ export const ContributeRecipeModal: React.FC<{
       description={
         <>
           Generates a local <span className="font-mono-code">.toml</span> recipe and a 100% made-up
-          sample file from your column headings for{" "}
+          sample file from the column headings and buy/sell words of{" "}
           <span className="font-semibold text-ink">{maskPanText(context.fileName)}</span>. Nothing is
           uploaded anywhere; you inspect every line before saving.
         </>
