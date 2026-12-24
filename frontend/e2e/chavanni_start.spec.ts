@@ -190,7 +190,7 @@ async function openSecuritySettings(page: Page): Promise<void> {
     .getByRole("navigation", { name: "Primary" })
     .getByRole("button", { name: "Settings" })
     .click();
-  await page.getByRole("button", { name: "Security & Secrets" }).click();
+  await page.getByRole("tab", { name: "Security & Secrets" }).click();
 }
 
 test("chavanni start signs in automatically, persists on reload, and keeps its cookie off other hosts", async ({

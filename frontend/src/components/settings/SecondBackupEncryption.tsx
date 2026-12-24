@@ -1,8 +1,8 @@
-import { Lock } from "lucide-react";
 import React, { useState } from "react";
 import type { components } from "../../api/schema";
 import { apiJson } from "../../lib/api";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { Button, Callout, ConfirmDialog, Field, Input } from "../ui";
+import { Lock } from "../ui/icons";
 
 type SecondBackupFolderDto = components["schemas"]["SecondBackupFolderDto"];
 type DeletedFilesResponse = components["schemas"]["DeletedFilesResponse"];
@@ -14,12 +14,6 @@ export interface SecondBackupEncryptionProps {
 
 const MIN_PASSPHRASE = 12;
 const ENCRYPTION_URL = "/api/settings/second-backup/encryption";
-const INPUT =
-  "mt-1 w-full px-2.5 py-1.5 rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)]";
-const PRIMARY =
-  "px-3 py-1.5 rounded-[2px] bg-[var(--cv-accent)] hover:bg-[var(--cv-accent-hover)] text-[var(--cv-accent-ink)] text-[12px] font-semibold disabled:opacity-50";
-const SECONDARY =
-  "px-3 py-1.5 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[12px] hover:border-[var(--cv-accent)] disabled:opacity-50";
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : "Something went wrong. Nothing was changed.";
@@ -106,11 +100,11 @@ export const SecondBackupEncryption: React.FC<SecondBackupEncryptionProps> = ({
   return (
     <section
       aria-label="Encryption for the second backup folder"
-      className="border-t border-[var(--cv-rule)] pt-3 space-y-2.5"
+      className="border-t border-rule pt-3 space-y-2.5"
     >
       <div className="space-y-0.5">
-        <h3 className="text-[13.5px] font-semibold flex items-center gap-1.5">
-          <Lock className="w-3.5 h-3.5 text-[var(--cv-accent)]" aria-hidden="true" />
+        <h3 className="text-base font-semibold flex items-center gap-1.5">
+          <Lock className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
           <span>
             {!status.encrypted
               ? "Encrypt copies here"
@@ -119,7 +113,7 @@ export const SecondBackupEncryption: React.FC<SecondBackupEncryptionProps> = ({
                 : "Encryption is on for the next folder you choose"}
           </span>
         </h3>
-        <p className="text-[12px] text-[var(--cv-ink-muted)] leading-relaxed">
+        <p className="text-sm text-ink-muted leading-relaxed">
           {status.encrypted
             ? "Each copy is a complete backup, including saved statements. To restore one on any computer, use the restore form below with its passphrase."
             : "Recommended for a cloud drive or a disk that leaves your home. Each copy becomes a complete backup, including saved statements, that opens on any computer with your passphrase. The 7 newest daily and 3 newest monthly copies are kept."}
@@ -128,48 +122,43 @@ export const SecondBackupEncryption: React.FC<SecondBackupEncryptionProps> = ({
 
       {showForm ? (
         <form onSubmit={save} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label className="block">
-            <span className="text-[12px] text-[var(--cv-ink-muted)]">Folder passphrase</span>
-            <input
+          <Field label="Folder passphrase">
+            <Input
               type="password"
               value={passphrase}
               autoComplete="new-password"
               onChange={(e) => setPassphrase(e.target.value)}
-              className={INPUT}
             />
-          </label>
-          <label className="block">
-            <span className="text-[12px] text-[var(--cv-ink-muted)]">Folder passphrase again</span>
-            <input
+          </Field>
+          <Field label="Folder passphrase again">
+            <Input
               type="password"
               value={again}
               autoComplete="new-password"
               onChange={(e) => setAgain(e.target.value)}
-              className={INPUT}
             />
-          </label>
-          <p className="sm:col-span-2 text-[12px] leading-relaxed">
+          </Field>
+          <p className="sm:col-span-2 text-sm leading-relaxed">
             <strong>Save this passphrase somewhere other than this computer.</strong> If you lose
             it, nobody can open these copies.
             {status.encrypted &&
               " Copies already in the folder keep the passphrase they were made with."}
           </p>
           <div className="sm:col-span-2 flex flex-wrap gap-2">
-            <button type="submit" disabled={busy} className={PRIMARY}>
+            <Button type="submit" variant="primary" size="sm" disabled={busy}>
               {status.encrypted ? "Save passphrase" : "Turn on encryption"}
-            </button>
+            </Button>
             {mustEnter ? (
-              <button
-                type="button"
+              <Button
+                size="sm"
                 disabled={busy}
                 onClick={() => openDialog("turn-off")}
-                className={SECONDARY}
               >
                 Turn off encryption
-              </button>
+              </Button>
             ) : (
-              <button
-                type="button"
+              <Button
+                size="sm"
                 disabled={busy}
                 onClick={() => {
                   setEditing(false);
@@ -177,117 +166,102 @@ export const SecondBackupEncryption: React.FC<SecondBackupEncryptionProps> = ({
                   setPassphrase("");
                   setAgain("");
                 }}
-                className={SECONDARY}
               >
                 Cancel
-              </button>
+              </Button>
             )}
           </div>
         </form>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
+          <Button
+            size="sm"
             disabled={busy || !status.available}
             onClick={() => {
               setMessage(null);
               setEditing(true);
             }}
-            className={SECONDARY}
           >
             {status.encrypted ? "Change passphrase" : "Set a passphrase"}
-          </button>
+          </Button>
           {status.encrypted && (
-            <button
-              type="button"
+            <Button
+              size="sm"
               disabled={busy}
               onClick={() => openDialog("turn-off")}
-              className={SECONDARY}
             >
               Turn off encryption
-            </button>
+            </Button>
           )}
         </div>
       )}
 
       {status.encrypted && status.available && !status.latest_encrypted && !mustEnter && (
-        <p className="text-[12px] leading-relaxed">
+        <p className="text-sm leading-relaxed">
           The next backup makes an encrypted copy, or use Run backup now above.
         </p>
       )}
 
       {status.encrypted && status.plain_copies && (
-        <div className="rounded-[2px] border border-[var(--cv-warning)]/60 bg-[var(--cv-warning-soft)]/60 p-2.5 space-y-2 text-[12px]">
-          <p>
-            Older copies in this folder are not encrypted.
-            {!status.latest_encrypted &&
-              " You can delete them after the next backup."}
-          </p>
-          {status.latest_encrypted && !mustEnter && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => openDialog("delete-plain")}
-              className={SECONDARY}
-            >
-              Delete unencrypted copies
-            </button>
-          )}
-        </div>
+        <Callout
+          tone="warning"
+          action={
+            status.latest_encrypted &&
+            !mustEnter && (
+              <Button size="sm" disabled={busy} onClick={() => openDialog("delete-plain")}>
+                Delete unencrypted copies
+              </Button>
+            )
+          }
+        >
+          Older copies in this folder are not encrypted.
+          {!status.latest_encrypted && " You can delete them after the next backup."}
+        </Callout>
       )}
 
-      {message && (
-        <div
-          role="status"
-          className="rounded-[2px] border border-[var(--cv-gain)]/45 bg-[var(--cv-gain-soft)] px-2.5 py-1.5 text-[12px] text-[var(--cv-gain)]"
-        >
-          {message}
-        </div>
-      )}
-      {error && !asking && (
-        <div
-          role="alert"
-          className="rounded-[2px] border border-[var(--cv-error)]/50 bg-[var(--cv-error-soft)] px-2.5 py-1.5 text-[12px] text-[var(--cv-error)] break-words"
-        >
-          {error}
-        </div>
-      )}
+      {message && <Callout tone="success" role="status">{message}</Callout>}
+      {error && !asking && <Callout tone="error">{error}</Callout>}
 
-      {asking === "turn-off" && (
-        <ConfirmDialog
-          title="Turn off encryption?"
-          confirmLabel="Turn off"
-          busy={busy}
-          error={error}
-          onConfirm={() => void turnOff()}
-          onClose={() => setAsking(null)}
-        >
-          <p>
-            Anyone who can open this folder will be able to read new copies, including PANs and
-            holdings.
-          </p>
-          <p>Encrypted copies already there stay, and you still need their passphrase to open them.</p>
-        </ConfirmDialog>
-      )}
-      {asking === "delete-plain" && (
-        <ConfirmDialog
-          title="Delete unencrypted copies?"
-          confirmLabel="Delete copies"
-          busy={busy}
-          error={error}
-          onConfirm={() => void deletePlain()}
-          onClose={() => setAsking(null)}
-        >
-          <p>
-            This deletes the unencrypted copies Chavanni made in this folder, including older months
-            that have no encrypted copy. It can&apos;t be undone.
-          </p>
-          <p>
-            Encrypted copies and backups on this computer stay. A cloud drive may keep deleted files
-            in its own trash or history.
-          </p>
-        </ConfirmDialog>
-      )}
+      <ConfirmDialog
+        open={asking === "turn-off"}
+        title="Turn off encryption?"
+        confirmLabel="Turn off"
+        busy={busy}
+        error={error}
+        onConfirm={() => void turnOff()}
+        onOpenChange={(next) => !next && setAsking(null)}
+        description={
+          <>
+            <p>
+              Anyone who can open this folder will be able to read new copies, including PANs and
+              holdings.
+            </p>
+            <p>Encrypted copies already there stay, and you still need their passphrase to open them.</p>
+          </>
+        }
+      />
+      <ConfirmDialog
+        open={asking === "delete-plain"}
+        title="Delete unencrypted copies?"
+        confirmLabel="Delete copies"
+        busy={busy}
+        error={error}
+        onConfirm={() => void deletePlain()}
+        onOpenChange={(next) => !next && setAsking(null)}
+        tone="danger"
+        description={
+          <>
+            <p>
+              This deletes the unencrypted copies Chavanni made in this folder, including older months
+              that have no encrypted copy. It can&apos;t be undone.
+            </p>
+            <p>
+              Encrypted copies and backups on this computer stay. A cloud drive may keep deleted files
+              in its own trash or history.
+            </p>
+          </>
+        }
+      />
     </section>
   );
 };

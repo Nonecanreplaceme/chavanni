@@ -110,7 +110,8 @@ describe("SettingsExtensionsTab", () => {
     await waitFor(() => {
       expect(screen.getByTestId("plugin-preview-output")).toBeTruthy();
     });
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     // Flip global kill switch off
     fireEvent.click(screen.getByRole("switch", { name: "Enable sandboxed WASM plugins" }));

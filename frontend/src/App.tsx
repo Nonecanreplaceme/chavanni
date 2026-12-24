@@ -7,16 +7,18 @@ import type { EventEditPayload } from "./lib/eventEdit";
 import type { ManualPrefill } from "./components/holdings/ManualEventPanel";
 import { AppShell, type NavBadge, type NavTab } from "./components/shell/AppShell";
 import { RightPanel } from "./components/shell/RightPanel";
+import { Button, Callout, Card, Spinner, TooltipProvider } from "./components/ui";
 import { hasOpenFocusTrap } from "./hooks/useFocusTrap";
 import { useAuthStatus } from "./hooks/useAuthStatus";
 import { useHoldingDetail } from "./hooks/useHoldingDetail";
 import { useLedgerData } from "./hooks/useLedgerData";
-import { useThemeMode } from "./hooks/useThemeMode";
+import { useTheme } from "./theme/store";
 import type { InboxSubTab } from "./pages/InboxPage";
 import { bucketLabel } from "./lib/buckets";
 import { panById, panOptionLabel, setKnownPans, splitPanFromHash, splitPanFromSearch } from "./lib/pan";
 import { buildSameOriginUrl } from "./lib/url";
 import { currentFyIst } from "./lib/istDate";
+import { takesTyping } from "./lib/keyboard";
 import { apiJson, setApiDataMode } from "./lib/api";
 
 // Each page and the holding panels load only when they are first needed. ECharts loads separately
@@ -89,52 +91,48 @@ function scopeLabel(
 }
 
 const PageErrorCard: React.FC<{ message: string; onRetry: () => void }> = ({ message, onRetry }) => (
-  <div role="alert" className="cv-card p-6 max-w-xl mx-auto space-y-3 text-center">
-    <h2 className="text-[17px] font-semibold text-[var(--cv-ink)]">
+  <Card role="alert" className="p-6 max-w-xl mx-auto space-y-3 text-center">
+    <h2 className="text-lg font-semibold text-ink">
       {message.includes("can't be reached") ? "Chavanni can't be reached" : "This page could not be loaded"}
     </h2>
-    <p className="text-[13px] text-[var(--cv-ink-muted)] leading-relaxed">
+    <p className="text-base text-ink-muted leading-relaxed">
       {message.includes("can't be reached")
         ? "Check that the server is running, then try again."
         : message}
     </p>
-    <button
-      type="button"
-      onClick={onRetry}
-      className="inline-flex items-center justify-center px-4 py-2 rounded-[2px] bg-[var(--cv-accent)] hover:bg-[var(--cv-accent-hover)] text-[var(--cv-accent-ink)] text-[13px] font-semibold"
-    >
+    <Button variant="primary" onClick={onRetry}>
       Try again
-    </button>
-  </div>
+    </Button>
+  </Card>
 );
 
 const LoadingCard: React.FC<{ message: string }> = ({ message }) => (
   <div role="status" aria-live="polite" className="space-y-4 animate-pulse">
-    <div className="cv-card p-5 space-y-3">
-      <div className="h-3 w-36 rounded bg-[var(--cv-surface-sunken)]" />
-      <div className="h-8 w-56 rounded bg-[var(--cv-surface-sunken)]" />
-      <div className="h-4 w-full max-w-lg rounded bg-[var(--cv-surface-sunken)]" />
-    </div>
+    <Card className="p-5 space-y-3">
+      <div className="h-3 w-36 rounded-item bg-surface-track" />
+      <div className="h-8 w-56 rounded-item bg-surface-track" />
+      <div className="h-4 w-full max-w-lg rounded-item bg-surface-track" />
+    </Card>
     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-      <div className="cv-card h-24 p-4" />
-      <div className="cv-card h-24 p-4" />
-      <div className="cv-card h-24 p-4" />
+      <Card className="h-24 p-4" />
+      <Card className="h-24 p-4" />
+      <Card className="h-24 p-4" />
     </div>
-    <div className="cv-card p-4 space-y-2">
+    <Card className="p-4 space-y-2">
       <div className="text-center space-y-1 pb-2">
-        <div className="text-[13px] font-semibold text-[var(--cv-ink)]">{message}</div>
-        <div className="text-[12px] text-[var(--cv-ink-muted)]">
+        <div className="text-base font-semibold text-ink">{message}</div>
+        <div className="text-sm text-ink-muted">
           Calculating directly from your local ledger.
         </div>
       </div>
       {[0, 1, 2, 3].map((row) => (
         <div key={row} className="grid grid-cols-[1fr_6rem_5rem] items-center gap-3">
-          <div className="h-3 rounded bg-[var(--cv-surface-sunken)]" />
-          <div className="h-3 rounded bg-[var(--cv-surface-sunken)]" />
-          <div className="h-3 rounded bg-[var(--cv-surface-sunken)]" />
+          <div className="h-3 rounded-item bg-surface-sunken" />
+          <div className="h-3 rounded-item bg-surface-sunken" />
+          <div className="h-3 rounded-item bg-surface-sunken" />
         </div>
       ))}
-    </div>
+    </Card>
   </div>
 );
 
@@ -224,7 +222,14 @@ function initialTab(): NavTab {
   return fromPath && NAV_TABS.includes(fromPath) ? fromPath : "overview";
 }
 
-export const App: React.FC = () => {
+// One tooltip provider for the whole app, so tooltips share one open delay.
+export const App: React.FC = () => (
+  <TooltipProvider>
+    <AppRoot />
+  </TooltipProvider>
+);
+
+const AppRoot: React.FC = () => {
   const [tab, setTab] = useState<NavTab>(initialTab);
   // The PAN scope is held as the opaque `pan_id` from /api/meta, never the PAN, so it can go in
   // query strings without reaching access logs or browser history.
@@ -317,7 +322,7 @@ export const App: React.FC = () => {
   const [bannerError, setBannerErrorState] = useState<string | null>(null);
   const [restoreBanner, setRestoreBanner] = useState<RestoreResponse | null>(null);
   const setBannerError = useCallback((message: string | null) => setBannerErrorState(message), []);
-  const { themeMode, resolvedTheme, cycleTheme } = useThemeMode();
+  const { key: themeKey } = useTheme();
   const { auth, authError, loadAuth } = useAuthStatus(setBannerError);
   const dataMode = auth?.data_mode === "sample" ? "sample" : "real";
   useEffect(() => {
@@ -616,10 +621,7 @@ export const App: React.FC = () => {
         return;
       }
 
-      const tag = document.activeElement?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
-        return;
-      }
+      if (takesTyping(document.activeElement)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.key === "p" || e.key === "P") {
@@ -922,27 +924,23 @@ export const App: React.FC = () => {
   if (auth === null) {
     if (authError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-[var(--cv-surface)] p-4">
-          <div role="alert" className="cv-card p-6 max-w-md w-full space-y-3 text-center">
-            <h1 className="text-[18px] font-semibold text-[var(--cv-ink)]">
+        <div className="min-h-screen flex items-center justify-center bg-surface p-4">
+          <Card role="alert" className="p-6 max-w-md w-full space-y-3 text-center">
+            <h1 className="text-xl font-semibold text-ink">
               {authError}
             </h1>
-            <p className="text-[13px] text-[var(--cv-ink-muted)] leading-relaxed">
+            <p className="text-base text-ink-muted leading-relaxed">
               Chavanni could not be reached. Check that the server is running, then try again.
             </p>
-            <button
-              type="button"
-              onClick={() => void loadAuth()}
-              className="inline-flex items-center justify-center px-4 py-2 rounded-[2px] bg-[var(--cv-accent)] hover:bg-[var(--cv-accent-hover)] text-[var(--cv-accent-ink)] text-[13px] font-semibold"
-            >
+            <Button variant="primary" onClick={() => void loadAuth()}>
               Try again
-            </button>
-          </div>
+            </Button>
+          </Card>
         </div>
       );
     }
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--cv-surface)] text-[var(--cv-ink-muted)] text-[14px]">
+      <div className="min-h-screen flex items-center justify-center bg-surface text-ink-muted text-md">
         Loading Chavanni…
       </div>
     );
@@ -953,7 +951,7 @@ export const App: React.FC = () => {
       <PageLoadErrorBoundary resetKey="auth">
         <React.Suspense
           fallback={
-            <div className="min-h-screen flex items-center justify-center bg-[var(--cv-surface)] text-[var(--cv-ink-muted)] text-[14px]">
+            <div className="min-h-screen flex items-center justify-center bg-surface text-ink-muted text-md">
               Loading Chavanni…
             </div>
           }
@@ -967,8 +965,6 @@ export const App: React.FC = () => {
             launchMode={auth.launch_mode ?? "web"}
             isDesktopApp={Boolean(auth.is_desktop_app)}
             hasLegacyPasskeys={Boolean(auth.has_legacy_passkeys)}
-            themeMode={themeMode}
-            onCycleTheme={cycleTheme}
             onAuthenticated={loadAuth}
           />
         </React.Suspense>
@@ -1022,7 +1018,7 @@ export const App: React.FC = () => {
         selectedPan={selectedPan}
         privacy={privacy}
         allotmentLeadDays={meta?.corporate_action_allotment_lead_days ?? 0}
-        themeKey={resolvedTheme}
+        themeKey={themeKey}
         onClose={closeRightPanel}
         openBonusCreditDate={
           bonusCreditOpen &&
@@ -1082,9 +1078,9 @@ export const App: React.FC = () => {
       <React.Suspense
         fallback={
           <RightPanel open title={rightPanelTitle} onClose={closeRightPanel}>
-            <div role="status" className="cv-card p-4 text-[13px] text-[var(--cv-ink-muted)]">
+            <Card role="status" className="p-4 text-base text-ink-muted">
               Loading…
-            </div>
+            </Card>
           </RightPanel>
         }
       >
@@ -1127,8 +1123,6 @@ export const App: React.FC = () => {
       sampleMode={dataMode === "sample"}
       privacy={privacy}
       onTogglePrivacy={() => setPrivacy((v) => !v)}
-      themeMode={themeMode}
-      onCycleTheme={cycleTheme}
       onOpenCommandPalette={() => {
         setShortcutsOpen(false);
         setPaletteOpen(true);
@@ -1154,18 +1148,14 @@ export const App: React.FC = () => {
         }
       }}
       loading={tabLoading}
-      ariaHidden={paletteOpen || shortcutsOpen}
       dataMode={dataMode}
       onLeaveSample={handleLeaveSample}
       rightPanel={tabDataStaleForChoice ? undefined : activeRightPanel}
     >
       {bannerError && (
-        <div
-          role="alert"
-          className="mb-4 p-3 rounded-[2px] border border-[var(--cv-error)] bg-[var(--cv-error-soft)] text-[var(--cv-error)] text-[13px]"
-        >
+        <Callout tone="error" className="mb-4">
           {bannerError}
-        </div>
+        </Callout>
       )}
 
       <PageLoadErrorBoundary resetKey={tab}>
@@ -1185,90 +1175,77 @@ export const App: React.FC = () => {
             <div
               role="status"
               aria-live="polite"
-              className="mb-4 p-2.5 rounded-[2px] border border-[var(--cv-warning)]/60 bg-[var(--cv-warning-soft)] text-[12px] text-[var(--cv-ink)] flex items-center gap-2"
+              className="mb-4 p-2.5 rounded-box border border-warning/60 bg-warning-soft text-sm text-ink flex items-center gap-2"
             >
-              <span
-                aria-hidden="true"
-                className="inline-block w-3 h-3 shrink-0 rounded-full border-2 border-[var(--cv-accent)] border-t-transparent animate-spin"
-              />
+              <Spinner className="size-3 text-accent" />
               <span>
                 Showing <strong>{staleScopeName}</strong> — loading <strong>{currentScopeName}</strong>…
               </span>
             </div>
           )}
           {restoreBanner && (
-            <div
+            <Callout
+              tone="success"
               role="status"
-              aria-live="polite"
-              className="mb-4 p-3 rounded-[2px] border border-[var(--cv-gain)]/60 bg-[var(--cv-gain-soft)] text-[var(--cv-ink)] text-[13px] flex flex-wrap items-start justify-between gap-3"
-            >
-              <div className="space-y-1">
-                <div className="font-semibold text-[var(--cv-gain)]">
+              className="mb-4"
+              title={
+                <>
                   Restored backup: <span className="font-mono-code">{restoreBanner.source_name}</span>
+                </>
+              }
+              action={
+                <Button size="sm" onClick={() => setRestoreBanner(null)}>
+                  Dismiss
+                </Button>
+              }
+            >
+              {restoreBanner.saved_current_name && (
+                <div>
+                  Previous state saved as{" "}
+                  <span className="font-mono-code text-ink">{restoreBanner.saved_current_name}</span>{" "}
+                  under <span className="font-mono-code">backups/pre-restore/</span>.
                 </div>
-                {restoreBanner.saved_current_name && (
-                  <div className="text-[12px] text-[var(--cv-ink-muted)]">
-                    Previous state saved as{" "}
-                    <span className="font-mono-code text-[var(--cv-ink)]">
-                      {restoreBanner.saved_current_name}
-                    </span>{" "}
-                    under <span className="font-mono-code">backups/pre-restore/</span>.
-                  </div>
-                )}
-                <div className="text-[12px] text-[var(--cv-ink-muted)]">
-                  Connected-app tokens, the alert webhook and uploaded plugins stay paused until you
-                  resume them in Settings.
-                </div>
-                {restoreBanner.passkey_warning && (
-                  <div className="text-[12px] text-[var(--cv-warning)] font-medium flex flex-wrap items-center gap-2">
-                    <span>{restoreBanner.passkey_warning}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSettingsSubTabRequest("security");
-                        setTab("settings");
-                      }}
-                      className="underline font-semibold text-[var(--cv-accent)]"
-                    >
-                      Open Security &amp; Secrets
-                    </button>
-                  </div>
-                )}
+              )}
+              <div>
+                Connected-app tokens, the alert webhook and uploaded plugins stay paused until you
+                resume them in Settings.
               </div>
-              <button
-                type="button"
-                onClick={() => setRestoreBanner(null)}
-                className="px-2.5 py-1 rounded-[2px] border border-[var(--cv-rule-strong)] bg-[var(--cv-surface)] text-[12px] font-semibold hover:border-[var(--cv-accent)]"
-              >
-                Dismiss
-              </button>
-            </div>
+              {restoreBanner.passkey_warning && (
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-warning">
+                  <span>{restoreBanner.passkey_warning}</span>
+                  <Button
+                    variant="link"
+                    size="sm"
+                    onClick={() => {
+                      setSettingsSubTabRequest("security");
+                      setTab("settings");
+                    }}
+                  >
+                    Open Security &amp; Secrets
+                  </Button>
+                </div>
+              )}
+            </Callout>
           )}
           {tabError && !tabDataStaleForChoice && (
-            <div
-              role="alert"
-              className="mb-4 p-3 rounded-[2px] border border-[var(--cv-error)] bg-[var(--cv-error-soft)] text-[var(--cv-error)] text-[13px] flex flex-wrap items-center justify-between gap-3"
+            <Callout
+              tone="error"
+              className="mb-4"
+              title={
+                tabError.includes("can't be reached")
+                  ? "Chavanni can't be reached"
+                  : "Could not refresh this page"
+              }
+              action={
+                <Button size="sm" onClick={() => void refreshData()}>
+                  Try again
+                </Button>
+              }
             >
-              <div>
-                <div className="font-semibold">
-                  {tabError.includes("can't be reached")
-                    ? "Chavanni can't be reached"
-                    : "Could not refresh this page"}
-                </div>
-                <div className="text-[12px] mt-0.5">
-                  {tabError.includes("can't be reached")
-                    ? "Showing figures from the last successful load; check that the server is running."
-                    : `${tabError} Showing figures from the last successful load.`}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => void refreshData()}
-                className="inline-flex items-center justify-center px-3 py-1.5 rounded-[2px] bg-[var(--cv-accent)] hover:bg-[var(--cv-accent-hover)] text-[var(--cv-accent-ink)] text-[12px] font-semibold"
-              >
-                Try again
-              </button>
-            </div>
+              {tabError.includes("can't be reached")
+                ? "Showing figures from the last successful load; check that the server is running."
+                : `${tabError} Showing figures from the last successful load.`}
+            </Callout>
           )}
           <div
             hidden={tabDataStaleForChoice && Boolean(tabError)}
@@ -1284,7 +1261,7 @@ export const App: React.FC = () => {
             <OverviewPage
               data={overview}
               privacy={privacy}
-              themeKey={resolvedTheme}
+              themeKey={themeKey}
               syncing={syncing}
               selectedPeriod={selectedPeriod}
               onSelectPeriod={setSelectedPeriod}
@@ -1401,7 +1378,7 @@ export const App: React.FC = () => {
               taxLabels={taxLabels}
               privacy={privacy}
               sampleMode={dataMode === "sample"}
-              themeKey={resolvedTheme}
+              themeKey={themeKey}
               onEditEvent={handleEditEvent}
               onOpenTaxClass={(instrumentId) => {
                 setManualPanelOpen(false);
@@ -1523,7 +1500,7 @@ export const App: React.FC = () => {
               data={lookThrough}
               privacy={privacy}
               sampleMode={dataMode === "sample"}
-              themeKey={resolvedTheme}
+              themeKey={themeKey}
               onRunJob={async (jobName) => {
                 await apiJson(`/api/jobs/${encodeURIComponent(jobName)}/run`, { method: "POST" });
                 await refreshData();
@@ -1731,7 +1708,6 @@ export const App: React.FC = () => {
       pans={pans}
       selectedPan={selectedPan}
       privacy={privacy}
-      themeMode={themeMode}
       holdings={holdings}
       onNavigate={(nextTab, extra) => {
         setTab(nextTab);
@@ -1753,7 +1729,6 @@ export const App: React.FC = () => {
       }}
       onSyncAll={handleSyncAll}
       onTogglePrivacy={() => setPrivacy((v) => !v)}
-      onCycleTheme={cycleTheme}
       sampleMode={dataMode === "sample"}
     />
     </QualityUiContext.Provider>

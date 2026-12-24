@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
 import type { BatchItem } from "../../lib/inbox";
@@ -681,7 +682,7 @@ describe("InboxPreview actionable preview states", () => {
     expect(refreshPreview).toHaveBeenCalledTimes(1);
   });
 
-  it("choosing Other PAN on an empty account does not bump or re-preview until a PAN is typed", () => {
+  it("choosing Other PAN on an empty account does not bump or re-preview until a PAN is typed", async () => {
     const prev = preview();
     const batch = item(prev);
     const s = state([batch]);
@@ -692,8 +693,8 @@ describe("InboxPreview actionable preview states", () => {
     s.repreviewWithPanMap = repreviewWithPanMap;
     s.setCustomPanAccounts = setCustomPanAccounts;
     render(<InboxPreview s={s} pans={pans} accounts={[]} privacy={false} />);
-    const select = screen.getByLabelText("PAN for Manual MANUAL") as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "__custom__" } });
+    await userEvent.click(screen.getByLabelText("PAN for Manual MANUAL"));
+    await userEvent.click(await screen.findByRole("option", { name: /Other PAN/ }));
     expect(setCustomPanAccounts).toHaveBeenCalled();
     expect(choosePan).not.toHaveBeenCalled();
     expect(repreviewWithPanMap).not.toHaveBeenCalled();

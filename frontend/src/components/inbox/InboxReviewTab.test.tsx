@@ -430,7 +430,7 @@ describe("InboxReviewTab", () => {
     });
 
     // Check shortfall confirmation checkbox -> Approve becomes enabled
-    fireEvent.click(screen.getByLabelText("Confirm unit shortfall and approve anyway"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Confirm unit shortfall and approve anyway" }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", false);
     });

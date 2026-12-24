@@ -2,12 +2,10 @@ import React, { useState } from "react";
 import type { components } from "../../api/schema";
 import { apiJson } from "../../lib/api";
 import { Money } from "../money/Money";
+import { Button, Checkbox, Field, Input } from "../ui";
 
 type Deposit = components["schemas"]["FixedDepositDto"];
 type Change = components["schemas"]["FixedDepositChangeResponse"];
-
-const input = "mt-1 w-full rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)] px-2 py-1.5";
-const button = "rounded-[2px] border border-[var(--cv-rule)] bg-[var(--cv-surface)] px-2.5 py-1.5 font-semibold";
 
 export function FixedDepositDetails({
   deposit, instrumentId, privacy, canAdd, onAdd, onChanged,
@@ -67,16 +65,16 @@ export function FixedDepositDetails({
 
   return (
     <section aria-label={`Fixed deposit details · ${deposit.account_label}`}
-      className="space-y-3 rounded-[2px] border border-[var(--cv-rule)] p-3">
+      className="space-y-3 rounded-box border border-rule p-3">
       <header>
         <h3 className="font-semibold">Fixed deposit details</h3>
-        <p className="text-[var(--cv-ink-muted)]">
+        <p className="text-ink-muted">
           {deposit.account_label}
           {deposit.reference_masked && !privacy && ` · FD ${deposit.reference_masked}`}
         </p>
       </header>
       {summary && (
-        <p className="text-[var(--cv-ink-muted)]">Bank snapshot as of {deposit.as_of}</p>
+        <p className="text-ink-muted">Bank snapshot as of {deposit.as_of}</p>
       )}
       <dl className="grid grid-cols-2 gap-x-2 gap-y-2">
         {(summary ? [
@@ -90,58 +88,67 @@ export function FixedDepositDetails({
           ["Current balance", deposit.balance],
         ]).map(([label, value]) => (
           <div key={label}>
-            <dt className="text-[var(--cv-ink-muted)]">{label}</dt>
+            <dt className="text-ink-muted">{label}</dt>
             <dd><Money value={value} privacy={privacy} decimals={2} /></dd>
           </div>
         ))}
-        <div><dt className="text-[var(--cv-ink-muted)]">Annual interest rate</dt>
+        <div><dt className="text-ink-muted">Annual interest rate</dt>
           <dd>{deposit.rate_pct ? `${deposit.rate_pct}%` : "—"}</dd></div>
-        {deposit.opening_date && <div><dt className="text-[var(--cv-ink-muted)]">Opening date</dt>
+        {deposit.opening_date && <div><dt className="text-ink-muted">Opening date</dt>
           <dd>{deposit.opening_date}</dd></div>}
-        <div><dt className="text-[var(--cv-ink-muted)]">Maturity date</dt>
+        <div><dt className="text-ink-muted">Maturity date</dt>
           <dd>{deposit.maturity_date ?? "—"}</dd></div>
       </dl>
 
       {!editing && !summary && (
         <div className="flex flex-wrap gap-2">
-          {canAdd && <button type="button" className={button} onClick={onAdd}>Record FD transaction</button>}
-          <button type="button" className={button} onClick={startEditing}>Edit FD details</button>
+          {canAdd && <Button size="sm" onClick={onAdd}>Record FD transaction</Button>}
+          <Button size="sm" onClick={startEditing}>Edit FD details</Button>
         </div>
       )}
       {editing && (
-        <form onSubmit={submit} className="space-y-2 border-t border-[var(--cv-rule)] pt-2">
+        <form onSubmit={submit} className="space-y-2 border-t border-rule pt-2">
           <h4 className="font-semibold">Edit FD details</h4>
-          <label className="block">
-            {deposit.reference_masked ? "New FD account or receipt reference" : "FD account or receipt reference (optional)"}
-            <input className={input} value={reference} maxLength={128} autoComplete="off" spellCheck={false}
+          <Field label={deposit.reference_masked ? "New FD account or receipt reference" : "FD account or receipt reference (optional)"}>
+            <Input
+              value={reference}
+              maxLength={128}
+              autoComplete="off"
+              spellCheck={false}
               disabled={clearReference}
               onChange={(event) => setReference(event.target.value)} />
-          </label>
+          </Field>
           {deposit.reference_masked && (
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={clearReference} onChange={(event) => {
+            <Checkbox
+              label="Clear the saved reference"
+              checked={clearReference}
+              onCheckedChange={(checked) => {
                 setReference("");
-                setClearReference(event.target.checked);
-              }} />
-              Clear the saved reference
-            </label>
+                setClearReference(checked);
+              }}
+            />
           )}
           <div className="grid grid-cols-2 gap-2">
-            <label>Annual rate % (optional)
-              <input className={input} value={rate} maxLength={16} inputMode="decimal"
+            <Field label="Annual rate % (optional)">
+              <Input
+                value={rate}
+                maxLength={16}
+                inputMode="decimal"
                 onChange={(event) => setRate(event.target.value)} />
-            </label>
-            <label>Maturity (optional)
-              <input className={input} type="date" value={maturity}
+            </Field>
+            <Field label="Maturity (optional)">
+              <Input
+                type="date"
+                value={maturity}
                 onChange={(event) => setMaturity(event.target.value)} />
-            </label>
+            </Field>
           </div>
-          {error && <p role="alert" className="text-[var(--cv-danger)]">{error}</p>}
+          {error && <p role="alert" className="text-error">{error}</p>}
           <div className="flex flex-wrap gap-2">
-            <button type="submit" className={button} disabled={busy}>
+            <Button type="submit" size="sm" variant="primary" disabled={busy}>
               Save FD details
-            </button>
-            <button type="button" className={button} disabled={busy} onClick={() => setEditing(false)}>Cancel</button>
+            </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(false)}>Cancel</Button>
           </div>
         </form>
       )}

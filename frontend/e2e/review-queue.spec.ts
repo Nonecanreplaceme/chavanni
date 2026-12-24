@@ -74,7 +74,7 @@ test("agent submits statement & corporate action via MCP, owner reviews, approve
   await page.goto(`${server.url}/#settings?tab=mcp`);
 
   // 1) Create an AI agent token in Settings -> Connected apps & AI
-  await expect(page.getByRole("button", { name: "Connected apps & AI" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Connected apps & AI" })).toBeVisible();
   await page.getByPlaceholder(/Client name/i).fill("E2E AI Agent");
   await page.getByLabel(/AI agent/).check();
   await page.getByRole("button", { name: "Create token" }).click();
@@ -120,7 +120,7 @@ test("agent submits statement & corporate action via MCP, owner reviews, approve
   // 3) Open Inbox -> defaults to To review (1) AND left-rail Inbox badge shows 1 item to review
   await page.goto(`${server.url}/#inbox`);
   await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /To review \(1\)/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /To review \(1\)/ })).toBeVisible();
   const inboxNavBtn = page
     .getByRole("navigation", { name: "Primary" })
     .getByRole("button", { name: /Inbox/ });
@@ -142,7 +142,7 @@ test("agent submits statement & corporate action via MCP, owner reviews, approve
   await expect(inboxNavBtn).not.toHaveAttribute("title", /to review/);
 
   // Check History shows Transcribed by an agent badge
-  await page.getByRole("button", { name: /^History \(/ }).click();
+  await page.getByRole("tab", { name: /^History \(/ }).click();
   await expect(page.getByText("Transcribed by an agent")).toBeVisible();
 
   // Check Reconcile shows Transcribed by an agent badge
@@ -161,7 +161,7 @@ test("agent submits statement & corporate action via MCP, owner reviews, approve
   await expect(page).toHaveURL(/#settings\?tab=system&job=sync-mf-portfolios/);
 
   // Switching to Connected apps & AI clears job= and persists #settings?tab=mcp across reload
-  await page.getByRole("button", { name: "Connected apps & AI" }).click();
+  await page.getByRole("tab", { name: "Connected apps & AI" }).click();
   await expect(page).toHaveURL(/#settings\?tab=mcp$/);
   await page.reload();
   await expect(page).toHaveURL(/#settings\?tab=mcp$/);

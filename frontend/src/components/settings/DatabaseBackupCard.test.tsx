@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
 import { DatabaseBackupCard } from "./DatabaseBackupCard";
@@ -79,7 +80,7 @@ describe("DatabaseBackupCard", () => {
     expect(screen.getByText(/uv run chavanni restore/i)).toBeTruthy();
   });
 
-  it("disables restore controls in sample mode and requires checkbox confirmation in dialog", () => {
+  it("disables restore controls in sample mode and requires checkbox confirmation in dialog", async () => {
     const { rerender } = render(
       <DatabaseBackupCard
         summary={makeSummary()}
@@ -111,9 +112,9 @@ describe("DatabaseBackupCard", () => {
     fireEvent.click(checkbox);
     expect(confirmBtn.disabled).toBe(false);
 
-    // Pressing Escape closes the dialog via useFocusTrap
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull();
+    // Pressing Escape closes the dialog
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("hides CLI wording in KIND_NOTES for pre-migration and pre-restore in start mode", () => {
