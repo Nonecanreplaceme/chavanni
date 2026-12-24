@@ -62,6 +62,11 @@ def _client(cfg: Config, conn: sqlite3.Connection) -> TestClient:
     return client
 
 
+def _shared(web: dict[str, Any]) -> dict[str, Any]:
+    """What MCP gives too. How old the whole family's imports are stays in the web app."""
+    return {k: v for k, v in web.items() if k != "freshness_chips"}
+
+
 def _mcp(cfg: Config, tool: str, args: dict[str, Any]) -> Any:
     res = asyncio.run(create_mcp_server(cfg).call_tool(tool, args))
     sc = getattr(res, "structured_content", None)
@@ -292,7 +297,7 @@ def test_empty_portfolio_says_nothing_to_check_not_all_clear(tmp_path: Path) -> 
         assert d["items"] == []
         assert d["summary"]["unpriced_count"] == 0
         mcp = _mcp(cfg, "get_data_health", {})
-        assert mcp == d
+        assert mcp == _shared(d)
     conn.close()
 
 
@@ -525,6 +530,7 @@ def test_every_reason_code_appears_with_the_right_link_or_no_dead_link(tmp_path:
     for code in expected:
         assert codes[code], code
     assert codes["cost_unknown"][0]["link_path"].startswith("/holdings?") and f"pan_id={pid}" in codes["cost_unknown"][0]["link_path"]
+    assert "fix=cost" in codes["cost_unknown"][0]["link_path"]
     assert codes["cost_unknown"][0]["link_label"]
     assert codes["purchase_date_unknown"][0]["link_path"].startswith("/holdings?")
     sale_link = codes["sale_price_unknown"][0]["link_path"]
@@ -757,7 +763,7 @@ def test_feeds_show_data_date_last_run_and_error(tmp_path: Path) -> None:
         assert "job=sync-nav" in codes["feed_stale"][0]["link_path"]
         # MCP returns the same content.
         mcp = _mcp(cfg, "get_data_health", {"pan": PAN_A})
-        assert mcp == d
+        assert mcp == _shared(d)
     conn.close()
 
 
@@ -861,7 +867,10 @@ def test_pan_bucket_and_as_of_scopes_and_mcp_parity(tmp_path: Path) -> None:
         # Web and MCP return the same content for the same scope.
         mcp_a = _mcp(cfg, "get_data_health", {"pan": PAN_A, "bucket": "stocks"})
         web_a_stocks = client.get(f"/api/data-health?pan_id={_pid(conn, PAN_A)}&bucket=stocks").json()
-        assert mcp_a == web_a_stocks
+        assert mcp_a == _shared(web_a_stocks)
+        # How old the imports are belongs to the whole family, so it is what Summary shows.
+        assert web_a_stocks["freshness_chips"]
+        assert web_a_stocks["freshness_chips"] == client.get("/api/overview").json()["freshness_chips"]
         mcp_as_of = _mcp(cfg, "get_data_health", {"pan": PAN_A, "as_of": "2026-12-10"})
         assert mcp_as_of["as_of"] == "2026-12-10"
         assert mcp_as_of["summary"]["complete_pct"] is None  # prices after as_of are not loaded
@@ -1028,7 +1037,7 @@ def test_sold_out_tax_rows_reasons_values_and_no_duplicate_for_held(tmp_path: Pa
                 assert pid in item["key"]
         assert PAN_A not in json.dumps(d)
         # MCP returns the same content.
-        assert _mcp(cfg, "get_data_health", {"pan": PAN_A}) == d
+        assert _mcp(cfg, "get_data_health", {"pan": PAN_A}) == _shared(d)
     conn.close()
 
 
@@ -1293,7 +1302,7 @@ def test_new_epf_and_sgb_reasons_appear_with_working_links(tmp_path: Path) -> No
         assert sgb_item["value"] == "10200.00"
         assert sgb_item["link_path"].startswith("/holdings?")
         assert f"instrument={sgb}" in sgb_item["link_path"]
-        assert _mcp(cfg, "get_data_health", {"pan": PAN_A}) == d
+        assert _mcp(cfg, "get_data_health", {"pan": PAN_A}) == _shared(d)
     conn.close()
 
 
@@ -1390,7 +1399,7 @@ def test_lookthrough_disclosure_and_unknown_class_reasons_but_not_not_equity(tmp
         # The gold ETF is not listed as a problem at all.
         gold_items = [i for i in d["items"] if i["instrument_id"] == gold]
         assert gold_items == []
-        assert _mcp(cfg, "get_data_health", {"pan": PAN_A}) == d
+        assert _mcp(cfg, "get_data_health", {"pan": PAN_A}) == _shared(d)
     conn.close()
 
 
@@ -1431,7 +1440,7 @@ def test_affected_value_adds_every_sale_once_and_the_part_still_held(tmp_path: P
         assert got[("unmatched_disposal", "Sold Without Purchase")] == (2, "3000.00")
         values = [Decimal(i["value"]) for i in d["items"] if i["value"] is not None]
         assert values == sorted(values, reverse=True)
-        assert _mcp(cfg, "get_data_health", {"pan": PAN_A}) == d
+        assert _mcp(cfg, "get_data_health", {"pan": PAN_A}) == _shared(d)
     conn.close()
 
 

@@ -159,7 +159,7 @@ The full machine-readable schema is [`plugin-contract-v1.json`](../../src/chavan
 - **Bundled IDs are reserved:** an uploaded ZIP can't shadow a bundled plugin.
 - **Alerts close by themselves:** return an alert in every run while it is true, each time with the same `dedup_key`. When a successful run leaves it out, Chavanni closes it. Turning the plugin off closes its alerts too.
 - **Updating:** upload the new ZIP with the same `id` and confirm. Settings are kept, except values that the new version doesn't accept; those get the default. The plugin stays off until it is turned on.
-- **Failures pause the plugin:** repeated failures pause it and surface the error in Settings/Data Health. A `retry_key` used again for a different proposal is a failure; leave it out, or change it with the proposal.
+- **Failures pause the plugin:** repeated failures pause it and surface the error in **Settings → Extensions** and on the **Quality** page. A `retry_key` used again for a different proposal is a failure; leave it out, or change it with the proposal.
 - **Unverified limits:** uploaded plugins can raise Inbox alerts but cannot trigger external webhooks. An alert about a proposal of theirs stays in Inbox too.
 - **Runs:** every day, after enabling or saving settings, with **Run now**, and when Summary is opened after the ledger changed. Plugins execute in a separate limited child process.
 

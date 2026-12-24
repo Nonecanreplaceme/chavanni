@@ -628,7 +628,7 @@ _REASON_SPECS: dict[str, ReasonSpec] = {
         "Cost unknown",
         "Enter the cost and purchase date in Holdings.",
         UNKNOWN,
-        "/holdings",
+        "/holdings?fix=cost",
         "Enter cost & date",
     ),
     PURCHASE_DATE_UNKNOWN: ReasonSpec(
@@ -636,7 +636,7 @@ _REASON_SPECS: dict[str, ReasonSpec] = {
         "Purchase date unknown",
         "Enter the purchase date in Holdings.",
         UNKNOWN,
-        "/holdings",
+        "/holdings?fix=cost",
         "Enter purchase date",
     ),
     SALE_PRICE_UNKNOWN: ReasonSpec(
@@ -661,7 +661,7 @@ _REASON_SPECS: dict[str, ReasonSpec] = {
         "No price stored. Run the price sync, or add a price to a manual holding.",
         UNKNOWN,
         "/inbox?tab=jobs",
-        "Open Auto-sync & backups",
+        "Open Sync & Backups",
     ),
     NPS_TAX_UNSUPPORTED: ReasonSpec(
         NPS_TAX_UNSUPPORTED,
@@ -684,8 +684,8 @@ _REASON_SPECS: dict[str, ReasonSpec] = {
         "Price not from today",
         "Price is from an earlier date. Enter a newer buy, sale or stated value.",
         ESTIMATED,
-        None,
-        None,
+        "/holdings?fix=value",
+        "Enter a newer value",
     ),
     FD_BALANCE_ESTIMATED: ReasonSpec(
         FD_BALANCE_ESTIMATED,
@@ -749,7 +749,7 @@ _REASON_SPECS: dict[str, ReasonSpec] = {
         "Price is older than the limit. Run the price sync.",
         ESTIMATED,
         "/inbox?tab=jobs",
-        "Open Auto-sync & backups",
+        "Open Sync & Backups",
     ),
     PRICE_HISTORY_MISSING: ReasonSpec(
         PRICE_HISTORY_MISSING,
@@ -758,7 +758,7 @@ _REASON_SPECS: dict[str, ReasonSpec] = {
         "before the period can count in it. Run the price sync.",
         ESTIMATED,
         "/inbox?tab=jobs",
-        "Open Auto-sync & backups",
+        "Open Sync & Backups",
     ),
     CUSTOM_PRICE_HISTORY_MISSING: ReasonSpec(
         CUSTOM_PRICE_HISTORY_MISSING,
@@ -1214,6 +1214,25 @@ def make_reason(
     )
 
 
+# Their link opens a form in one holding's panel, so it needs that holding (`_with_holding_links`).
+_FIX_IN_HOLDING = frozenset({COST_UNKNOWN, PURCHASE_DATE_UNKNOWN, CUSTOM_PRICE_OLD})
+
+
+def _with_holding_links(
+    reasons: Collection[QualityReason], instrument_id: int
+) -> list[QualityReason]:
+    return [
+        replace(
+            r,
+            link_path=f"/holdings?instrument={int(instrument_id)}&{spec.link_path.partition('?')[2]}",
+            link_label=spec.link_label,
+        )
+        if r.code in _FIX_IN_HOLDING and not r.link_path and (spec := _REASON_SPECS[r.code]).link_path
+        else r
+        for r in reasons
+    ]
+
+
 def merge_reasons(reasons: Collection[QualityReason]) -> tuple[QualityReason, ...]:
     """Merge the same code once: counts add; a value is summed only when every amount is known.
 
@@ -1231,6 +1250,9 @@ def merge_reasons(reasons: Collection[QualityReason]) -> tuple[QualityReason, ..
         detail = next(iter(details)) if len(details) == 1 else None
         links = [(r.link_path, r.link_label) for r in rs if r.link_path]
         link_path, link_label = links[0] if links else (None, None)
+        if links and code in _FIX_IN_HOLDING and len({r.link_path for r in rs}) > 1:
+            # One holding's form is not the answer for a total that covers several.
+            link_path, link_label = "/health", "See them in Quality"
         out.append(
             QualityReason(
                 code=code,
@@ -1359,6 +1381,8 @@ def build_quality(
     note: str | None = None,
 ) -> Quality:
     """Turn reasons into a state, plain-language note and one fix link (worst reason first)."""
+    if instrument_id is not None:
+        reasons = _with_holding_links(reasons, instrument_id)
     merged = merge_reasons(reasons)
     state = _state_of(merged, figure_known=figure_known, cap_unknown=cap_unknown)
     if empty:
@@ -2874,6 +2898,7 @@ def realized_row_quality(
     return build_quality(
         reasons,
         pan_id=pan_id,
+        instrument_id=getattr(row, "instrument_id", None),
         link_path=link_path,
         link_label=link_label,
     )
@@ -2926,6 +2951,7 @@ def incomplete_row_quality(row, *, pan_id: str | None = None) -> Quality:
         reasons,
         figure_known=False,
         pan_id=pan_id,
+        instrument_id=getattr(row, "instrument_id", None),
         link_path=link_path,
         link_label=link_label,
     )

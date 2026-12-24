@@ -28,6 +28,10 @@ export interface ManualPrefill {
   isin: string;
   ticker: string;
   price: string;
+  /** The kind of entry to start with. */
+  eventType?: string;
+  /** The account to start with. */
+  account?: { id: number; pan: string };
   fixedDeposit?: { instrumentId: number; accountId: number; pan: string };
 }
 
@@ -68,6 +72,8 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
   const [sharedFolio, setSharedFolio] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<InstrumentSearchDto[]>([]);
+  // The text that the catalogue has nothing for.
+  const [nothingFor, setNothingFor] = useState("");
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [customPanMode, setCustomPanMode] = useState(false);
   const [saveKey, setSaveKey] = useState(() => makeSaveKey());
@@ -122,10 +128,13 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
           isin: prefill.isin,
           ticker: prefill.ticker,
           price: prefill.price,
-          event_type: eventTypeForKind(prefill.kind, "BUY"),
+          event_type: eventTypeForKind(prefill.kind, prefill.eventType ?? "BUY"),
           fd_reference: "",
           fd_rate_pct: "",
           fd_maturity_date: "",
+          ...(prefill.account
+            ? { account_id: String(prefill.account.id), pan: prefill.account.pan }
+            : { account_id: "" }),
           ...(prefill.fixedDeposit ? {
             account_id: String(prefill.fixedDeposit.accountId),
             pan: prefill.fixedDeposit.pan,
@@ -169,6 +178,7 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
           if (!cancelled) {
             setSearchResults(rows);
             setDropdownOpen(true);
+            setNothingFor(rows.length === 0 ? q : "");
           }
         }
       } catch {
@@ -371,6 +381,11 @@ export const ManualEventPanel: React.FC<ManualEventPanelProps> = ({
           icon={<Search />}
         />
       </Field>
+      {nothingFor !== "" && nothingFor === searchQuery.trim() && (
+        <p role="status" className="mt-1 text-sm text-ink-muted">
+          Nothing found for &ldquo;{nothingFor}&rdquo;. You can type the details below.
+        </p>
+      )}
       {dropdownOpen && searchResults.length > 0 && (
         <div className="absolute z-(--z-lifted) mt-1 w-full max-h-56 overflow-y-auto rounded-popup border border-rule-strong bg-surface-raised shadow-raised divide-y divide-rule">
           {searchResults.map((item) => (

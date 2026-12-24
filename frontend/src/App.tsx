@@ -5,6 +5,7 @@ import { PageLoadErrorBoundary } from "./components/common/PageLoadError";
 import { QualityUiContext } from "./components/common/QualityBadge";
 import type { EventEditPayload } from "./lib/eventEdit";
 import type { ManualPrefill } from "./components/holdings/ManualEventPanel";
+import { holdingFixIn, type HoldingFix } from "./lib/holdingsPanel";
 import { AppShell, type NavBadge, type NavTab } from "./components/shell/AppShell";
 import { leavePanel, panelHasTypedText, RightPanel } from "./components/shell/RightPanel";
 import { SessionEnded } from "./components/shell/SessionEnded";
@@ -90,7 +91,7 @@ const TAB_LOADING_LABELS: Record<NavTab, string> = {
   holdings: "Loading holdings, lots & transactions…",
   health: "Checking data quality, sources, feeds & backups…",
   tax: "Computing capital gains & income schedules…",
-  inbox: "Loading statement imports & sync jobs…",
+  inbox: "Loading your Inbox…",
   reconcile: "Comparing ledger balances against statements…",
   overlap: "Computing fund overlap & look-through exposure…",
   settings: "Loading settings & access configuration…",
@@ -346,12 +347,13 @@ const AppRoot: React.FC = () => {
   const [manualPrefill, setManualPrefill] = useState<ManualPrefill | null>(null);
   const [holdingsNotice, setHoldingsNotice] = useState<string | null>(null);
   const [pendingEditEventId, setPendingEditEventId] = useState<number | null>(null);
-  const [pendingFmvOpen, setPendingFmvOpen] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    return [INITIAL_URL_STATE.hash, window.location.search].some((u) =>
-      /[?&]fmv=1(?:&|$)/.test(u)
-    );
-  });
+  // A form that a fix link opens in the holding panel, once.
+  const [pendingFix, setPendingFix] = useState<HoldingFix | null>(() =>
+    typeof window === "undefined"
+      ? null
+      : holdingFixIn(new URLSearchParams(window.location.search)) ??
+        holdingFixIn(new URLSearchParams(INITIAL_URL_STATE.hash.split("?")[1] ?? ""))
+  );
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -712,7 +714,7 @@ const AppRoot: React.FC = () => {
       setManualPanelOpen(false);
       setManualPrefill(null);
       setPendingEditEventId(null);
-      setPendingFmvOpen(false);
+      setPendingFix(null);
       setBonusCreditOpen(null);
       const hashQuery = hash.includes("?") ? new URLSearchParams(hash.split("?")[1]) : null;
       if (nextTab === "inbox") {
@@ -950,7 +952,7 @@ const AppRoot: React.FC = () => {
           ? Number(editEvent)
           : null
       );
-      setPendingFmvOpen(target === "holdings" && instId !== null && params.get("fmv") === "1");
+      setPendingFix(target === "holdings" && instId !== null ? holdingFixIn(params) : null);
       setManualPanelOpen(false);
       const bonusCredit = target === "holdings" ? params.get("bonus_credit") : null;
       setBonusCreditOpen(
@@ -961,7 +963,7 @@ const AppRoot: React.FC = () => {
     } else {
       setSelectedInstrumentId(null);
       setPendingEditEventId(null);
-      setPendingFmvOpen(false);
+      setPendingFix(null);
       setManualPanelOpen(false);
       setBonusCreditOpen(null);
     }
@@ -1011,7 +1013,7 @@ const AppRoot: React.FC = () => {
 
   const navBadges = useMemo<Partial<Record<NavTab, NavBadge>>>(() => {
     const out: Partial<Record<NavTab, NavBadge>> = {};
-    const staleCount = overview?.freshness_chips.filter((c) => c.stale).length || 0;
+    const staleCount = dataHealth?.freshness_chips?.filter((c) => c.stale).length || 0;
     // An alert about an item in To review isn't counted beside the item.
     const inboxTotal = pendingReviewCount + otherAlertCount;
     if (inboxTotal > 0) {
@@ -1060,7 +1062,7 @@ const AppRoot: React.FC = () => {
       setSelectedInstrumentId(null);
       setBonusCreditOpen(null);
       setPendingEditEventId(null);
-      setPendingFmvOpen(false);
+      setPendingFix(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1078,7 +1080,7 @@ const AppRoot: React.FC = () => {
     if (prev.instrument === null && next.instrument !== null) return;
     setSelectedInstrumentId(null);
     setPendingEditEventId(null);
-    setPendingFmvOpen(false);
+    setPendingFix(null);
     setBonusCreditOpen(null);
   }, [selectedPan, selectedBucket, selectedInstrumentId]);
 
@@ -1145,7 +1147,7 @@ const AppRoot: React.FC = () => {
     setSelectedInstrumentId(null);
     setBonusCreditOpen(null);
     setPendingEditEventId(null);
-    setPendingFmvOpen(false);
+    setPendingFix(null);
   };
   const rightPanelTitle = manualPanelOpen
     ? "Add manual transaction or asset"
@@ -1190,13 +1192,30 @@ const AppRoot: React.FC = () => {
             : null
         }
         onOpenedBonusCredit={() => setBonusCreditOpen(null)}
+        onEnterValue={(holding, accountId) =>
+          leavePanel(() => {
+            const pan = meta?.accounts?.find((account) => account.id === accountId)?.owner_pan;
+            setSelectedInstrumentId(null);
+            setPendingFix(null);
+            setManualPrefill({
+              kind: holding.kind,
+              name: holding.name,
+              isin: holding.isin || "",
+              ticker: holding.ticker || "",
+              price: "",
+              eventType: "VALUATION",
+              ...(accountId !== null && pan ? { account: { id: accountId, pan } } : {}),
+            });
+            setManualPanelOpen(true);
+          })
+        }
         onQuickAddTransaction={(holding, fdAccountId) => {
           const fdPan = meta?.accounts?.find((account) => account.id === fdAccountId)?.owner_pan;
           if (fdAccountId !== undefined && !fdPan) return;
           leavePanel(() => {
             setSelectedInstrumentId(null);
             setBonusCreditOpen(null);
-            setPendingFmvOpen(false);
+            setPendingFix(null);
             setManualPrefill({
               kind: holding.kind,
               name: holding.name,
@@ -1223,10 +1242,10 @@ const AppRoot: React.FC = () => {
         editEventId={pendingEditEventId}
         onEditEventHandled={() => setPendingEditEventId(null)}
         // While the linked holding loads, the panel still shows the previous one.
-        openFmv={
-          pendingFmvOpen && holdingDetail.holding.instrument_id === selectedInstrumentId
+        openFix={
+          holdingDetail.holding.instrument_id === selectedInstrumentId ? pendingFix : null
         }
-        onFmvOpenHandled={() => setPendingFmvOpen(false)}
+        onFixOpened={() => setPendingFix(null)}
         onFmvChanged={refreshData}
         pans={pans}
         accounts={meta?.accounts || []}
@@ -1303,7 +1322,7 @@ const AppRoot: React.FC = () => {
           if (t !== "holdings") {
             setSelectedInstrumentId(null);
             setPendingEditEventId(null);
-            setPendingFmvOpen(false);
+            setPendingFix(null);
             setManualPanelOpen(false);
             setHoldingsNotice(null);
           }
@@ -1529,14 +1548,14 @@ const AppRoot: React.FC = () => {
               onSelectInstrument={(id) =>
                 leavePanel(() => {
                   setManualPanelOpen(false);
-                  setPendingFmvOpen(false);
+                  setPendingFix(null);
                   setSelectedInstrumentId(id);
                 })
               }
               onOpenManualPanel={() =>
                 leavePanel(() => {
                   setSelectedInstrumentId(null);
-                  setPendingFmvOpen(false);
+                  setPendingFix(null);
                   setManualPrefill(null);
                   setHoldingsNotice(null);
                   setManualPanelOpen(true);
@@ -1545,7 +1564,7 @@ const AppRoot: React.FC = () => {
               onOpenInbox={() =>
                 leavePanel(() => {
                   setSelectedInstrumentId(null);
-                  setPendingFmvOpen(false);
+                  setPendingFix(null);
                   setManualPanelOpen(false);
                   setTab("inbox");
                 })
@@ -1584,7 +1603,7 @@ const AppRoot: React.FC = () => {
               onOpenTaxClass={(instrumentId) =>
                 leavePanel(() => {
                   setManualPanelOpen(false);
-                  setPendingFmvOpen(false);
+                  setPendingFix(null);
                   setSelectedInstrumentId(instrumentId);
                 })
               }
@@ -1820,7 +1839,7 @@ const AppRoot: React.FC = () => {
               pans={pans}
               accounts={meta?.accounts || []}
               scheduledJobs={settingsSummary?.scheduled_jobs || []}
-              staleChips={overview?.freshness_chips.filter((c) => c.stale) || []}
+              staleChips={dataHealth?.freshness_chips?.filter((c) => c.stale) || []}
               activeSubTab={inboxSubTab}
               pendingReviewCount={pendingReviewCount}
               reviewQueueVersion={reviewQueueVersion}
@@ -1923,18 +1942,7 @@ const AppRoot: React.FC = () => {
       selectedPan={selectedPan}
       privacy={privacy}
       holdings={holdings}
-      onNavigate={(nextTab, extra) =>
-        leavePanel(() => {
-          setTab(nextTab);
-          if (extra?.instrumentId) {
-            setManualPanelOpen(false);
-            setSelectedInstrumentId(extra.instrumentId);
-          } else if (nextTab !== "holdings") {
-            setSelectedInstrumentId(null);
-            setManualPanelOpen(false);
-          }
-        })
-      }
+      onNavigate={(path) => leavePanel(() => navigateQualityPath(path))}
       onSelectPan={(pan) => leavePanel(() => setSelectedPan(pan))}
       onOpenManual={() =>
         leavePanel(() => {

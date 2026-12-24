@@ -437,6 +437,48 @@ def _after_the_first_feeds(tmp_path: Path) -> Config:
     return cfg
 
 
+def test_a_share_named_by_its_ticker_gets_the_company_name(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path, "names")
+    conn = connect_rw(cfg.db_path)
+    rows = {
+        "INE040A01034": ("HDFCBANK", None, "HDFC BANK LTD", "HDFC BANK LTD"),  # new
+        "INE081A01020": ("TATASTEEL", "TATASTEEL", "TATA STEEL LIMITED", "TATA STEEL LIMITED"),
+        "INE009A01021": ("INFY", "Infosys Ltd", "INFOSYS LIMITED", "Infosys Ltd"),  # a real name stays
+        # Under this name it would no longer count as an ETF, which changes its tax.
+        "INE000Z01011": ("SAMPLEBEES", "SAMPLEBEES", "SAMPLE GOLD ETF FOF", "SAMPLEBEES"),
+    }
+    try:
+        with write_tx(conn):
+            for isin, (ticker, stored, _company, _want) in rows.items():
+                if stored:
+                    conn.execute(
+                        "INSERT INTO instruments (kind, isin, ticker, name) VALUES ('equity', ?, ?, ?)",
+                        (isin, ticker, stored),
+                    )
+        lines = [BHAVCOPY.splitlines()[0]] + [
+            f"2026-12-17,{ticker},EQ,{isin},100,99,{company}"
+            for isin, (ticker, _stored, company, _want) in rows.items()
+        ]
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("bhav.csv", "\n".join(lines))
+        sync_nse_bhavcopy(conn, zip_bytes=buf.getvalue())
+        names = dict(conn.execute("SELECT isin, name FROM instruments WHERE isin LIKE 'INE%'"))
+        assert names == {isin: want for isin, (*_rest, want) in rows.items()}
+        session = create_session(conn, scope="full")
+    finally:
+        conn.close()
+    with TestClient(create_app(cfg), base_url="https://localhost") as client:
+        client.cookies.set(session_cookie_name(cfg), session.session_id)
+
+        def found(q: str) -> list[str]:
+            hits = client.get("/api/instruments/search", params={"q": q, "kind": "equity"}).json()
+            return [hit["ticker"] for hit in hits]
+
+        assert found("hdfc bank") == found("hdfcbank") == found("bank hdfc") == ["HDFCBANK"]
+        assert found("hdfc steel") == []
+
+
 def test_an_archive_is_accepted_after_the_first_feed_syncs(tmp_path: Path) -> None:
     archive = _archive(tmp_path)
     cfg = _after_the_first_feeds(tmp_path)

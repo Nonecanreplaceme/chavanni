@@ -254,7 +254,7 @@ export const InboxPreviewItem: React.FC<{
                               <p className="leading-snug">
                                 Importing it again does not bring back rows removed with Remove
                                 holding. To bring them back, undo every import that holds those rows
-                                in Inbox → Import history and import the files again, or enter the
+                                in Inbox → History and import the files again, or enter the
                                 transactions by hand. A holding entered by hand has no import to undo.
                               </p>
                               </Callout>

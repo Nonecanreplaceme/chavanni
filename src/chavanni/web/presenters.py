@@ -8,6 +8,7 @@ import sqlite3
 from collections import defaultdict
 from collections.abc import Sequence
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from fastapi import (
     HTTPException,
@@ -85,6 +86,9 @@ from chavanni.web.schemas import (
 log = logging.getLogger(__name__)
 
 PAN_SHAPED_RE = re.compile(r"[A-Za-z]{5}[0-9]{4}[A-Za-z]")
+
+if TYPE_CHECKING:
+    from chavanni.core.analytics.overview import FreshnessChipData
 
 
 def _units_text(value: Decimal) -> str:
@@ -811,6 +815,20 @@ def _sold_out_holding(
     )
 
 
+def freshness_chip_dtos(chips: list[FreshnessChipData]) -> list[FreshnessChipDto]:
+    return [
+        FreshnessChipDto(
+            source_kind=c.source_kind,
+            label=c.label,
+            last_date=c.last_date,
+            age_days=c.age_days,
+            stale=c.stale,
+            last_checked_at=c.last_checked_at,
+        )
+        for c in chips
+    ]
+
+
 def overview_response(data, ledger: Ledger) -> OverviewResponse:
     """Build the Overview response DTO from the core calculation result."""
     from chavanni.core.analytics.overview import OverviewData
@@ -836,17 +854,7 @@ def overview_response(data, ledger: Ledger) -> OverviewResponse:
         xirr_annualised=data.xirr_annualised,
         xirr_multi_root_warning=data.xirr_multi_root_warning,
         lead_sentence=data.lead_sentence,
-        freshness_chips=[
-            FreshnessChipDto(
-                source_kind=c.source_kind,
-                label=c.label,
-                last_date=c.last_date,
-                age_days=c.age_days,
-                stale=c.stale,
-                last_checked_at=c.last_checked_at,
-            )
-            for c in data.freshness_chips
-        ],
+        freshness_chips=freshness_chip_dtos(data.freshness_chips),
         allocation_rows=[
             AllocationRowDto(
                 label=r.label,

@@ -608,7 +608,7 @@ def _eval_price_feed_stale(
         limit = int(override_days) if override_days is not None else _feed_stale_limit(job_name, limits)
         link = f"/inbox?tab=jobs&job={job_name}"
         failed_note = (
-            " The latest sync attempt failed; open Settings → System to inspect diagnostics."
+            " The latest sync attempt failed; open Settings → Sync & Backups to see the error."
             if job_name in feed_snap.failed_jobs
             else ""
         )
@@ -754,7 +754,7 @@ def _eval_holding_concentration(
                     body=(
                         f"Portfolio weights for {scope_label} cannot be calculated because "
                         f"{len(incomplete)} holding(s) ({names}{more}) have no current price or "
-                        "an incomplete balance. Sync prices or complete valuations in Data Health."
+                        "an incomplete balance. Sync prices, or add the missing values from the Quality page."
                     ),
                     link="/health",
                     figure_unknown=True,
