@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
-from collections.abc import Sequence
+import tomllib
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from functools import lru_cache
 from importlib import resources
@@ -12,6 +14,7 @@ from importlib import resources
 from chavanni.core.db.connect import write_tx
 from chavanni.core.ingest.models import IngestionError
 from chavanni.core.ingest.recipes.schema import (
+    PAN_SHAPED_RE,
     BrokerRecipe,
     RecipeValidationError,
     parse_recipe_toml,
@@ -22,6 +25,9 @@ from chavanni.core.settings import (
     get_app_settings,
     set_app_settings,
 )
+
+# Control characters, and marks that make text read in another order than it is.
+_HIDDEN_CHARS_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
 
 
 class RecipeNotFoundError(IngestionError):
@@ -138,6 +144,30 @@ def matching_enabled_recipes(
     return [r for r in enabled_recipes(conn) if r.signature == sig]
 
 
+def _refuse_unsafe_text(toml_text: str) -> None:
+    """Refuse personal or hidden text anywhere in an uploaded file.
+
+    Only for uploads: recipes that are already installed must keep working.
+    """
+    for number, line in enumerate(toml_text.splitlines(), start=1):
+        if PAN_SHAPED_RE.search(line):
+            raise RecipeValidationError(f"Line {number} looks like it contains a PAN. Remove it, also from comments.")
+
+    def texts(value: object) -> Iterator[str]:
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict):
+            for key, inner in value.items():
+                yield from (key, *texts(inner))
+        elif isinstance(value, list):
+            for inner in value:
+                yield from texts(inner)
+
+    # An escape such as "backslash u001b" is plain text in the file, so the values are checked too.
+    if any(_HIDDEN_CHARS_RE.search(text) for text in (toml_text, *texts(tomllib.loads(toml_text)))):
+        raise RecipeValidationError("The recipe contains control characters or marks that reverse text. Remove them.")
+
+
 def install_user_recipe(
     conn: sqlite3.Connection,
     toml_bytes: bytes,
@@ -150,6 +180,7 @@ def install_user_recipe(
             f"Recipe id '{recipe.id}' belongs to a bundled recipe and cannot be overwritten."
         )
     clean_text = toml_bytes.decode("utf-8-sig")
+    _refuse_unsafe_text(clean_text)
     with write_tx(conn):
         existing = conn.execute(
             "SELECT 1 FROM broker_recipes WHERE id = ?", (recipe.id,)

@@ -20,6 +20,7 @@ Two complete, copyable plugins live in the repository:
 Copy one into your own repo, rename its `id` and entry points, and build for `wasm32-wasip1`:
 
 ```bash
+rustup target add wasm32-wasip1   # Rust only, once
 # Build for wasm32-wasip1 (AssemblyScript or Rust)
 pnpm install --frozen-lockfile   # asset-drift
 pnpm run build
@@ -31,11 +32,13 @@ cp target/wasm32-wasip1/release/chavanni-plugin-goal-projection.wasm plugin.wasm
 Test and zip the two files that are allowed in an upload:
 
 ```bash
-uv run chavanni ext test . --json   # offline; runs on built-in sample data
+uv run --project ~/chavanni chavanni ext test .   # offline; runs on built-in sample data
 zip my-plugin.zip manifest.toml plugin.wasm
 ```
 
-`chavanni ext test` needs a source checkout/env. In the installed app, upload the ZIP from **Settings → Extensions → Install local plugin (.zip)**. It appears as **Unverified** and starts switched off; preview it on sample data before enabling.
+`~/chavanni` stands for your clone of this repository. Add `--json` to see the whole output, `--settings '{"threshold_pct": "7"}'` to try other settings, and `--input input.json` to use your own input. What the plugin prints on stderr, such as a Rust panic, is shown too. In the app, you find it in **Last run & logs** after a failed run.
+
+Zip the two files, not the folder they are in. In the installed app, upload the ZIP from **Settings → Extensions → Install local plugin (.zip)**. It appears as **Unverified** and starts switched off; preview it on sample data before enabling.
 
 ## Manifest
 
@@ -64,7 +67,7 @@ max = "50"
 help = "Shown in Settings → Extensions."
 ```
 
-- `id` must match `^[a-z0-9][a-z0-9_-]{1,39}$`; `version` must be semver.
+- `id` must match `^[a-z0-9][a-z0-9_-]{1,39}$`; `version` is three numbers such as `1.0.0`, optionally with a pre-release or build part (`1.0.0-beta.1+build.5`).
 - Settings support `decimal`, `integer`, `boolean`, `string`, and `select` (`options` list + `default`). Up to 20 settings.
 - Keys like `network`, `http`, `secrets`, `filesystem`, and `env` are rejected.
 
@@ -92,6 +95,60 @@ Output is JSON on **WASI stdout**:
   "logs": []
 }
 ```
+
+### Views
+
+Both views have these fields. An amount is a decimal string in rupees, or `null` when Chavanni doesn't know it: show that as unknown, not as 0.
+
+| Field | Meaning |
+| --- | --- |
+| `as_of` | The date of the figures, `YYYY-MM-DD` |
+| `currency` | Always `INR` |
+| `holdings_count`, `priced_count`, `unpriced_count` | How many holdings there are, and how many have a price |
+| `cost_unknown_count` | How many holdings have an unknown cost |
+| `valuation_complete` | `true` when every holding has a price |
+
+`overview` adds:
+
+| Field | Meaning |
+| --- | --- |
+| `total_market_value` | Value of the holdings with a price. `null` when there are holdings but none has one. |
+| `cost_unknown_value` | Value of the holdings with an unknown cost |
+| `allocation_rows` | List of `label` (such as `Direct Stocks`), `count`, `priced_count`, `unpriced_count` and `market_value` |
+
+`holdings` adds `total_priced_value`, which is the same as `total_market_value` above, and `items`, one for each holding:
+
+| Field | Meaning |
+| --- | --- |
+| `instrument_id` | Number that identifies the holding, also in a proposal |
+| `name` | Name, with PANs and account numbers masked |
+| `kind` | `equity`, `etf`, `mutual_fund`, `sgb`, `fixed_deposit`, `epf`, `ppf`, `nps` or `custom` |
+| `bucket` | `equity` (shares and ETFs), `mutual_funds`, `nps` or `fixed_gold` (all the rest) |
+| `allocation_label` | Its row in `allocation_rows` |
+| `asset_class` | `equity`, `debt`, `gold`, `hybrid`, `international`, `other` or `unknown` |
+| `asset_class_source` | How the class was found, such as `kind`, `amfi_category` or `guess` |
+| `category`, `sub_category` | AMFI's scheme category, such as `Equity Scheme` and `Large Cap Fund`, or `null` |
+| `units` | Units held |
+| `cost_basis`, `cost_known` | Cost of the units held, and whether it is known |
+| `market_value`, `is_priced` | Value, and whether there is a price |
+| `currency` | Always `INR` |
+
+### Proposals
+
+```json
+{
+  "title": "Example Ltd: split 5:1",
+  "operations": [
+    {"action_kind": "SPLIT", "isin": "INE081A01012", "ex_date": "2026-06-01", "ratio_num": "5", "ratio_den": "1"}
+  ],
+  "evidence": [{"source": "NSE circular", "quote": "Face value split from Rs 10 to Rs 2"}],
+  "retry_key": "example-split-2026"
+}
+```
+
+A plugin can propose corporate actions only. `operations` has the same fields as [`propose_corporate_action`](../cli-and-mcp.md#corporate-action-fields). `title` is required, `evidence` is a list of `source` and `quote`, and there is no `choices`. Return the same proposal with the same `retry_key` in every run, and it waits in Inbox once.
+
+### Limits
 
 The full machine-readable schema is [`plugin-contract-v1.json`](../../src/chavanni/core/extensions/plugin-contract-v1.json). Money and quantities are **decimal strings**, never floats. Limits: at most 3 cards, 10 alerts, 5 proposals, 50 logs; keep decimal values as strings. Your WASM file must be ≤2 MiB, and the ZIP may contain only `manifest.toml` and the declared `.wasm` file at its root (≤2 MiB total, ≤10 entries, no symlinks/encryption).
 

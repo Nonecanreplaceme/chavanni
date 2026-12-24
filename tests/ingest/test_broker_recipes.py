@@ -25,6 +25,7 @@ from chavanni.core.ingest.recipes import (
     RecipeValidationError,
     delete_user_recipe,
     install_user_recipe,
+    list_user_recipes,
     parse_recipe_toml,
     set_recipe_enabled,
 )
@@ -570,5 +571,28 @@ def test_recipe_status_words_count_in_a_column_with_any_heading(tmp_path: Path) 
                 "acme2.csv",
             )
         assert any("Aborted" in text for text in asked.value.missing)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(
+    ("toml", "message"),
+    [
+        (_custom_toml(name="Acme \\u001b[31m"), "control characters"),
+        (_custom_toml(name="Acme \u202evsc"), "reverse text"),
+        (b"# from ABCDE1234F\n" + _custom_toml(), "Line 1 "),
+    ],
+    ids=["escaped control character", "reversed text", "PAN in a comment"],
+)
+def test_upload_refuses_hidden_or_personal_text(tmp_path: Path, toml: bytes, message: str) -> None:
+    _, conn = _setup(tmp_path)
+    try:
+        with pytest.raises(RecipeValidationError, match=message):
+            install_user_recipe(conn, toml)
+        # One that an older version accepted keeps working.
+        conn.execute("INSERT INTO broker_recipes VALUES ('acme_equity_csv', ?, '2026-01-01')", (toml.decode(),))
+        assert [r.id for r in list_user_recipes(conn)] == ["acme_equity_csv"]
+        # Hindi, Tamil and other scripts need joiners.
+        install_user_recipe(conn, _custom_toml("joined", name="\u0915\u094d\u200d\u0937"))
     finally:
         conn.close()

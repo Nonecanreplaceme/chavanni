@@ -293,4 +293,61 @@ describe("SettingsExtensionsTab", () => {
     await waitFor(() => expect(writes).toContain("DELETE /api/extensions/plugins/mine"));
     expect(setErrMsg).not.toHaveBeenCalledWith(expect.any(String));
   });
+
+  it("shows a plugin's proposals and logs, but not the logs in privacy mode", async () => {
+    const mine = {
+      ...SAMPLE_PLUGINS_RESPONSE.plugins[0],
+      enabled: true,
+      status: "active",
+      last_run_at: new Date(Date.UTC(2026, 5, 15, 20)).toISOString(),
+      last_logs: ["Looked at Example Ltd"],
+    };
+    mockFetch.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const answer = url.endsWith("/preview")
+        ? {
+            plugin_id: mine.id,
+            run_date: new Date(Date.UTC(2026, 5, 15)).toISOString().slice(0, 10),
+            permissions_summary: [],
+            cards: [],
+            alerts: [],
+            proposals: [{ title: "Example Ltd: split 5:1" }],
+            logs: ["Checked 6 holdings"],
+            duration_ms: 4,
+            fuel_consumed: 10,
+          }
+        : url.endsWith("/run")
+        ? { plugin: mine, run: { ok: true, cards_count: 0, alerts_count: 2, proposals_count: 1 } }
+        : url.includes("/settings/recipes")
+        ? []
+        : { plugins_enabled: true, plugins: [mine] };
+      return new Response(JSON.stringify(answer), { status: 200 });
+    });
+    const setStatusMsg = vi.fn();
+    const props = {
+      summary: null,
+      sampleMode: false,
+      onUpdatePreferences: vi.fn(),
+      onRunJob: vi.fn(),
+      onOpenMcpTab: vi.fn(),
+      setErrMsg: vi.fn(),
+      setStatusMsg,
+    };
+    const { rerender } = render(<SettingsExtensionsTab {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Run now" }));
+    await waitFor(() =>
+      expect(setStatusMsg).toHaveBeenCalledWith("Asset drift returned 2 alerts and 1 proposal.")
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Last run/ }));
+    expect(screen.getByText("Looked at Example Ltd")).toBeTruthy();
+    expect(screen.getByText(/01:30 IST/)).toBeTruthy();
+    rerender(<SettingsExtensionsTab {...props} privacy />);
+    expect(screen.queryByText("Looked at Example Ltd")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Preview on sample data/ }));
+    const output = await screen.findByTestId("plugin-preview-output");
+    expect(within(output).getByText("Example Ltd: split 5:1")).toBeTruthy();
+    expect(within(output).getByText("Checked 6 holdings")).toBeTruthy();
+  });
 });

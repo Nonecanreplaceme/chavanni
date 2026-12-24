@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import resource
 import struct
 import sys
@@ -18,7 +19,6 @@ from typing import Any
 
 _MAX_HEADER_BYTES = 64 * 1024
 _MAX_WASM_BYTES = 2 * 1024 * 1024
-_MAX_STDERR_EXCERPT_BYTES = 1024
 _MAX_ERROR_TEXT_CHARS = 500
 _WASM_MAGIC = b"\x00asm"
 
@@ -75,26 +75,28 @@ def _peak_rss_bytes() -> int:
     return int(usage.ru_maxrss) * 1024
 
 
-def _read_stderr_excerpt(err_path: str) -> str:
-    try:
-        with open(err_path, "rb") as fh:
-            raw = fh.read(_MAX_STDERR_EXCERPT_BYTES)
-        return raw.decode("utf-8", errors="replace").strip()
-    except OSError:
-        return ""
+def _crash_reason(exc: BaseException) -> str:
+    """The cause of a failure. Wasmtime puts it after a list of functions, which the plugin names."""
+    msg = str(exc).strip()
+    _, found, cause = msg.rpartition("Caused by:")
+    lines = [line.strip() for line in (cause if found else msg).splitlines() if line.strip()]
+    if not lines:
+        return type(exc).__name__
+    return re.sub(r"^(\d+: )?(wasm trap: )?", "", lines[0])
 
 
 def _classify_error(exc: BaseException, fuel_limit: int, remaining_fuel: int | None) -> tuple[str, str]:
-    msg = str(exc).strip()
-    low = msg.lower()
+    reason = _crash_reason(exc)
+    low = reason.lower()
     if remaining_fuel == 0 or "all fuel consumed" in low or "out of fuel" in low:
         return ("fuel_exhausted", f"Plugin exceeded fuel limit ({fuel_limit:,}).")
-    if "memory" in low and ("grow" in low or "limit" in low or "allocation" in low or "out of bounds" in low):
+    if "memory" in low and ("grow" in low or "limit" in low or "allocation" in low):
         return ("memory_limit", "Plugin exceeded linear memory limit.")
     if "file too large" in low or "efbig" in low:
         return ("output_limit", "Plugin exceeded output file size limit.")
-    short = msg.splitlines()[0] if msg else type(exc).__name__
-    return ("runtime_error", short[:_MAX_ERROR_TEXT_CHARS])
+    if "Caused by:" in str(exc):
+        reason = f"Plugin crashed: {reason}"
+    return ("runtime_error", reason[:_MAX_ERROR_TEXT_CHARS])
 
 
 def main() -> int:
@@ -133,7 +135,6 @@ def main() -> int:
                 "duration_ms": int((time.monotonic() - started) * 1000),
                 "peak_rss_bytes": _peak_rss_bytes(),
                 "stdout_bytes": 0,
-                "stderr_excerpt": "",
             }
         )
         return 1
@@ -155,7 +156,6 @@ def main() -> int:
                 "duration_ms": int((time.monotonic() - started) * 1000),
                 "peak_rss_bytes": _peak_rss_bytes(),
                 "stdout_bytes": 0,
-                "stderr_excerpt": "",
             }
         )
         return 1
@@ -223,7 +223,6 @@ def main() -> int:
                 "duration_ms": int((time.monotonic() - started) * 1000),
                 "peak_rss_bytes": _peak_rss_bytes(),
                 "stdout_bytes": stdout_bytes,
-                "stderr_excerpt": _read_stderr_excerpt(err_path),
             }
         )
         return 0
@@ -246,7 +245,6 @@ def main() -> int:
                 "duration_ms": int((time.monotonic() - started) * 1000),
                 "peak_rss_bytes": _peak_rss_bytes(),
                 "stdout_bytes": stdout_bytes,
-                "stderr_excerpt": _read_stderr_excerpt(err_path),
             }
         )
         return 1

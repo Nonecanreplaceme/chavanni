@@ -128,7 +128,7 @@ export const PluginCardView: React.FC<PluginCardViewProps> = ({
 
   return (
     <Card as="article"
-      className="p-5 space-y-4"
+      className="p-5 space-y-4 wrap-anywhere"
       data-testid={`plugin-card-${card.key}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -286,7 +286,7 @@ export const PluginCardView: React.FC<PluginCardViewProps> = ({
       )}
 
       {card.table && card.table.rows.length > 0 && (
-        <div className="overflow-x-auto border border-rule rounded-box">
+        <div className="overflow-x-auto border border-rule rounded-box wrap-normal">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="border-b border-rule bg-surface-sunken/60">

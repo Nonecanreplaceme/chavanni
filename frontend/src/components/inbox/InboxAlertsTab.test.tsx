@@ -17,6 +17,7 @@ const sampleAlertsResponse = {
     {
       id: 1,
       source: "builtin:alert_rules",
+      source_label: "Built-in rule",
       dedup_key: "ltcg_112a_headroom:cur:p012345678901",
       rule_id: "ltcg_112a_headroom",
       severity: "action",

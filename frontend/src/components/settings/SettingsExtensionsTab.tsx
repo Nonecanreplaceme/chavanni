@@ -13,6 +13,7 @@ import {
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
 import { apiJson, dataModeHeaders } from "../../lib/api";
+import { formatIst } from "../../lib/istDate";
 import { ToggleSwitch } from "../common/ToggleSwitch";
 import { PluginCardView } from "../overview/OverviewPluginCards";
 import { BrokerRecipesCard } from "./BrokerRecipesCard";
@@ -126,6 +127,16 @@ function formatProposerOutcome(res: JobRunResultPayload | void): {
     isError: false,
     message: `Scanned ${rowLabel}${countSentence}`,
   };
+}
+
+/** Such as "1 card, 2 alerts and 1 proposal", without the kinds it has none of. */
+function formatOutputCounts(cards: number, alerts: number, proposals: number): string {
+  const parts = ([[cards, "card"], [alerts, "alert"], [proposals, "proposal"]] as const)
+    .filter(([n]) => n > 0)
+    .map(([n, word]) => `${n} ${word}${n === 1 ? "" : "s"}`);
+  if (parts.length === 0) return "nothing to show";
+  const last = parts.pop();
+  return parts.length > 0 ? `${parts.join(", ")} and ${last}` : last!;
 }
 
 export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
@@ -321,7 +332,11 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
         setErrMsg(`${plugin.name} run failed: ${res.run.error ?? "error"}`);
       } else {
         setStatusMsg(
-          `${plugin.name} finished in ${res.run?.duration_ms ?? 0} ms (${res.run?.cards_count ?? 0} card).`
+          `${plugin.name} returned ${formatOutputCounts(
+            res.run?.cards_count ?? 0,
+            res.run?.alerts_count ?? 0,
+            res.run?.proposals_count ?? 0
+          )}.`
         );
       }
       await onRefresh?.();
@@ -767,7 +782,7 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                         <span>
                           Last run:{" "}
                           <strong className="text-ink">
-                            {plugin.last_run_at ?? "Never"}
+                            {plugin.last_run_at ? formatIst(plugin.last_run_at) : "Never"}
                           </strong>
                         </span>
                         {plugin.last_run_duration_ms != null && (
@@ -788,13 +803,13 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                         )}
                       </div>
                       {plugin.last_error && (
-                        <div className="text-error font-mono-code text-xs">
+                        <div className="text-error font-mono-code text-xs wrap-anywhere">
                           Error: {plugin.last_error}
                         </div>
                       )}
                       {plugin.last_logs && plugin.last_logs.length > 0 ? (
-                        <pre className="p-2 rounded-box bg-surface-sunken text-xs font-mono-code overflow-x-auto whitespace-pre-wrap">
-                          {plugin.last_logs.join("\n")}
+                        <pre className="p-2 rounded-box bg-surface-sunken text-xs font-mono-code whitespace-pre-wrap wrap-anywhere">
+                          {privacy ? "Hidden in privacy mode." : plugin.last_logs.join("\n")}
                         </pre>
                       ) : (
                         <div className="text-xs text-ink-muted">
@@ -1015,7 +1030,7 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
               </div>
             )}
             {previewErr && (
-              <Callout tone="error">
+              <Callout tone="error" className="whitespace-pre-wrap wrap-anywhere">
                 {previewErr}
               </Callout>
             )}
@@ -1034,11 +1049,35 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
                     pluginSource={modalPlugin.source}
                   />
                 ))}
-                {previewData.alerts.length > 0 && (
-                  <div className="p-3 rounded-box border border-rule bg-surface text-sm">
-                    <strong>Sample alerts ({previewData.alerts.length}):</strong>{" "}
-                    {previewData.alerts.map((a) => String(a.title ?? "")).join("; ")}
-                  </div>
+                {previewData.cards.length + previewData.alerts.length + previewData.proposals.length === 0 && (
+                  <p className="text-sm text-ink-muted">
+                    It returned no card, alert or proposal for the sample data.
+                  </p>
+                )}
+                {[
+                  { heading: "Sample alerts", lines: previewData.alerts.map((a) => String(a.title ?? "")) },
+                  {
+                    heading: "Sample proposals",
+                    lines: previewData.proposals.map((p) => String(p.title ?? "")),
+                  },
+                  { heading: "Logs", lines: previewData.logs },
+                ].map(
+                  ({ heading, lines }) =>
+                    lines.length > 0 && (
+                      <div
+                        key={heading}
+                        className="p-3 rounded-box border border-rule bg-surface text-sm wrap-anywhere"
+                      >
+                        <strong>
+                          {heading} ({lines.length})
+                        </strong>
+                        <ul className="list-disc pl-4">
+                          {lines.map((line, idx) => (
+                            <li key={idx}>{line}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )
                 )}
               </div>
             )}
