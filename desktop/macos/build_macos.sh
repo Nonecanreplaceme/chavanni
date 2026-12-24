@@ -195,6 +195,13 @@ find "$BUNDLED_PY_ROOT/bin" -mindepth 1 -maxdepth 1 \
 find "$BUNDLED_PY_ROOT" -type d -name "__pycache__" -prune -exec rm -rf {} +
 find "$BUNDLED_PY_ROOT" -type f \( -name "*.pyc" -o -name "*.pyo" \) -delete
 
+# The app never writes into itself, which would break its signature, so ship compiled files: without
+# them every start compiles all of Python again. "unchecked-hash" keeps them valid whatever dates
+# copying gives the files, and -B stops this command from saving its own imports in another format.
+echo "==> Compiling Python files..."
+"$BUNDLED_PYTHON" -I -B -m compileall -q -j 0 --invalidation-mode unchecked-hash \
+  -s "$BUNDLED_PY_ROOT" "$BUNDLED_PY_ROOT/lib/python3.12"
+
 # 7. Audit libpython3.12.dylib install name ID
 LIBPYTHON="$BUNDLED_PY_ROOT/lib/libpython3.12.dylib"
 if [[ -f "$LIBPYTHON" ]]; then
