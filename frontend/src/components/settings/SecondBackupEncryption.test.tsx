@@ -14,6 +14,7 @@ const status = (overrides: Partial<Status> = {}): Status => ({
   encrypted: false,
   latest_encrypted: false,
   plain_copies: false,
+  other_installation: false,
   ...overrides,
 });
 

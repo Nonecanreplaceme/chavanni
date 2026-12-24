@@ -144,7 +144,7 @@ Start it again after the restore, with `start` in place of `stop`. Behind a web 
    The same command accepts a `pre-migration` file (run `chavanni migrate` afterwards if older) or a `pre-restore` bundle folder (to undo a restore).
 3. Start the app again.
 
-Restore checks that the file is readable SQLite, passes `PRAGMA integrity_check`, is a Chavanni database, and is not from a newer version. An older backup is upgraded on staging. Restore replaces the database, master key, config, installation id, and statements atomically: current state is saved to `pre-restore/`, then files are swapped by rename. Failure or Ctrl+C rolls back; a killed process is finished or undone on next start. The original backup is never modified.
+Restore checks that the file is readable SQLite, passes `PRAGMA integrity_check`, is a Chavanni database, and is not from a newer version. An older backup is upgraded on staging. Restore replaces the database, master key, config, and statements atomically: current state is saved to `pre-restore/`, then files are swapped by rename. Failure or Ctrl+C rolls back; a killed process is finished or undone on next start. The original backup is never modified.
 
 ### Diagnostics
 
@@ -154,7 +154,7 @@ Restore checks that the file is readable SQLite, passes `PRAGMA integrity_check`
 
 Set it in **Settings → Sync & Backups** (or `backup_second_dir` with `confirm_backup_second_dir` via `PATCH /api/settings/preferences`). It is unavailable in sample mode.
 
-A `.chavanni-backup-folder` marker carrying this installation's id is written only by your own changes in Settings, never by a backup to a folder without one. A missing marker is always a failure, so an unmounted drive cannot silently receive copies. Re-save and confirm to mark a new drive. The data folder, config folder, `backups/`, and folders inside them are refused; same-drive or missing folders save with a visible warning. Another installation's folder is refused unless you explicitly choose **Use this folder for this installation**; its copies are untouched. If the folder is unavailable, unmarked, full, or read-only, the local backup still succeeds and Settings/Quality show the warning and latest good copy.
+A `.chavanni-backup-folder` marker carrying this installation's id is written only by your own changes in Settings, never by a backup to a folder without one. A missing marker is always a failure, so an unmounted drive cannot silently receive copies. Re-save and confirm to mark a new drive. The data folder, config folder, `backups/`, and folders inside them are refused; same-drive or missing folders save with a visible warning. Another installation's folder is refused unless you explicitly choose **Use this folder for this installation**; its copies are untouched. After restoring a backup on another computer, press that button once if it should go on using the folder: a restore never copies the installation id, so two computers can't replace each other's copies. If the folder is unavailable, unmarked, full, or read-only, the local backup still succeeds and Settings/Quality show the warning and latest good copy.
 
 In Docker Compose the folder must be mounted into **both** services, outside `/data` and `/config`. Put this in `docker-compose.override.yml` next to `docker-compose.yml`, then enter `/second-backup` in Settings:
 
@@ -192,10 +192,10 @@ Under **Original statements** in Settings you can turn off **Keep original state
 - a consistent database copy
 - the master key
 - `config.toml`
-- the installation id
+- the installation id, which a restore doesn't use
 - every raw statement under `imports/` (subfolders included; symlinks refused)
 
-It refuses an existing destination unless `--overwrite` is given. The CLI never takes the passphrase as an argument: it prompts twice or reads one line from stdin, requires at least 12 UTF-8 characters, and never logs or stores it. The file uses authenticated AES-GCM chunks with a scrypt-derived key; wrong passphrase, modified byte, reordered chunk, or truncation is refused without changing anything. Plaintext archives and master-key copies are never written to disk during backup; the finished file is read back and verified. Uncompressed size is capped at 2 GiB.
+It refuses an existing destination unless `--overwrite` is given, and then replaces only an earlier encrypted backup. The CLI never takes the passphrase as an argument: it prompts twice or reads one line from stdin, requires at least 12 UTF-8 characters, and never logs or stores it. The file uses authenticated AES-GCM chunks with a scrypt-derived key; wrong passphrase, modified byte, reordered chunk, or truncation is refused without changing anything. Plaintext archives and master-key copies are never written to disk during backup; the finished file is read back and verified. Uncompressed size is capped at 2 GiB.
 
 ```bash
 uv run chavanni backup-encrypted ~/chavanni-full-2026-12-19.chavanni-backup

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 import stat
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -350,3 +352,22 @@ def test_settings_shows_commands_that_work_for_this_kind_of_install(
     if restore is not None:
         assert summary["backups"][0]["restore_command"].startswith(restore)
     assert client.get("/api/auth/status").json()["is_desktop_app"] is (in_docker == "0")
+
+
+def test_a_killed_backup_or_upgrade_leaves_no_copy_behind_for_long(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    old = [
+        cfg.backups_dir / "daily" / ".chavanni-2025-01-01.db.abc.tmp",
+        cfg.backups_dir / "daily" / ".chavanni-2025-01-01.db.abc.tmp-journal",
+        cfg.backups_dir / "pre-migration" / ".chavanni-v8-to-v9-20250101T000000.db.abc.tmp",
+        cfg.backups_dir / "pre-upgrade" / ".chavanni-v0.4.0-to-v0.5.0-20250101T000000.db.abc.tmp",
+    ]
+    fresh = cfg.backups_dir / "daily" / ".chavanni-2025-01-02.db.def.tmp"
+    for path in (*old, fresh):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"partial")
+    for path in old:
+        os.utime(path, (time.time() - 3 * 86400,) * 2)
+    assert run_job(cfg, "backup").status == "ok"
+    assert not any(path.exists() for path in old)
+    assert fresh.exists(), "it may belong to a backup that is still running"

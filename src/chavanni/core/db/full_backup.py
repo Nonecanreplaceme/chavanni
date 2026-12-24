@@ -490,6 +490,24 @@ def create_full_backup_bytes(config: Config, conn: sqlite3.Connection, passphras
     return out.getvalue()
 
 
+def check_backup_destination(destination: Path, *, overwrite: bool) -> None:
+    """Refuse a file that a backup must not replace, such as the database itself."""
+    if not destination.exists():
+        return
+    if destination.is_dir():
+        raise BackupError(f"{destination} is a folder; choose a file path for the encrypted backup.")
+    if not overwrite:
+        raise BackupError(
+            f"{destination} already exists. Choose another file or pass --overwrite to replace it. "
+            "Nothing was changed."
+        )
+    if not destination.is_file() or not is_encrypted_full_backup_file(destination):
+        raise BackupError(
+            f"{destination} is not an encrypted Chavanni backup, so it was not replaced. Choose "
+            "another file. Nothing was changed."
+        )
+
+
 def create_full_backup_file(
     config: Config,
     conn: sqlite3.Connection,
@@ -502,13 +520,7 @@ def create_full_backup_file(
     from chavanni.core.data_mode import guard_sample_write
 
     destination = guard_sample_write(config, destination.expanduser())
-    if destination.exists() and destination.is_dir():
-        raise BackupError(f"{destination} is a folder; choose a file path for the encrypted backup.")
-    if destination.exists() and not overwrite:
-        raise BackupError(
-            f"{destination} already exists. Choose another file or pass --overwrite to replace it. "
-            "Nothing was changed."
-        )
+    check_backup_destination(destination, overwrite=overwrite)
     check_passphrase(passphrase)
     parent = destination.parent
     if not parent.is_dir():
@@ -740,6 +752,7 @@ __all__ = [
     "FullRestoreResult",
     "PassphraseError",
     "RestoreError",
+    "check_backup_destination",
     "check_passphrase",
     "create_full_backup_bytes",
     "create_full_backup_file",

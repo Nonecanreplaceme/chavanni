@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -177,6 +178,27 @@ class DatabaseAccessLock:
                         fcntl.flock(fd, fcntl.LOCK_SH)
                     finally:
                         self._exclusive = False
+
+
+def remove_stopped_restore_folders(config: Config) -> None:
+    """Remove the folders of restores that were killed. Only while holding the database lock.
+
+    A restore works in its folder under the exclusive lock, so no restore is using one now.
+    """
+    try:
+        folders = [
+            path
+            for path in config.data_dir.iterdir()
+            if re.fullmatch(r"\.restore-[a-z0-9_]{8,16}", path.name)
+            and path.is_dir()
+            and not path.is_symlink()
+        ]
+    except OSError:
+        return
+    if os.path.lexists(config.data_dir / RESTORE_JOURNAL_FILENAME):
+        return  # a restore that is still to be finished or undone needs its folder
+    for folder in folders:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 @contextmanager

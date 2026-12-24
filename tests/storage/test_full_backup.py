@@ -266,6 +266,19 @@ def test_cli_encrypted_backup_and_restore_new_machine_and_overwrite_flag(
     assert is_encrypted_full_backup_file(dest)
     assert not any("passphrase" in arg.lower() for arg in sys.argv)
 
+    # --overwrite replaces an earlier backup and nothing else, and says so before the passphrase.
+    monkeypatch.setattr(sys, "stdin", io.StringIO(PASS + "\n"))
+    cli_main(["backup-encrypted", str(dest), "--overwrite"])
+    notes = tmp_path / "notes.txt"
+    notes.write_text("mine")
+    monkeypatch.setattr(sys, "stdin", None)
+    for precious in (cfg.db_path, cfg.config_dir / "master.key", cfg.locks_dir / "database.lock", notes):
+        before = precious.read_bytes()
+        with pytest.raises(SystemExit):
+            cli_main(["backup-encrypted", str(precious), "--overwrite"])
+        assert "was not replaced" in capsys.readouterr().err
+        assert precious.read_bytes() == before
+
 
 def test_web_full_backup_endpoint_needs_full_session_and_short_passphrase_is_clean(
     tmp_path: Path,

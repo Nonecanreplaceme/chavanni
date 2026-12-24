@@ -13,16 +13,18 @@ from pathlib import Path
 
 from chavanni.core.backup_encryption import encryption_state, write_encrypted_copies
 from chavanni.core.backup_folders import (
+    ALLOWED_BACKUP_KINDS,
     SECOND_DAILY_RE,
     SECOND_MONTHLY_RE,
     SecondBackupError,
     ensure_second_folder_ready,
+    marker_problem,
     prune_own_copies,
     write_second_copy,
 )
 from chavanni.core.clock import today_ist
 from chavanni.core.config import Config
-from chavanni.core.db.backup import write_checked_backup
+from chavanni.core.db.backup import remove_old_partial_copies, write_checked_backup
 from chavanni.core.db.connect import connect_rw, write_tx
 from chavanni.core.feeds.amfi import sync_amfi_nav
 from chavanni.core.feeds.benchmark import sync_nifty_benchmark
@@ -60,6 +62,8 @@ def backup_database(conn: sqlite3.Connection, config: Config) -> dict[str, objec
 
     ensure_private_dir(daily_dir)
     ensure_private_dir(monthly_dir)
+    for kind in ALLOWED_BACKUP_KINDS:
+        remove_old_partial_copies(config.backups_dir / kind)
 
     dest = guard_sample_write(config, daily_dir / f"chavanni-{today.isoformat()}.db")
     write_checked_backup(conn, dest)
@@ -115,6 +119,8 @@ def backup_database(conn: sqlite3.Connection, config: Config) -> dict[str, objec
                     "subfolder of them. Choose a separate folder or drive."
                 )
             ensure_second_folder_ready(folder, config)
+            for kind in ("daily", "monthly"):
+                remove_old_partial_copies(folder / kind)
             encryption = encryption_state(conn, config, folder)
             if encryption.enabled:
                 daily_second, monthly_second = write_encrypted_copies(
@@ -167,8 +173,9 @@ def backup_database(conn: sqlite3.Connection, config: Config) -> dict[str, objec
                 "path": str(folder),
                 "status": "failed",
                 "error": message,
-                # Lets Settings drop this message once the passphrase is entered.
+                # Let Settings drop this message once the passphrase is entered or the folder is marked.
                 "passphrase_needed": encryption is not None and encryption.problem is not None,
+                "folder_not_ready": marker_problem(folder, config) is not None,
                 **previous,
             }
             log.warning("Second backup folder %s failed: %s", folder, message)

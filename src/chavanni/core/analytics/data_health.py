@@ -40,6 +40,7 @@ from chavanni.core.backup_folders import (
     ENCRYPTED_COPY_EXTENSION,
     copy_meta_path,
     marker_problem,
+    read_marker,
     read_second_copy_metadata,
 )
 from chavanni.core.clock import to_ist_date, today_ist
@@ -755,6 +756,7 @@ def second_backup_status(
         "last_attempt_at": None,
         "last_attempt_status": None,
         "same_device": None,
+        "other_installation": False,
         "encrypted": False,
         "encryption_error": None,
         "latest_encrypted": False,
@@ -776,6 +778,7 @@ def second_backup_status(
         """
     ).fetchall()
     last_run_failed = False
+    problem = marker_problem(folder, cfg)
     for run_row in run_rows:
         try:
             summary = json.loads(run_row["summary"] or "{}")
@@ -791,8 +794,11 @@ def second_backup_status(
                 else None
             )
             out["last_attempt_status"] = second.get("status")
-            # A passphrase entered since then, or encryption turned off, has settled that failure.
-            settled = bool(second.get("passphrase_needed")) and encryption.problem is None
+            # A passphrase entered since then, encryption turned off, or the folder marked for this
+            # installation has settled that failure.
+            settled = (bool(second.get("passphrase_needed")) and encryption.problem is None) or (
+                bool(second.get("folder_not_ready")) and problem is None
+            )
             last_run_failed = second.get("status") == "failed" and not settled
             if last_run_failed:
                 out["error"] = redact_text(
@@ -805,8 +811,11 @@ def second_backup_status(
             out["size_bytes"] = second.get("size_bytes")
             out["modified_at"] = second.get("modified_at")
 
-    problem = marker_problem(folder, cfg)
     if problem is not None:
+        marker = read_marker(folder)
+        out["other_installation"] = (
+            marker is not None and marker["installation_id"] != installation_id(cfg)
+        )
         out["status"] = "unavailable"
         out["error"] = problem
         return out

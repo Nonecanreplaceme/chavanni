@@ -98,7 +98,7 @@ export const SecondBackupCard: React.FC<SecondBackupCardProps> = ({
           <Button disabled={busy || draft.trim() === saved} onClick={() => save(draft, false)}>
             Save folder
           </Button>
-          {needsConfirm && draft.trim() && (
+          {(needsConfirm || (status?.other_installation && draft.trim() === saved)) && draft.trim() && (
             <Button disabled={busy} onClick={() => save(draft, true)}>
               Use this folder for this installation
             </Button>

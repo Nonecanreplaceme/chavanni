@@ -36,6 +36,7 @@ from chavanni.core.db.connect import (
 )
 from chavanni.core.db.full_backup import (
     PassphraseError,
+    check_backup_destination,
     create_full_backup_file,
     is_encrypted_full_backup_file,
     restore_full_backup,
@@ -53,6 +54,7 @@ from chavanni.core.db.restore import (
     DatabaseInUseError,
     RestoreError,
     database_access_lock,
+    remove_stopped_restore_folders,
     restore_database,
 )
 from chavanni.core.feeds import immediate as import_prices
@@ -345,7 +347,7 @@ def _main(argv: list[str] | None = None) -> None:
     p_full_backup.add_argument(
         "--overwrite",
         action="store_true",
-        help="Replace the destination file if it already exists",
+        help="Replace an earlier encrypted backup at that path",
     )
 
     p_ext = sub.add_parser("ext", help="Test local WASM plugins offline in the sandbox")
@@ -593,6 +595,7 @@ def _main(argv: list[str] | None = None) -> None:
         except OSError as exc:
             _emit_start_error_if_needed(plain_error(exc))
             raise
+        remove_stopped_restore_folders(cfg)
         try:
             _run_command(args, cfg, initial_state, db_lock=db_lock)
         except (
@@ -1023,21 +1026,8 @@ def _run_command(
 
     if args.command in ("backup-encrypted", "backup-full"):
         _prepare_nonservice_database(cfg, state=db_state)
-        destination = args.file.expanduser()
-        if destination.exists() and destination.is_dir():
-            print(
-                f"Error: {destination} is a folder; choose a file path for the encrypted backup.",
-                file=sys.stderr,
-            )
-            raise SystemExit(1)
-        if destination.exists() and not args.overwrite:
-            print(
-                f"Error: {destination} already exists. Choose another file or pass --overwrite "
-                "to replace it. Nothing was changed.",
-                file=sys.stderr,
-            )
-            raise SystemExit(1)
         try:
+            check_backup_destination(args.file.expanduser(), overwrite=args.overwrite)
             passphrase = _read_passphrase("Passphrase for the encrypted backup: ", confirm=True)
             conn = connect_rw(cfg.db_path)
             try:
