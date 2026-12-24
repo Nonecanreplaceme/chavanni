@@ -20,7 +20,7 @@ import re
 import secrets as py_secrets
 import sqlite3
 import unicodedata
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -54,6 +54,8 @@ from chavanni.core.secrets import (
 log = logging.getLogger(__name__)
 
 BUILTIN_SOURCE = "builtin:alert_rules"
+# In the config folder: the certificate of the user's own authority, for a server on their network.
+WEBHOOK_CA_FILENAME = "webhook-ca.pem"
 DEFAULT_CHANNEL = "core:webhook"
 
 SEVERITIES: tuple[str, ...] = ("info", "warning", "action")
@@ -712,6 +714,24 @@ def _build_preset_request(
     raise WebhookConfigError(f"Unsupported webhook preset '{preset}'.")
 
 
+def _outbound_link(config: Config, link: str) -> str:
+    """The alert's page with your Chavanni address, so a phone can open it. Without one, its path."""
+    return f"{config.public_origin}{link}" if link and config.public_origin else link
+
+
+def _without_own_address(config: Config, payload: bytes) -> bytes:
+    """What the privacy guard reads. A host name such as `tailb1234c` can look like part of a PAN."""
+    return payload.replace(config.public_origin.encode(), b"") if config.public_origin else payload
+
+
+def _webhook_policy(config: Config, *, allow_local: bool) -> SafeHttpPolicy:
+    ca_file = config.config_dir / WEBHOOK_CA_FILENAME
+    return SafeHttpPolicy(
+        allow_local_address=allow_local,
+        extra_ca_file=ca_file if allow_local and ca_file.is_file() else None,
+    )
+
+
 def _load_webhook_secrets(
     conn: sqlite3.Connection,
     config: Config,
@@ -741,13 +761,19 @@ def _load_webhook_secrets(
 # ---------------------------------------------------------------------------
 
 
-def alerts_status(conn: sqlite3.Connection) -> tuple[int, str]:
-    """Return `(active_alert_count, alerts_version)` using one consistent `state = 'active'` definition."""
+def alerts_status(conn: sqlite3.Connection) -> tuple[int, int, str]:
+    """Return `(active_alert_count, other_alert_count, alerts_version)`.
+
+    The second count leaves out alerts about an item that is itself waiting in To review, so the
+    number on Inbox counts it once.
+    """
     try:
         row = conn.execute(
             """
             SELECT
                 SUM(CASE WHEN state = 'active' THEN 1 ELSE 0 END) AS active_count,
+                SUM(CASE WHEN state = 'active' AND COALESCE(rule_id, '') <> 'corporate_action_review'
+                    THEN 1 ELSE 0 END) AS other_count,
                 COUNT(*) AS total_count,
                 MAX(updated_at) AS max_updated,
                 MAX(id) AS max_id
@@ -764,16 +790,17 @@ def alerts_status(conn: sqlite3.Connection) -> tuple[int, str]:
             "SELECT enabled, paused_at, config_revision, last_test_at FROM alert_webhook_config WHERE id = 1"
         ).fetchone()
     except sqlite3.OperationalError:
-        return 0, ""
+        return 0, 0, ""
 
     active_count = int(row["active_count"] or 0) if row is not None else 0
+    other_count = int(row["other_count"] or 0) if row is not None else 0
     version = (
         f"a:{row['total_count']}:{row['max_id'] or 0}:{row['max_updated'] or ''}"
         f"|d:{deliv['cnt']}:{deliv['max_id'] or 0}:{deliv['max_updated'] or ''}"
         f"|w:{wh['enabled'] if wh else 0}:{wh['paused_at'] or '' if wh else ''}"
         f":{wh['config_revision'] if wh else 0}:{wh['last_test_at'] or '' if wh else ''}"
     )
-    return active_count, version
+    return active_count, other_count, version
 
 
 def _get_webhook_row(conn: sqlite3.Connection) -> sqlite3.Row:
@@ -944,6 +971,9 @@ def ingest_alerts(
 
             alert_id = int(existing["id"])
             state = str(existing["state"])
+            if state == "dismissed" and existing["figure_unknown"] and not fig_unk:
+                # Dismissing "can't be calculated" isn't dismissing the figure that is known now.
+                state = "resolved"
 
             if state == "dismissed":
                 conn.execute(
@@ -994,7 +1024,7 @@ def ingest_alerts(
                 conn.execute(
                     """
                     UPDATE alerts
-                    SET state = 'active', resolved_at = NULL,
+                    SET state = 'active', resolved_at = NULL, dismissed_at = NULL,
                         severity = ?, title = ?, body = ?, link = ?, figure_unknown = ?,
                         last_seen_at = ?, updated_at = ?
                     WHERE id = ?
@@ -1039,12 +1069,16 @@ def resolve_missing_builtin_alerts(
     *,
     evaluated_rule_ids: Iterable[str],
     active_dedup_keys_by_rule: Mapping[str, set[str]],
+    disabled_rule_ids: Collection[str] = (),
+    unknown_key_prefixes: tuple[str, ...] = (),
     now: datetime | None = None,
 ) -> int:
-    """Resolve active or snooze-expired built-in alerts whose condition cleared.
+    """Resolve built-in alerts whose condition cleared.
 
     Only touches rules in `evaluated_rule_ids` so a rule that failed during evaluation keeps its
-    existing alerts untouched. Dismissed alerts stay dismissed.
+    existing alerts untouched. A dismissed alert is resolved too, so that the problem raises a new
+    alert if it returns. It stays dismissed when the rule is turned off, or when the check couldn't
+    be made (`unknown_key_prefixes`), because then nobody knows that the condition cleared.
     """
     rule_ids = list(evaluated_rule_ids)
     if not rule_ids:
@@ -1057,11 +1091,11 @@ def resolve_missing_builtin_alerts(
         placeholders = ",".join("?" for _ in rule_ids)
         rows = conn.execute(
             f"""
-            SELECT id, rule_id, dedup_key, state, snoozed_until
+            SELECT id, rule_id, dedup_key, state
             FROM alerts
             WHERE source = ?
               AND rule_id IN ({placeholders})
-              AND state IN ('active', 'snoozed')
+              AND state IN ('active', 'snoozed', 'dismissed')
             """,
             (BUILTIN_SOURCE, *rule_ids),
         ).fetchall()
@@ -1070,31 +1104,49 @@ def resolve_missing_builtin_alerts(
             dedup_key = str(row["dedup_key"])
             if dedup_key in active_dedup_keys_by_rule.get(rule_id, set()):
                 continue
-            if str(row["state"]) == "snoozed":
-                until_dt = _parse_iso_utc(row["snoozed_until"])
-                if until_dt is not None and until_dt > now_dt:
-                    # Keep snoozed until snooze expires? Or resolve immediately since cleared?
-                    # Resolving when snooze expires (or immediately) prevents waking a fixed alert.
-                    pass
-            alert_id = int(row["id"])
-            conn.execute(
-                """
-                UPDATE alerts
-                SET state = 'resolved', snoozed_until = NULL, resolved_at = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (now_iso, now_iso, alert_id),
-            )
-            conn.execute(
-                """
-                UPDATE alert_deliveries
-                SET status = 'cancelled', next_attempt_at = NULL, updated_at = ?
-                WHERE alert_id = ? AND status = 'pending'
-                """,
-                (now_iso, alert_id),
-            )
+            if str(row["state"]) == "dismissed" and (
+                rule_id in disabled_rule_ids or dedup_key.startswith(unknown_key_prefixes)
+            ):
+                continue
+            _resolve_alert_tx(conn, int(row["id"]), now_iso)
             resolved += 1
     return resolved
+
+
+def _resolve_alert_tx(conn: sqlite3.Connection, alert_id: int, now_iso: str) -> None:
+    conn.execute(
+        """
+        UPDATE alerts
+        SET state = 'resolved', snoozed_until = NULL, dismissed_at = NULL, resolved_at = ?,
+            updated_at = ?
+        WHERE id = ?
+        """,
+        (now_iso, now_iso, alert_id),
+    )
+    conn.execute(
+        """
+        UPDATE alert_deliveries
+        SET status = 'cancelled', next_attempt_at = NULL, updated_at = ?
+        WHERE alert_id = ? AND status = 'pending'
+        """,
+        (now_iso, alert_id),
+    )
+
+
+def review_item_alert_key(item_id: int) -> str:
+    return f"corporate_action_review:item:{item_id}"
+
+
+def close_review_item_alert(conn: sqlite3.Connection, item_id: int) -> None:
+    """Close the alert about a To review item that was just handled (inside the caller's transaction)."""
+    for row in conn.execute(
+        """
+        SELECT id FROM alerts
+        WHERE source = ? AND dedup_key = ? AND state IN ('active', 'snoozed')
+        """,
+        (BUILTIN_SOURCE, review_item_alert_key(item_id)),
+    ).fetchall():
+        _resolve_alert_tx(conn, int(row["id"]), _now_utc_iso())
 
 
 def dismiss_alert(conn: sqlite3.Connection, alert_id: int) -> dict[str, Any] | None:
@@ -1340,11 +1392,12 @@ def list_alerts(conn: sqlite3.Connection, *, state: str = "active") -> dict[str,
         ORDER BY id DESC LIMIT 1
         """
     ).fetchone()
-    active_count, version = alerts_status(conn)
+    active_count, other_count, version = alerts_status(conn)
     return {
         "alerts": [_serialize_alert_row(conn, r) for r in rows],
         "counts": counts,
         "active_alert_count": active_count,
+        "other_alert_count": other_count,
         "alerts_version": version,
         "webhook_enabled": bool(wh["enabled"]),
         "webhook_paused": bool(wh["paused_at"]),
@@ -1779,13 +1832,13 @@ def send_test_webhook(conn: sqlite3.Connection, config: Config) -> dict[str, Any
             content_type=content_type,
             title=title,
             body=body,
-            link=link,
+            link=_outbound_link(config, link),
             severity="info",
         )
         assert_outbound_privacy(
             snapshot=snapshot,
             fields={"title": title, "body": body, "link": link},
-            rendered_body=payload_bytes,
+            rendered_body=_without_own_address(config, payload_bytes),
             content_type=eff_ct,
             dynamic_headers=dyn_headers,
         )
@@ -1796,7 +1849,7 @@ def send_test_webhook(conn: sqlite3.Connection, config: Config) -> dict[str, Any
             url,
             headers=headers,
             content=payload_bytes,
-            policy=SafeHttpPolicy(allow_local_address=allow_local),
+            policy=_webhook_policy(config, allow_local=allow_local),
         )
         status_code = resp.status_code
         if 200 <= resp.status_code < 300:
@@ -2166,7 +2219,7 @@ def deliver_due_alerts(
                         content_type=str(item["content_type"]),
                         title=str(item["title"]),
                         body=str(item["body"]),
-                        link=str(item["link"]),
+                        link=_outbound_link(config, str(item["link"])),
                         severity=str(item["severity"]),
                     )
                     assert_outbound_privacy(
@@ -2176,7 +2229,7 @@ def deliver_due_alerts(
                             "body": str(item["body"]),
                             "link": str(item["link"]),
                         },
-                        rendered_body=payload_bytes,
+                        rendered_body=_without_own_address(config, payload_bytes),
                         content_type=eff_ct,
                         dynamic_headers=dyn_headers,
                     )
@@ -2185,7 +2238,7 @@ def deliver_due_alerts(
                         url,
                         headers=headers,
                         content=payload_bytes,
-                        policy=SafeHttpPolicy(allow_local_address=bool(item["allow_local_address"])),
+                        policy=_webhook_policy(config, allow_local=bool(item["allow_local_address"])),
                     )
                     outcome_http = resp.status_code
                     if 200 <= resp.status_code < 300:

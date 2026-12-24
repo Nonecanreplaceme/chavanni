@@ -39,7 +39,7 @@ def _review_queue_status(ctx) -> tuple[int, str]:
         return 0, ""
 
 
-def _alerts_status(ctx) -> tuple[int, str]:
+def _alerts_status(ctx) -> tuple[int, int, str]:
     try:
         from chavanni.core.alerts import alerts_status
         from chavanni.core.db.connect import connect_ro
@@ -50,7 +50,7 @@ def _alerts_status(ctx) -> tuple[int, str]:
         finally:
             conn.close()
     except (OSError, sqlite3.Error):
-        return 0, ""
+        return 0, 0, ""
 
 
 def _plugins_version(ctx) -> str:
@@ -72,7 +72,7 @@ def _response(controller: DataModeController) -> DataModeResponse:
     try:
         mode = ctx.mode
         pending_count, queue_ver = _review_queue_status(ctx)
-        active_alerts, alerts_ver = _alerts_status(ctx)
+        active_alerts, other_alerts, alerts_ver = _alerts_status(ctx)
         return DataModeResponse(
             data_mode=mode,
             sample_database_path=(
@@ -82,6 +82,7 @@ def _response(controller: DataModeController) -> DataModeResponse:
             pending_review_count=pending_count,
             review_queue_version=queue_ver,
             active_alert_count=active_alerts,
+            other_alert_count=other_alerts,
             alerts_version=alerts_ver,
             plugins_version=_plugins_version(ctx),
         )

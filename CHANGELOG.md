@@ -39,6 +39,9 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - Approved changes to the same transaction, or to transactions of the same day, can be undone one after another in **To review**, newest first.
 - **To review** no longer says that nothing is waiting when the list couldn't be loaded, stops offering an item that was handled in another tab, and shows the whole impact table on a laptop.
 - **Holdings** says when NPS couldn't be loaded, instead of "0 schemes".
+- An alert about a corporate action closes when you approve or reject it, and the number on **Inbox** counts the two once. A dismissed alert returns if its problem goes away and comes back.
+- **Phone webhook:** `{link}` is a full address that a phone can open, when Chavanni knows its own (`CHAVANNI_ORIGIN`). If your template puts an address before `{link}`, remove it. A server on your own network can use a certificate from your own authority. **Send test** waits until your changes are saved.
+- Alert times are in IST and say so, and messages about a rule's settings use the names on the page.
 - **Sync feeds** and `chavanni run sync-all` carry on when one source fails, and name what wasn't updated. A scheduled sync that fails, for example before Wi-Fi is up, is tried again within minutes.
 - A share consolidation, capital reduction or merger that NSE lists with only a record date now appears in **To review** as "needs details". More of NSE's short forms, such as `CNSLDATN` for a consolidation, are recognised.
 - Buttons, tabs and switches show the hand cursor in every theme, by [Karan Sharma](https://github.com/mr-karan) (#295).

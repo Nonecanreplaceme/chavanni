@@ -28,6 +28,7 @@ import time
 from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -200,6 +201,8 @@ class SafeEgressResponseTooLargeError(SafeEgressError):
 @dataclass(frozen=True, slots=True)
 class SafeHttpPolicy:
     allow_local_address: bool = False
+    # A certificate authority of the user's own, trusted in addition to the public ones.
+    extra_ca_file: Path | None = None
     connect_timeout_s: float = 5.0
     read_timeout_s: float = 10.0
     write_timeout_s: float = 10.0
@@ -253,7 +256,7 @@ def parse_and_validate_egress_url(url: str) -> ValidatedUrl:
         raise SafeEgressPolicyError("invalid_url", "Webhook URL is malformed.") from exc
 
     if parsed.scheme.lower() != "https":
-        raise SafeEgressPolicyError("https_required", "Webhook URL must use https://.")
+        raise SafeEgressPolicyError("https_required", "Webhook URL must start with https://. Alerts are never sent unencrypted.")
     if not parsed.netloc:
         raise SafeEgressPolicyError("invalid_url", "Webhook URL is missing a host.")
     if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
@@ -672,11 +675,16 @@ class _PinnedIPNetworkBackend(httpcore.NetworkBackend):
         time.sleep(seconds)
 
 
-def _default_ssl_context() -> ssl.SSLContext:
+def _default_ssl_context(extra_ca_file: Path | None = None) -> ssl.SSLContext:
     # trust_env=False ignores SSL_CERT_FILE/SSL_CERT_DIR and uses certifi's CA bundle.
     ctx = httpx.create_ssl_context(verify=True, trust_env=False)
     ctx.check_hostname = True
     ctx.verify_mode = ssl.CERT_REQUIRED
+    if extra_ca_file is not None:
+        try:
+            ctx.load_verify_locations(cafile=str(extra_ca_file))
+        except (OSError, ssl.SSLError) as exc:
+            raise SafeEgressTlsError(f"{extra_ca_file.name} isn't a readable PEM certificate.") from exc
     return ctx
 
 
@@ -718,7 +726,7 @@ def safe_request(
         deadline=deadline,
         tls_error_sink=tls_errors,
     )
-    ctx = ssl_context if ssl_context is not None else _default_ssl_context()
+    ctx = ssl_context if ssl_context is not None else _default_ssl_context(pol.extra_ca_file)
 
     def _rem(cap: float) -> float:
         return max(0.001, min(cap, deadline - time.monotonic()))

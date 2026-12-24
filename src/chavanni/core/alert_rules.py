@@ -27,13 +27,14 @@ from chavanni.core.alerts import (
     ingest_alerts,
     mask_account_external_id,
     resolve_missing_builtin_alerts,
+    review_item_alert_key,
 )
 from chavanni.core.analytics.data_health import (
     _feed_stale_limit,
     _source_label,
     statement_source_limit_days,
 )
-from chavanni.core.clock import today_ist
+from chavanni.core.clock import to_ist_date, today_ist
 from chavanni.core.config import Config
 from chavanni.core.db.connect import connect_ro, write_tx
 from chavanni.core.feeds.nps import NPS_NAV_SOURCE
@@ -159,7 +160,7 @@ def _validate_mmdd(raw: Any, field_name: str) -> str | None:
     s = str(raw).strip()
     m = _MMDD_RE.fullmatch(s)
     if not m:
-        raise AlertValidationError(f"{field_name} must be in MM-DD format (e.g. '03-01').")
+        raise AlertValidationError(f"{field_name} must be a month and day, such as 03-01.")
     month = int(m.group(1))
     day = int(m.group(2))
     if not (1 <= month <= 12):
@@ -181,13 +182,13 @@ def validate_rule_config(rule_id: str, raw_config: Mapping[str, Any]) -> dict[st
         try:
             min_val = Decimal(str(raw_min))
         except (InvalidOperation, ValueError) as exc:
-            raise AlertValidationError("min_headroom_inr must be a valid number.") from exc
+            raise AlertValidationError("Min headroom must be a number.") from exc
         if not min_val.is_finite() or min_val < Decimal("1") or min_val > Decimal("10000000"):
-            raise AlertValidationError("min_headroom_inr must be between 1 and 10,000,000.")
-        start_mmdd = _validate_mmdd(raw_config.get("window_start_mmdd"), "window_start_mmdd")
-        end_mmdd = _validate_mmdd(raw_config.get("window_end_mmdd"), "window_end_mmdd")
+            raise AlertValidationError("Min headroom must be between ₹1 and ₹1,00,00,000.")
+        start_mmdd = _validate_mmdd(raw_config.get("window_start_mmdd"), "Window start")
+        end_mmdd = _validate_mmdd(raw_config.get("window_end_mmdd"), "Window end")
         if end_mmdd is not None and start_mmdd is None:
-            raise AlertValidationError("window_end_mmdd cannot be set without window_start_mmdd.")
+            raise AlertValidationError("Window end needs a Window start too.")
         if start_mmdd is not None and end_mmdd is None:
             end_mmdd = "03-31"
         if start_mmdd is not None and end_mmdd is not None:
@@ -212,9 +213,9 @@ def validate_rule_config(rule_id: str, raw_config: Mapping[str, Any]) -> dict[st
             try:
                 days = int(raw_days)
             except (TypeError, ValueError) as exc:
-                raise AlertValidationError("max_age_days must be an integer or null.") from exc
+                raise AlertValidationError("Max import age must be a whole number of days, or blank.") from exc
             if not (1 <= days <= 3650):
-                raise AlertValidationError("max_age_days must be between 1 and 3650.")
+                raise AlertValidationError("Max import age must be between 1 and 3650 days.")
         return {"max_age_days": days}
 
     if rule_id == "price_feed_stale":
@@ -225,9 +226,9 @@ def validate_rule_config(rule_id: str, raw_config: Mapping[str, Any]) -> dict[st
             try:
                 days = int(raw_days)
             except (TypeError, ValueError) as exc:
-                raise AlertValidationError("max_age_days must be an integer or null.") from exc
+                raise AlertValidationError("Max data age must be a whole number of days, or blank.") from exc
             if not (1 <= days <= 365):
-                raise AlertValidationError("max_age_days must be between 1 and 365.")
+                raise AlertValidationError("Max data age must be between 1 and 365 days.")
         raw_feeds = raw_config.get("feeds", list(SUPPORTED_PRICE_FEEDS))
         if not isinstance(raw_feeds, list) or not raw_feeds:
             raise AlertValidationError("Select at least one price feed.")
@@ -245,12 +246,12 @@ def validate_rule_config(rule_id: str, raw_config: Mapping[str, Any]) -> dict[st
         try:
             pct = Decimal(str(raw_pct))
         except (InvalidOperation, ValueError) as exc:
-            raise AlertValidationError("max_pct must be a valid number.") from exc
+            raise AlertValidationError("Max weight must be a number.") from exc
         if not pct.is_finite() or pct < Decimal("1") or pct > Decimal("99.9"):
-            raise AlertValidationError("max_pct must be between 1 and 99.9.")
+            raise AlertValidationError("Max weight must be between 1% and 99.9%.")
         scope = str(raw_config.get("scope", "family")).strip()
         if scope not in ("family", "per_pan"):
-            raise AlertValidationError("scope must be 'family' or 'per_pan'.")
+            raise AlertValidationError("Scope must be 'family' or 'per_pan'.")
         return {"max_pct": format(pct.normalize(), "f"), "scope": scope}
 
     if rule_id == "corporate_action_review":
@@ -701,6 +702,10 @@ def _eval_price_feed_stale(
     return out
 
 
+# Ends the key of "can't tell" alerts; what comes before it starts the keys of that scope's alerts.
+_VALUATION_INCOMPLETE = "valuation_incomplete"
+
+
 def _holding_valuation_incomplete(h: Any) -> bool:
     if h.market_value is None:
         return True
@@ -742,7 +747,7 @@ def _eval_holding_concentration(
             out.append(
                 AlertInput(
                     source=BUILTIN_SOURCE,
-                    dedup_key=f"holding_concentration:{scope_key}:valuation_incomplete",
+                    dedup_key=f"holding_concentration:{scope_key}:{_VALUATION_INCOMPLETE}",
                     rule_id="holding_concentration",
                     severity=severity,
                     title=f"Holding concentration unknown ({scope_label})",
@@ -762,7 +767,7 @@ def _eval_holding_concentration(
             out.append(
                 AlertInput(
                     source=BUILTIN_SOURCE,
-                    dedup_key=f"holding_concentration:{scope_key}:valuation_incomplete",
+                    dedup_key=f"holding_concentration:{scope_key}:{_VALUATION_INCOMPLETE}",
                     rule_id="holding_concentration",
                     severity=severity,
                     title=f"Holding concentration unknown ({scope_label})",
@@ -853,14 +858,16 @@ def _eval_corporate_action_review(
         title_text = redact_text(str(row["title"] or "Corporate action"))
         summary_text = redact_text(str(row["summary"] or "").strip())
         producer_label = redact_text(str(row["producer_label"] or "Review queue"))
-        created_date = str(row["created_at"] or "")[:10] or "recently"
+        created_date = to_ist_date(str(row["created_at"])).isoformat()
         summary_part = f" ({summary_text})" if summary_text else ""
 
         is_notice_only = op_kinds == {"corporate_action_notice"}
         if is_notice_only:
-            title = f"Corporate action needs details: {title_text}"
+            title = title_text
+            if "needs details" not in title.lower():
+                title = f"Corporate action needs details: {title}"
             body = (
-                f"{producer_label} flagged {title_text}{summary_part} on {created_date}. "
+                f"{producer_label} flagged this on {created_date}. "
                 "Open Inbox → To review to inspect the notice and enter the details manually."
             )
         else:
@@ -873,7 +880,7 @@ def _eval_corporate_action_review(
         out.append(
             AlertInput(
                 source=BUILTIN_SOURCE,
-                dedup_key=f"corporate_action_review:item:{item_id}",
+                dedup_key=review_item_alert_key(item_id),
                 rule_id="corporate_action_review",
                 severity=severity,
                 title=title,
@@ -945,6 +952,7 @@ def evaluate_alert_rules(
 
         all_items: list[AlertInput] = []
         evaluated_rule_ids: list[str] = []
+        disabled_rule_ids: set[str] = set()
         active_keys_by_rule: dict[str, set[str]] = {rid: set() for rid in RULE_IDS}
         failed_rules = 0
 
@@ -956,6 +964,7 @@ def evaluate_alert_rules(
             if not int(r["enabled"]):
                 # Disabled rule: mark as evaluated with empty active keys so old active alerts resolve.
                 evaluated_rule_ids.append(rid)
+                disabled_rule_ids.add(rid)
                 continue
             severity = str(r["severity"])
             try:
@@ -1009,6 +1018,12 @@ def evaluate_alert_rules(
             conn,
             evaluated_rule_ids=evaluated_rule_ids,
             active_dedup_keys_by_rule=active_keys_by_rule,
+            disabled_rule_ids=disabled_rule_ids,
+            unknown_key_prefixes=tuple(
+                item.dedup_key.removesuffix(_VALUATION_INCOMPLETE)
+                for item in all_items
+                if item.dedup_key.endswith(_VALUATION_INCOMPLETE)
+            ),
             now=now_utc,
         )
         return {

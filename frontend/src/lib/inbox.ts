@@ -286,7 +286,7 @@ export interface InboxPageProps {
   onChangeSubTab?: (tab: InboxSubTab) => void;
   onReviewMutated?: () => Promise<void>;
   onQueueStatus?: (pendingCount: number, version: string) => void;
-  onAlertsStatus?: (activeCount: number, version: string) => void;
+  onAlertsStatus?: (activeCount: number, otherCount: number, version: string) => void;
   privacy: boolean;
   sampleMode?: boolean;
   /** Whether files wait in Import; kept current even while the page is hidden. */

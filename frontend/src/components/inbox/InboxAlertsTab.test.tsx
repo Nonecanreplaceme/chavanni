@@ -49,6 +49,7 @@ const sampleAlertsResponse = {
   ],
   counts: { active: 1, snoozed: 0, dismissed: 0, resolved: 0 },
   active_alert_count: 1,
+  other_alert_count: 1,
   alerts_version: "v1",
   webhook_enabled: true,
   webhook_paused: true,
@@ -134,6 +135,17 @@ describe("InboxAlertsTab", () => {
     await waitFor(() => {
       expect(screen.getByText(/Delivered \(HTTP 200\)/i)).toBeTruthy();
     });
+
+    // The test uses the saved settings, so it waits until the form has nothing else.
+    const service = screen.getByRole("combobox", { name: "Webhook preset" });
+    const sendTest = screen.getByRole<HTMLButtonElement>("button", { name: "Send test" });
+    await userEvent.selectOptions(service, "ntfy");
+    expect(sendTest.disabled).toBe(true);
+    expect(screen.queryByText(/Delivered/)).toBeNull();
+    await userEvent.selectOptions(service, "telegram");
+    expect(sendTest.disabled).toBe(false);
+    await userEvent.type(screen.getByLabelText(/Telegram Bot Token/), "x");
+    expect(sendTest.disabled).toBe(true);
   });
 
   it("resets allow_local_address when ntfy server URL changes and shows reconfirm checkbox", async () => {
@@ -160,7 +172,7 @@ describe("InboxAlertsTab", () => {
     await userEvent.click(screen.getByRole("button", { name: /Phone webhook/i }));
 
     const localBox = await screen.findByRole("checkbox", {
-      name: /Allow local or private network address/i,
+      name: /Allow a server on your own network/i,
     });
     expect(localBox.getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("checkbox", { name: /Reconfirm saved credentials/i })).toBeTruthy();
@@ -180,6 +192,7 @@ describe("InboxAlertsTab", () => {
         updated: 1,
         resolved: 0,
         active_alert_count: 1,
+        other_alert_count: 1,
         alerts_version: "v2",
       }) // POST /api/alerts/run
       .mockResolvedValueOnce(sampleAlertsResponse) // reload

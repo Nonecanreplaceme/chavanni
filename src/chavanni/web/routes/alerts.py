@@ -122,10 +122,11 @@ def run_alerts_now(request: Request, conn: DbDep) -> AlertRunResponse:
     summary = evaluate_alert_rules(conn, cfg)
     if summary.get("enqueued_deliveries", 0) > 0:
         _spawn_delivery_worker(request, cfg)
-    active_count, version = alerts_status(conn)
+    active_count, other_count, version = alerts_status(conn)
     return AlertRunResponse(
         **summary,
         active_alert_count=active_count,
+        other_alert_count=other_count,
         alerts_version=version,
     )
 

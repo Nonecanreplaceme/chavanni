@@ -409,10 +409,12 @@ const AppRoot: React.FC = () => {
   const [polledPendingReviewCount, setPolledPendingReviewCount] = useState<number | null>(null);
   const [polledReviewQueueVersion, setPolledReviewQueueVersion] = useState<string>("");
   const [polledActiveAlertCount, setPolledActiveAlertCount] = useState<number | null>(null);
+  const [polledOtherAlertCount, setPolledOtherAlertCount] = useState<number | null>(null);
   const [polledAlertsVersion, setPolledAlertsVersion] = useState<string>("");
   const pendingReviewCount = polledPendingReviewCount ?? meta?.pending_review_count ?? 0;
   const reviewQueueVersion = polledReviewQueueVersion || meta?.review_queue_version || "";
   const activeAlertCount = polledActiveAlertCount ?? meta?.active_alert_count ?? 0;
+  const otherAlertCount = polledOtherAlertCount ?? meta?.other_alert_count ?? 0;
   const alertsVersion = polledAlertsVersion || meta?.alerts_version || "";
 
   useEffect(() => {
@@ -424,6 +426,7 @@ const AppRoot: React.FC = () => {
     }
     if (meta?.active_alert_count !== undefined) {
       setPolledActiveAlertCount(meta.active_alert_count);
+      setPolledOtherAlertCount(meta.other_alert_count);
     }
     if (meta?.alerts_version) {
       setPolledAlertsVersion(meta.alerts_version);
@@ -432,6 +435,7 @@ const AppRoot: React.FC = () => {
     meta?.pending_review_count,
     meta?.review_queue_version,
     meta?.active_alert_count,
+    meta?.other_alert_count,
     meta?.alerts_version,
   ]);
 
@@ -460,6 +464,7 @@ const AppRoot: React.FC = () => {
           pending_review_count?: number;
           review_queue_version?: string;
           active_alert_count?: number;
+          other_alert_count?: number;
           alerts_version?: string;
           plugins_version?: string;
         }>("/api/data-mode");
@@ -481,6 +486,7 @@ const AppRoot: React.FC = () => {
         }
         if (!stopped && typeof res.active_alert_count === "number") {
           setPolledActiveAlertCount(res.active_alert_count);
+          setPolledOtherAlertCount(res.other_alert_count ?? res.active_alert_count);
         }
         if (!stopped && res.alerts_version) {
           setPolledAlertsVersion(res.alerts_version);
@@ -848,8 +854,9 @@ const AppRoot: React.FC = () => {
     [refreshData]
   );
 
-  const handleAlertsStatus = useCallback((count: number, version: string) => {
+  const handleAlertsStatus = useCallback((count: number, otherCount: number, version: string) => {
     setPolledActiveAlertCount(count);
+    setPolledOtherAlertCount(otherCount);
     if (version) setPolledAlertsVersion(version);
   }, []);
 
@@ -879,18 +886,19 @@ const AppRoot: React.FC = () => {
   const navBadges = useMemo<Partial<Record<NavTab, NavBadge>>>(() => {
     const out: Partial<Record<NavTab, NavBadge>> = {};
     const staleCount = overview?.freshness_chips.filter((c) => c.stale).length || 0;
-    const inboxTotal = pendingReviewCount + activeAlertCount;
+    // An alert about an item in To review isn't counted beside the item.
+    const inboxTotal = pendingReviewCount + otherAlertCount;
     if (inboxTotal > 0) {
       const labelParts: string[] = [];
       if (pendingReviewCount > 0) {
         labelParts.push(`${pendingReviewCount} item${pendingReviewCount === 1 ? "" : "s"} to review`);
       }
-      if (activeAlertCount > 0) {
-        labelParts.push(`${activeAlertCount} active alert${activeAlertCount === 1 ? "" : "s"}`);
+      if (otherAlertCount > 0) {
+        labelParts.push(`${otherAlertCount} active alert${otherAlertCount === 1 ? "" : "s"}`);
       }
       out.inbox = {
         count: inboxTotal,
-        tone: activeAlertCount > 0 ? "warning" : "info",
+        tone: otherAlertCount > 0 ? "warning" : "info",
         label: labelParts.join(", "),
       };
     } else if (staleCount > 0) {
@@ -909,7 +917,7 @@ const AppRoot: React.FC = () => {
       out.health = { count: healthCount, tone: "warning" };
     }
     return out;
-  }, [overview, reconcileRows, loadedTabs.reconcile, dataHealth, pendingReviewCount, activeAlertCount]);
+  }, [overview, reconcileRows, loadedTabs.reconcile, dataHealth, pendingReviewCount, otherAlertCount]);
 
   // Escape closes a panel even while its holding detail is still loading (before the panel's
   // focus trap is mounted). When a trap is mounted it handles Escape itself as the topmost trap.

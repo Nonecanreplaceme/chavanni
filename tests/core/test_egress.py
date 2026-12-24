@@ -10,6 +10,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 from cryptography import x509
@@ -292,6 +293,21 @@ def test_real_tls_sni_cert_verification_redirect_and_debug_log_suppression(
                 f"https://alerts.example.test:{port}/ok",
                 content=b"{}",
                 policy=pol,
+            )
+
+        # A certificate from the user's own authority is accepted when they give that authority,
+        # and what isn't a certificate gives a message that names the file.
+        own_ca = SafeHttpPolicy(allow_local_address=True, extra_ca_file=Path(ca_pem))
+        url = f"https://alerts.example.test:{port}/ok"
+        assert safe_request("POST", url, content=b"{}", policy=own_ca).status_code == 200
+        not_a_cert = tmp_path / "webhook-ca.pem"
+        not_a_cert.write_text("hello")
+        with pytest.raises(SafeEgressTlsError, match="webhook-ca.pem"):
+            safe_request(
+                "POST",
+                url,
+                content=b"{}",
+                policy=SafeHttpPolicy(allow_local_address=True, extra_ca_file=not_a_cert),
             )
 
         # 4. Redirect refused AND zero secret leaks even with DEBUG logging enabled!

@@ -9,6 +9,7 @@ import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from chavanni.core.permissions import database_files, ensure_private_dir, harden_owned_paths
 
@@ -87,6 +88,9 @@ def _parse_config_toml_dict(raw_cfg: object, *, label: str) -> dict[str, Any]:
         env_origin = os.environ.get("CHAVANNI_ORIGIN")
         if env_origin and env_origin not in origins_list:
             origins_list.append(env_origin)
+        # Only addresses someone wrote down; the defaults above are guesses.
+        written = list(raw_origins) if "allowed_origins" in web_cfg else []
+        public_origin = _public_origin([env_origin or "", *written])
 
         raw_cookie_secure = web_cfg.get("cookie_secure", True)
         if not isinstance(raw_cookie_secure, bool):
@@ -121,9 +125,30 @@ def _parse_config_toml_dict(raw_cfg: object, *, label: str) -> dict[str, Any]:
         "rp_id": rp_id,
         "rp_name": rp_name,
         "allowed_origins": tuple(origins_list),
+        "public_origin": public_origin,
         "cookie_secure": cookie_secure,
         "staleness_days": staleness,
     }
+
+
+def _public_origin(origins: list[str]) -> str | None:
+    """The first origin that another device can open.
+
+    Leaves out this computer's own names and the `example.com` placeholder in docker-compose.yml.
+    """
+    for origin in origins:
+        try:
+            parts = urlsplit(origin.strip())
+            host, port = parts.hostname or "", parts.port
+        except ValueError:
+            continue
+        if parts.scheme not in ("http", "https") or host in ("", "localhost", "127.0.0.1", "0.0.0.0", "::1"):
+            continue
+        if f".{host}".endswith(".example.com"):
+            continue
+        shown_host = f"[{host}]" if ":" in host else host
+        return f"{parts.scheme}://{shown_host}{f':{port}' if port else ''}"
+    return None
 
 
 def validate_config_toml_bytes(data: bytes, *, label: str = "config.toml") -> None:
@@ -175,6 +200,8 @@ class Config:
     rp_name: str = "Chavanni"
     allowed_origins: tuple[str, ...] = ("http://localhost:8765", "https://localhost")
     cookie_secure: bool = True
+    # Where other devices open Chavanni, such as https://chavanni.my-domain.in. None when unknown.
+    public_origin: str | None = None
     staleness_days: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_STALENESS_DAYS))
     # True only for the derived Config that points at the disposable sample database.
     sample_mode: bool = False
@@ -244,6 +271,7 @@ class Config:
             rp_id=parsed["rp_id"],
             rp_name=parsed["rp_name"],
             allowed_origins=parsed["allowed_origins"],
+            public_origin=parsed["public_origin"],
             cookie_secure=parsed["cookie_secure"],
             staleness_days=parsed["staleness_days"],
         )
