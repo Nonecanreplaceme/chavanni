@@ -353,6 +353,7 @@ def test_services_still_upgrade_on_start_without_a_prompt(
     monkeypatch.setattr("builtins.input", fail_input)
     if patch_target == "uvicorn.run":
         monkeypatch.setattr(cli_main.uvicorn, "run", lambda *a, **k: None)
+        monkeypatch.setattr("chavanni.cli.start.port_answers", lambda *_a: False)
     else:
         monkeypatch.setattr(cli_main, patch_target, lambda *a, **k: None)
 

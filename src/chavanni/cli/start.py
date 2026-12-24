@@ -237,14 +237,31 @@ def check_frontend_built() -> Path:
     return index_path
 
 
-def _something_answers(port: int) -> bool:
-    """Whether a program already takes connections to this port on this computer.
+_LOOPBACK_ADDRESSES = ("127.0.0.1", "::1")
+# With these, the address to open is `localhost`.
+_LOCALHOST_BINDS = frozenset({"", "localhost", "0.0.0.0", "::", *_LOOPBACK_ADDRESSES})
+
+
+def port_answers(port: int, host: str = "localhost") -> bool:
+    """Whether a program already takes connections to this port at the address `host` binds.
 
     macOS lets us bind 127.0.0.1 next to a program that listens on all addresses, and we would then
     get the connections meant for it.
     """
-    for host in ("127.0.0.1", "::1"):
-        with contextlib.suppress(OSError), socket.create_connection((host, port), timeout=0.2):
+    addresses: set[str] = set(_LOOPBACK_ADDRESSES)
+    if host.strip().lower() not in _LOCALHOST_BINDS:
+        try:
+            found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except (OSError, UnicodeError):
+            return False  # the server says what is wrong with the address
+        addresses = {str(info[4][0]) for info in found}
+    for address in addresses:
+        # Connecting from the address itself fails if it isn't this computer's, so that a mistyped
+        # host is never contacted.
+        with (
+            contextlib.suppress(OSError),
+            socket.create_connection((address, port), timeout=0.2, source_address=(address, 0)),
+        ):
             return True
     return False
 
@@ -254,7 +271,7 @@ def _try_bind_port(port: int) -> list[socket.socket] | None:
 
     Returns bound+listening sockets, or None if the port is already occupied on either IPv4 or IPv6.
     """
-    if port != 0 and _something_answers(port):
+    if port != 0 and port_answers(port):
         return None
     v4 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
