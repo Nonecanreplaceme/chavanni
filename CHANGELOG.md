@@ -35,6 +35,9 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - A preview that expired is read again when you press Commit, instead of asking you to start over. If the connection drops during a commit, pressing Commit again shows what was added.
 - **Read this file again** also works in **Import**, for a file you added again and for people who don't keep statement files, and it is the place to add rows that were skipped as possible duplicates.
 - `chavanni import` names each row it skipped as a possible duplicate and how to add it.
+- Approved changes to the same transaction, or to transactions of the same day, can be undone one after another in **To review**, newest first.
+- **To review** no longer says that nothing is waiting when the list couldn't be loaded, stops offering an item that was handled in another tab, and shows the whole impact table on a laptop.
+- **Holdings** says when NPS couldn't be loaded, instead of "0 schemes".
 - Buttons, tabs and switches show the hand cursor in every theme, by [Karan Sharma](https://github.com/mr-karan) (#295).
 
 ## [0.5.0] - 2026-12-24

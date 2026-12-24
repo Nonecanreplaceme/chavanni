@@ -24,6 +24,8 @@ const NpsPanel: React.FC<NpsPanelProps> = ({ privacy, selectedPan, onChanged }) 
   const [meta, setMeta] = useState<MetaResponse | null>(null);
   const [summary, setSummary] = useState<{ pan: string; data: NpsSummaryResponse } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [feedBusy, setFeedBusy] = useState(false);
   const requestSeq = useRef(0);
@@ -41,11 +43,11 @@ const NpsPanel: React.FC<NpsPanelProps> = ({ privacy, selectedPan, onChanged }) 
         if (signal?.aborted || seq !== requestSeq.current) return;
         setMeta(m);
         setSummary({ pan, data: s });
-        setError(null);
+        setLoadError(null);
       } catch (err) {
         if (signal?.aborted || seq !== requestSeq.current) return;
         if ((err as { name?: string } | null)?.name === "AbortError") return;
-        setError(err instanceof Error ? err.message : "Could not load NPS data");
+        setLoadError(err instanceof Error ? err.message : "The server did not answer.");
       }
     },
     [selectedPan]
@@ -54,6 +56,7 @@ const NpsPanel: React.FC<NpsPanelProps> = ({ privacy, selectedPan, onChanged }) 
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
+    setLoadError(null);
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
@@ -75,6 +78,11 @@ const NpsPanel: React.FC<NpsPanelProps> = ({ privacy, selectedPan, onChanged }) 
     [selectedPan]
   );
 
+  const retry = async () => {
+    setRetrying(true);
+    await load();
+    setRetrying(false);
+  };
   const refresh = async () => {
     await onChanged?.();
     await load();
@@ -111,15 +119,24 @@ const NpsPanel: React.FC<NpsPanelProps> = ({ privacy, selectedPan, onChanged }) 
     }
   };
 
+  const messages = (
+    <>
+      {error && <Callout tone="error">{error}</Callout>}
+      {notice && <Callout tone="success">{notice}</Callout>}
+    </>
+  );
+
   return (
     <Card as="section" className="p-3.5 sm:p-4 space-y-3" aria-label="NPS holdings">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-md font-semibold flex items-center gap-2">
             NPS (National Pension System)
-            <Badge>
-              {holdings.length} scheme{holdings.length === 1 ? "" : "s"}
-            </Badge>
+            {currentSummary && (
+              <Badge>
+                {holdings.length} scheme{holdings.length === 1 ? "" : "s"}
+              </Badge>
+            )}
           </h2>
         </div>
         <Button
@@ -133,16 +150,34 @@ const NpsPanel: React.FC<NpsPanelProps> = ({ privacy, selectedPan, onChanged }) 
         </Button>
       </div>
 
-      <NpsSummary
-        accounts={accounts}
-        holdings={holdings}
-        events={events}
-        privacy={privacy}
-        taxNote={currentSummary?.tax_note || "NPS tax isn't supported yet"}
-        feedEnabled={!!currentSummary?.nav_feed_enabled}
-        feedBusy={feedBusy}
-        onToggleFeed={toggleFeed}
-      />
+      {loadError && (
+        <Callout
+          tone="error"
+          title="NPS holdings couldn't be loaded"
+          action={
+            <Button size="sm" onClick={() => void retry()} loading={retrying}>
+              Try again
+            </Button>
+          }
+        >
+          {loadError}
+        </Callout>
+      )}
+      {!open && messages}
+
+      {/* The tax note and the download setting are the same for every owner. */}
+      {summary && (
+        <NpsSummary
+          accounts={accounts}
+          holdings={holdings}
+          events={events}
+          privacy={privacy}
+          taxNote={summary.data.tax_note}
+          feedEnabled={summary.data.nav_feed_enabled}
+          feedBusy={feedBusy}
+          onToggleFeed={toggleFeed}
+        />
+      )}
 
       {open && (
         <div className="space-y-3 border-t border-rule pt-3">
@@ -158,8 +193,7 @@ const NpsPanel: React.FC<NpsPanelProps> = ({ privacy, selectedPan, onChanged }) 
               { value: "nav", label: "Enter NAV" },
             ]}
           />
-          {error && <Callout tone="error">{error}</Callout>}
-          {notice && <Callout tone="success">{notice}</Callout>}
+          {messages}
           {formTab === "account" && (
             <NpsAccountForm
               key={fallbackPan(meta)}

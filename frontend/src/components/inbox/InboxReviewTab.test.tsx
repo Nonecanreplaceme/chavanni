@@ -541,4 +541,84 @@ describe("InboxReviewTab", () => {
     expect(screen.getByRole("heading", { name: "First item" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Second item" })).toBeNull();
   });
+
+  it("shows only the error when the list can't be loaded, and recovers with Try again", async () => {
+    mockApiJson.mockRejectedValueOnce(new ApiError(500, "Server trouble", null, null));
+    render(<InboxReviewTab pans={PANS} privacy={false} />);
+    expect((await screen.findByRole("alert")).textContent).toContain("Server trouble");
+    expect(screen.queryByText("Nothing waiting for review")).toBeNull();
+
+    mockApiJson.mockResolvedValue({ items: [], pending_count: 0, review_queue_version: "v1" });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Nothing waiting for review");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  describe("when the open item was approved in another tab", () => {
+    const waiting = {
+      id: 5,
+      kind: "change_set",
+      state: "pending",
+      producer: "mcp_token:1",
+      producer_label: "Demo app",
+      title: "Demo split",
+      source_count: 1,
+      option_count: 1,
+      created_at: new Date(2026, 0, 10).toISOString(),
+      updated_at: new Date(2026, 0, 10).toISOString(),
+      owner_choices: {},
+      options: [],
+    };
+    const approved = {
+      ...waiting,
+      state: "applied",
+      updated_at: new Date(2026, 0, 11).toISOString(),
+    };
+    const refusal = "Review item #5 is 'applied' and cannot be approved.";
+    let current: typeof waiting;
+
+    const openWaitingItem = async () => {
+      current = waiting;
+      mockApiJson.mockImplementation(async (url: string) => {
+        if (url.startsWith("/api/review-items?state=all")) {
+          return { items: [current], pending_count: 0, review_queue_version: "v" };
+        }
+        if (url === "/api/review-items/5") return current;
+        if (url.endsWith("/preview")) {
+          return {
+            item_id: 5,
+            kind: "change_set",
+            state: "pending",
+            preview_revision: "rev-1",
+            owner_choices: {},
+            statement_preview: null,
+            change_set_preview: { can_apply: true, blocking_errors: [], operations: [] },
+          };
+        }
+        throw new ApiError(409, refusal, refusal, { code: "invalid_state" });
+      });
+      const view = render(
+        <InboxReviewTab pans={PANS} privacy={false} reviewQueueVersion="v1" />
+      );
+      const button = await screen.findByRole("button", { name: /^Approve/ });
+      await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+      current = approved;
+      return { ...view, button };
+    };
+
+    it("moves it out of the waiting list after a refused approval and keeps the reason", async () => {
+      const { button } = await openWaitingItem();
+      fireEvent.click(button);
+      await screen.findByText("Pending (0)");
+      await waitFor(() => expect(screen.queryByRole("button", { name: /^Approve/ })).toBeNull());
+      expect(screen.getByRole("alert").textContent).toContain(refusal);
+    });
+
+    it("stops offering Approve as soon as the list is refreshed", async () => {
+      const { rerender } = await openWaitingItem();
+      rerender(<InboxReviewTab pans={PANS} privacy={false} reviewQueueVersion="v2" />);
+      await waitFor(() => expect(screen.queryByRole("button", { name: /^Approve/ })).toBeNull());
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+  });
 });
