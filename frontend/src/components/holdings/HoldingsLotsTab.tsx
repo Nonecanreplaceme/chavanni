@@ -61,14 +61,14 @@ export const HoldingsLotsTab: React.FC<{
         cell: ({ row }) => Number(row.original.remaining_units).toFixed(3),
       },
       {
-        id: "remaining_cost",
-        accessorFn: (r) => (r.remaining_cost !== null ? Number(r.remaining_cost) : -1),
+        id: "cost_with_fees",
+        accessorFn: (r) => (r.cost_with_fees ? Number(r.cost_with_fees) : -1),
         header: "Cost basis",
         cell: ({ row }) =>
-          row.original.remaining_cost === null ? (
+          !row.original.cost_with_fees ? (
             <span className="text-ink-muted">—</span>
           ) : (
-            <Money value={row.original.remaining_cost} privacy={privacy} />
+            <Money value={row.original.cost_with_fees} privacy={privacy} />
           ),
       },
       {
@@ -120,7 +120,7 @@ export const HoldingsLotsTab: React.FC<{
       emptyMessage="No lots match this filter."
       getRowId={(r) => `${r.account_id}-${r.lot_id}`}
       selectedRowId={null}
-      numericColumnIds={["remaining_units", "remaining_cost", "market_value", "holding_days"]}
+      numericColumnIds={["remaining_units", "cost_with_fees", "market_value", "holding_days"]}
       onRowClick={(l) => onSelectInstrument(l.instrument_id)}
     />
   );

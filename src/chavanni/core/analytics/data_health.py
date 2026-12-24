@@ -117,7 +117,7 @@ FEED_LABELS: dict[str, str] = {
     "sync-nav": "AMFI NAV",
     "sync-bhavcopy": "NSE Bhavcopy",
     "sync-corporate-actions": "Corporate actions (NSE & BSE)",
-    "sync-benchmark": "Nifty 50 TRI",
+    "sync-benchmark": "Nifty 50",
 }
 
 # Look-through coverage reasons shown on Data Health. `not_equity` is deliberately omitted: a

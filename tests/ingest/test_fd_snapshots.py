@@ -129,6 +129,8 @@ def test_summary_fd_counts_toward_value_and_stays_out_of_cost_and_return_measure
         overview = client.get("/api/overview?bucket=fixed_gold").json()
         assert Decimal(overview["net_worth"]) == 30400
         assert Decimal(overview["total_invested"]) == 20000
+        # Summary says how much of the net worth has no cost.
+        assert Decimal(overview["fd_snapshot_value"]) == 10150
         assert Decimal(overview["total_gain"]) == 250
         assert overview["cost_unknown_count"] == 0
         assert FD_SNAPSHOT_ONLY in {item["code"] for item in overview["returns_left_out"]}

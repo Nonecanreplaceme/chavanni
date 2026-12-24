@@ -54,14 +54,14 @@ export const HoldingDetailLots: React.FC<{
                           : l.remaining_units}
                       </td>
                       <td className="num">
-                        {l.remaining_cost === null ? (
+                        {!l.cost_with_fees ? (
                           <span className="text-ink-muted">—</span>
                         ) : (
                           <>
-                            <Money value={l.remaining_cost} privacy={privacy} decimals={2} />
+                            <Money value={l.cost_with_fees} privacy={privacy} decimals={2} />
                             {Number(l.bonus_stripping_adjustment ?? "0") > 0 && (
                               <span className="block text-2xs text-ink-muted">
-                                paid <Money value={l.paid_remaining_cost} privacy={privacy} decimals={2} />
+                                paid <Money value={l.paid_cost_with_fees} privacy={privacy} decimals={2} />
                                 {" + "}adj.{" "}
                                 <Money value={l.bonus_stripping_adjustment} privacy={privacy} decimals={2} />
                               </span>

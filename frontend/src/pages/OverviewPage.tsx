@@ -85,6 +85,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         <div className="space-y-5 min-w-0">
           <OverviewPerformanceChart
             series={data.twr_series}
+            benchmarkLabel={data.benchmark_label}
             selectedPeriod={selectedPeriod}
             onSelectPeriod={onSelectPeriod}
             themeKey={themeKey}

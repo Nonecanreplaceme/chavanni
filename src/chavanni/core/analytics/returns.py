@@ -11,6 +11,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, DecimalException, localcontext
 
 from chavanni.core.analytics.family_gifts import FamilyGiftMatch, match_family_gifts
+from chavanni.core.benchmark import benchmark_label
 from chavanni.core.ledger.cash import is_summary_deposit
 from chavanni.core.ledger.engine import (
     ACQUISITION_EVENTS,
@@ -231,6 +232,8 @@ class TwrSeries:
     annualised: bool
     benchmark_twr_pct: Decimal | None
     points: list[TwrPoint]
+    # What the benchmark figures are to be called; None without one. See `core/benchmark.py`.
+    benchmark_label: str | None = None
     # Counted instruments whose value at the start or on a cash-flow day comes from a much older
     # price, as when their history was never downloaded. The days between don't change the return.
     old_price_ids: frozenset[int] = frozenset()
@@ -1126,8 +1129,8 @@ def _matched_move_market_value(ledger: Ledger, ev: LedgerEvent, *, pan: str | No
     return max(ZERO, ev.amount - ev.fees)
 
 
-# Kinds with a public price for every trading day, and how old one may be in a past value.
-_DAILY_PRICE_KINDS = frozenset({"equity", "etf", "sgb", "mutual_fund", "nps"})
+# Kinds valued with a price per unit, and how far from its date one may be in a past value.
+_DATED_PRICE_KINDS = frozenset({"equity", "etf", "sgb", "mutual_fund", "nps", "custom"})
 _OLD_PRICE_DAYS = 15
 
 
@@ -1156,8 +1159,7 @@ def _portfolio_values_on_dates(
 
     `exclude_instruments` leaves out the whole history of those instruments, as `portfolio_cashflows`
     does for their flows. Valuation uses one shared `price_on()` for stored and trade prices.
-    `old_price_ids` collects the instruments with daily prices that had none near a date in
-    `price_needed_on`.
+    `old_price_ids` collects the instruments that had no price near a date in `price_needed_on`.
     """
     if not dates:
         return []
@@ -1202,7 +1204,7 @@ def _portfolio_values_on_dates(
                 if (
                     old_price_ids is not None
                     and d in price_needed_on
-                    and ledger.instruments[inst_id].kind in _DAILY_PRICE_KINDS
+                    and ledger.instruments[inst_id].kind in _DATED_PRICE_KINDS
                     and (pt is None or abs((d - pt.as_of).days) > _OLD_PRICE_DAYS)
                 ):
                     old_price_ids.add(inst_id)
@@ -1432,6 +1434,16 @@ def twr_and_series(
             if bp.as_of >= eff_start:
                 bench_start = bp
                 break
+    bench_by_date = {
+        d: pt
+        for d in (dates if bench_id and bench_start is not None else ())
+        if (pt := latest_price(ledger, bench_id, d, max_step_back_days=15)) is not None
+    }
+    if bench_start is not None and any(
+        pt.source != bench_start.source for pt in bench_by_date.values()
+    ):
+        # A fund's NAV and index points can't be compared: no figure until the next sync.
+        bench_start = None
 
     try:
         # Use a wide local context so chain-linking many large (but accepted) flows cannot raise
@@ -1477,8 +1489,8 @@ def twr_and_series(
                 prev_val = chain_val
 
                 bench_pct: Decimal | None = None
-                if bench_id and bench_start and bench_start.price > ZERO and d >= bench_start.as_of:
-                    b_pt = latest_price(ledger, bench_id, d, max_step_back_days=15)
+                if bench_start and bench_start.price > ZERO and d >= bench_start.as_of:
+                    b_pt = bench_by_date.get(d)
                     if b_pt is not None:
                         bench_pct = ((b_pt.price / bench_start.price - Decimal("1")) * HUNDRED).quantize(
                             Decimal("0.1")
@@ -1525,8 +1537,8 @@ def twr_and_series(
                 headline_twr = ((cumulative_factor - Decimal("1")) * HUNDRED).quantize(Decimal("0.1"))
 
             bench_headline: Decimal | None = None
-            if bench_id and bench_start and bench_start.price > ZERO:
-                b_end = latest_price(ledger, bench_id, end, max_step_back_days=15)
+            if bench_start and bench_start.price > ZERO:
+                b_end = bench_by_date.get(end)
                 if b_end is not None and b_end.as_of >= bench_start.as_of:
                     bench_span_days = (b_end.as_of - bench_start.as_of).days
                     ratio = float(b_end.price / bench_start.price)
@@ -1552,6 +1564,7 @@ def twr_and_series(
                 annualised=annualised,
                 benchmark_twr_pct=bench_headline,
                 points=_downsample(points, max_points) if max_points else points,
+                benchmark_label=benchmark_label(bench_start.source) if bench_start else None,
                 old_price_ids=frozenset(old_price_ids - set(twr_left_out)),
             )
     except (DecimalException, OverflowError, ValueError):
@@ -1582,6 +1595,8 @@ class PortfolioTotals:
     xirr_excluded_count: int
     twr_excluded_count: int = 0
     left_out_counts: tuple[tuple[str, int], ...] = ()
+    # Fixed-deposit balances with no transactions: in net worth, not in invested or gain.
+    fd_snapshot_value: Decimal | None = None
     bonus_stripping_adjustment: Decimal = ZERO
 
 
@@ -1602,6 +1617,7 @@ def _portfolio_totals_impl(
     # A holding with no price counts only in unpriced_count, whatever its cost; unknown cost
     # then counts only priced holdings, and its value is the value of those priced holdings.
     cost_unknown_h = [h for h in valued if h.cost_basis is None and not h.balance_only]
+    snapshots = [h.market_value for h in valued if h.balance_only]
     # Invested and gain cover exactly the priced holdings whose cost is known: an unpriced
     # holding's cost is left out too, never subtracted from the gain as a made-up loss.
     eligible = [h for h in valued if h.cost_basis is not None]
@@ -1663,6 +1679,7 @@ def _portfolio_totals_impl(
         xirr_excluded_count=len(counted),
         twr_excluded_count=len(left_out.twr_ids),
         left_out_counts=left_out.reason_counts(counted),
+        fd_snapshot_value=sum(snapshots, ZERO) if snapshots else None,
         bonus_stripping_adjustment=sum(
             (h.bonus_stripping_adjustment for h in holdings_list), ZERO
         ),

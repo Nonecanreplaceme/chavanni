@@ -8,6 +8,7 @@ import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
+from chavanni.core.benchmark import TRI_SOURCE
 from chavanni.core.clock import today_ist
 from chavanni.core.db.connect import write_tx
 from chavanni.core.ingest.parsers.cas_pdf import PARSER_VERSION as CAS_PARSER_VERSION
@@ -218,6 +219,9 @@ def seed_demo_data(conn: sqlite3.Connection) -> dict[str, int]:
                 Decimal("0.01")
             )
 
+        # Synced Nifty prices are on another scale, so none may stay beside the demo's.
+        conn.execute("DELETE FROM prices WHERE instrument_id = ?", (inst_ids["NIFTY50"],))
+
         # A price every 10 days, on a straight line between the monthly ones, so
         # time-weighted returns never have to use one that is weeks old.
         for step in range(37 * 3 + 1):
@@ -233,7 +237,7 @@ def seed_demo_data(conn: sqlite3.Connection) -> dict[str, int]:
                 src = (
                     "protean_nps_nav"
                     if key in nps_keys
-                    else ("amfi_nav" if key in mf_keys else ("yahoo_nse" if key == "NIFTY50" else "nse_bhavcopy"))
+                    else ("amfi_nav" if key in mf_keys else (TRI_SOURCE if key == "NIFTY50" else "nse_bhavcopy"))
                 )
                 conn.execute(
                     """
@@ -250,7 +254,7 @@ def seed_demo_data(conn: sqlite3.Connection) -> dict[str, int]:
             src = (
                 "protean_nps_nav"
                 if key in nps_keys
-                else ("amfi_nav" if key in mf_keys else ("yahoo_nse" if key == "NIFTY50" else "nse_bhavcopy"))
+                else ("amfi_nav" if key in mf_keys else (TRI_SOURCE if key == "NIFTY50" else "nse_bhavcopy"))
             )
             conn.execute(
                 """

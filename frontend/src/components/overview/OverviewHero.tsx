@@ -29,6 +29,10 @@ export const OverviewHero: React.FC<{
     data.cost_unknown_value !== null && data.cost_unknown_value !== undefined
       ? fmtCompactInr(Number(data.cost_unknown_value), privacy)
       : null;
+  // A statement gives only an FD's balance: it counts in net worth, but there is no cost.
+  const fdSnapshotValue = data.fd_snapshot_value
+    ? fmtCompactInr(Number(data.fd_snapshot_value), privacy)
+    : null;
   const hasException = data.cost_unknown_count > 0 || data.unpriced_count > 0;
 
   return (
@@ -119,7 +123,9 @@ export const OverviewHero: React.FC<{
             <Money value={data.total_invested} privacy={privacy} />
           </div>
           <div className="text-sm text-ink-muted mt-1">
-            Cost basis across active lots
+            {fdSnapshotValue
+              ? `Leaves out ${fdSnapshotValue} of FD balances`
+              : "Cost basis across active lots"}
           </div>
         </div>
 
@@ -160,7 +166,7 @@ export const OverviewHero: React.FC<{
           <div className="text-sm text-ink-muted mt-1">
             {data.benchmark_twr_pct !== null ? (
               <span>
-                Nifty 50: {Number(data.benchmark_twr_pct) >= 0 ? "+" : "−"}
+                {data.benchmark_label ?? "Nifty 50"}: {Number(data.benchmark_twr_pct) >= 0 ? "+" : "−"}
                 {Math.abs(Number(data.benchmark_twr_pct)).toFixed(1)}%
                 {data.twr_annualised ? " p.a." : ""}
                 {benchmarkDiffPp !== null && (
@@ -181,7 +187,7 @@ export const OverviewHero: React.FC<{
               <span>
                 {data.twr_pct === null
                   ? "No return in this period to compare with Nifty 50"
-                  : "Sync feeds for Nifty 50 TRI"}
+                  : "Sync feeds for Nifty 50"}
               </span>
             )}
           </div>
