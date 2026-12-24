@@ -5,7 +5,15 @@
       <stop offset="100%" stop-color="#f2e8d4" />
     </linearGradient>
     <filter id="coinShadow" x="120" y="100" width="784" height="840" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#1b2748" flood-opacity="0.18" />
+      <!-- feDropShadow does this in one step, but librsvg before 2.53 then leaves out the whole coin. -->
+      <feGaussianBlur in="SourceAlpha" stdDeviation="16" />
+      <feOffset dy="14" result="shadowShape" />
+      <feFlood flood-color="#1b2748" flood-opacity="0.18" />
+      <feComposite in2="shadowShape" operator="in" />
+      <feMerge>
+        <feMergeNode />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
     </filter>
   </defs>
 

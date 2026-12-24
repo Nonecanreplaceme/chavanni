@@ -193,7 +193,8 @@ def _disable_scheduled_jobs(cfg: Config) -> None:
 
 _HOST_PATHS = [
     ("GET", "/api/health", b"", []),
-    ("GET", "/mcp", b"", []),
+    ("GET", "/mcpx", b"", []),
+    ("GET", "/api/extx", b"", []),
     ("GET", "/api/auth/status", b"", []),
     (
         "POST",
@@ -274,6 +275,37 @@ def test_exact_allowed_host_is_not_refused(
     )
     assert status != 403, (path, status)
     assert "default-src 'self'" in headers["content-security-policy"]
+
+
+@pytest.mark.parametrize("path", ["/mcp", "/mcp/", "/api/ext/holdings"])
+@pytest.mark.parametrize(
+    ("host", "allowed"),
+    [
+        ("127.0.0.1:8765", True),
+        ("localhost:8765", True),
+        ("chavanni.localhost:8765", True),
+        ("127.0.0.1:8766", False),
+        ("evil.com:8765", False),
+    ],
+)
+def test_connected_apps_may_use_the_ip_address(tmp_path: Path, path: str, host: str, allowed: bool) -> None:
+    """Some Linux desktops can't find chavanni.localhost outside the browser."""
+    app, _ = _start_app(_cfg(tmp_path), port=8765)
+    status, _headers, payload = _asgi_call(app, "GET", path, headers=[("host", host)], body=b"")
+    assert (payload != b"Host not allowed.") is allowed
+    assert status == (401 if allowed else 403)
+
+
+def test_settings_show_connected_apps_an_address_that_works_in_every_program(tmp_path: Path) -> None:
+    app, start_cfg = _start_app(_cfg(tmp_path), port=8770)
+    conn = connect_rw(start_cfg.db_path)
+    try:
+        session = create_session(conn, scope="full")
+    finally:
+        conn.close()
+    client = TestClient(app, base_url=f"http://{LOCAL_START_HOST}:8770")
+    client.cookies.set(session_cookie_name(start_cfg), session.session_id)
+    assert client.get("/api/settings/summary").json()["mcp_http_url"] == "http://127.0.0.1:8770/mcp"
 
 
 # --- Automatic start sign-in code lifecycle ----------------------------------------------------
