@@ -18,6 +18,7 @@ import { bucketLabel } from "./lib/buckets";
 import { panById, panOptionLabel, setKnownPans, splitPanFromHash, splitPanFromSearch } from "./lib/pan";
 import { buildSameOriginUrl } from "./lib/url";
 import { currentFyIst } from "./lib/istDate";
+import { takesTyping } from "./lib/keyboard";
 import { apiJson, setApiDataMode } from "./lib/api";
 
 // Each page and the holding panels load only when they are first needed. ECharts loads separately
@@ -620,10 +621,7 @@ const AppRoot: React.FC = () => {
         return;
       }
 
-      const tag = document.activeElement?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
-        return;
-      }
+      if (takesTyping(document.activeElement)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.key === "p" || e.key === "P") {
