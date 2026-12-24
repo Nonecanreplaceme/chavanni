@@ -58,7 +58,13 @@ from chavanni.core.feeds import immediate as import_prices
 from chavanni.core.ingest.models import CommitBlockedError, IngestionError
 from chavanni.core.ingest.pipeline import commit_import, preview_import_with_auto_unlock
 from chavanni.core.ingest.pipeline.common import commit_blockers
-from chavanni.core.jobs import JOBS, run_corporate_actions_backfill_job, run_job
+from chavanni.core.jobs import (
+    JOBS,
+    AllSyncsFailed,
+    failed_parts,
+    run_corporate_actions_backfill_job,
+    run_job,
+)
 from chavanni.core.log_redaction import redact_text, redact_text_keep_example, uvicorn_log_config
 from chavanni.core.permissions import harden_permissions, restrict_process_umask
 from chavanni.core.scheduler import run_scheduler_loop
@@ -1295,9 +1301,15 @@ def _run_command(
             OSError,
             sqlite3.Error,
         ) as exc:
+            if isinstance(exc, AllSyncsFailed):
+                print(json.dumps({"job": args.job, "status": "failed", "summary": exc.partial_summary}, indent=2))
             print(f"Error: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
         print(json.dumps({"job": res.job_name, "status": res.status, "summary": res.summary}, indent=2))
+        if args.job == "sync-all" and (failed := failed_parts(res.summary)):
+            for part in failed:
+                print(f"Not updated: {part['label']}: {part['error']}", file=sys.stderr)
+            raise SystemExit(1)
         return
 
     if args.command == "backfill-corporate-actions":

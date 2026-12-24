@@ -18,8 +18,9 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from typing import Any
 
-from chavanni.core.change_sets import all_ops_already_recorded
-from chavanni.core.clock import today_ist
+from chavanni.core.change_sets import all_ops_already_recorded, change_set_dedup_key
+from chavanni.core.clock import now_utc, today_ist
+from chavanni.core.db.connect import write_tx
 from chavanni.core.feeds.ca_ratios import match_price_ratio
 from chavanni.core.feeds.corporate_actions_sync import BUILTIN_CA_PROPOSER_ENABLED_KEY
 from chavanni.core.ledger.engine import load_ledger, replay_checkpoints
@@ -36,12 +37,18 @@ PRODUCER = "builtin:corporate_actions"
 PRODUCER_LABEL = "Built-in corporate-action proposer"
 
 # Strict official NSE purpose parsers (zero silent guessing).
-_BONUS_RATIO_RE = re.compile(r"\bBONUS\s+(\d+)\s*:\s*(\d+)\b", re.IGNORECASE)
+_BONUS_RATIO_RE = re.compile(r"\bBONUS\s*(\d+)\s*:\s*(\d+)\b", re.IGNORECASE)
 _FV_SPLIT_RE = re.compile(
-    r"\b(?:FV\s*SPLT|FVSPLT|FACE\s+VALUE\s+SPLIT(?:\s*\(SUB-?DIVISION\))?|SUB[-\s]?DIVISION|"
-    r"CONSOLIDATION)\b"
-    r".*?\b(?:FRM|FROM)\s*(?:RS\.?|RE\.?|INR)?\s*(\d+(?:\.\d+)?)\s*/?-?"
+    r"\b(?:FV\s*SPLT|(?:FACE\s+VALUE\s+SPLIT(?:\s*\(SUB-?DIVISION\))?|SUB[-\s]?DIVISION|"
+    r"CONSOLIDATION)\b)"
+    r".*?(?:FRM|FROM)\s*(?:RS\.?|RE\.?|INR)?\s*(\d+(?:\.\d+)?)\s*/?-?"
     r"(?:\s*(?:PER\s+SHARE|EACH))?\s*TO\s*(?:RS\.?|RE\.?|INR)?\s*(\d+(?:\.\d+)?)\b",
+    re.IGNORECASE,
+)
+# "CNSLDATNRE1 TO RS10": shares with a face value of ₹1 become shares of ₹10.
+_CONSOLIDATION_RE = re.compile(
+    r"\bCNSLDATN\s*(?:FRM|FROM)?\s*(?:RS|RE)\.?\s*(\d+(?:\.\d+)?)\s*/?-?"
+    r"\s*TO\s*(?:RS|RE)\.?\s*(\d+(?:\.\d+)?)\b",
     re.IGNORECASE,
 )
 
@@ -87,12 +94,14 @@ def parse_nse_purpose(purpose: str, *, event_category: str) -> ParsedNsePurpose:
         except (InvalidOperation, ZeroDivisionError):
             bonus_ratio = None
 
-    sm = _FV_SPLIT_RE.search(text)
+    sm = _FV_SPLIT_RE.search(text) or _CONSOLIDATION_RE.search(text)
     if sm:
         try:
             old_fv = Decimal(sm.group(1))
             new_fv = Decimal(sm.group(2))
             split_ratio = _reduce_ratio(old_fv, new_fv)
+            if new_fv <= old_fv and re.search(r"CNSLDATN|CONSOLIDATION", text, re.IGNORECASE):
+                split_ratio = None  # a consolidation can't lower the face value; don't guess
         except (InvalidOperation, ZeroDivisionError):
             split_ratio = None
 
@@ -109,6 +118,52 @@ def parse_nse_purpose(purpose: str, *, event_category: str) -> ParsedNsePurpose:
             return ParsedNsePurpose(unparseable=True)
         return ParsedNsePurpose(bonus_ratio=bonus_ratio, unparseable=False)
     return ParsedNsePurpose(unparseable=True)
+
+
+def _only_record_date(row: sqlite3.Row) -> bool:
+    """NSE gave no ex-date, and the row's `ex_date` is its record date."""
+    return bool(json.loads(str(row["detail_json"] or "{}")).get("ex_date_from_record_date"))
+
+
+def _drop_replaced_notices(
+    conn: sqlite3.Connection, row: sqlite3.Row, *, isin: str, instrument_id: int, dates: set[str]
+) -> None:
+    """Resolve pending notices about `row` from before its kind or its ex-date was known."""
+    kinds = {"UNPARSEABLE", _NOTICE_KIND_MAP.get(str(row["event_category"]), "UNPARSEABLE")}
+    keys = [
+        change_set_dedup_key(
+            conn,
+            [
+                {
+                    "op": "corporate_action_notice",
+                    "notice_kind": kind,
+                    "isin": isin,
+                    "instrument_id": instrument_id,
+                    "ex_date": day,
+                    "purpose_text": str(row["raw_purpose"]),
+                }
+            ],
+        )
+        for kind in sorted(kinds)
+        for day in sorted(dates)
+    ]
+    if not keys:
+        return
+    now = now_utc().isoformat()
+    with write_tx(conn):
+        conn.execute(
+            f"""
+            UPDATE review_items
+            SET state = 'rejected', error = 'Replaced by a newer item', updated_at = ?, resolved_at = ?
+            WHERE state = 'pending' AND producer = ? AND dedup_key IN ({",".join("?" * len(keys))})
+            """,
+            (now, now, PRODUCER, *keys),
+        )
+
+
+def _notice_name(notice_kind: str, row: sqlite3.Row) -> str:
+    known = {"split": "Split or consolidation", "bonus": "Bonus", "split_and_bonus": "Split and bonus"}
+    return known.get(str(row["event_category"])) or notice_kind.replace("_", " ").title()
 
 
 def _retry_key(prefix: str, payload: Any) -> str:
@@ -382,6 +437,9 @@ def run_corporate_action_proposer(
 
         for r in nse_rows:
             cat = str(r["event_category"])
+            if _only_record_date(r):
+                nse_notice_rows.append((_NOTICE_KIND_MAP.get(cat, "UNPARSEABLE"), r))
+                continue
             if cat in ("split", "bonus", "split_and_bonus"):
                 parsed = parse_nse_purpose(str(r["raw_purpose"]), event_category=cat)
                 if parsed.unparseable:
@@ -449,6 +507,14 @@ def run_corporate_action_proposer(
         nse_covered_split_or_bonus = nse_split is not None or nse_bonus is not None
         nse_covered_isin_change = nse_new_isin is not None
 
+        for r in nse_exec_rows:
+            _drop_replaced_notices(
+                conn,
+                r,
+                isin=canon_isin,
+                instrument_id=canon_id,
+                dates={ex_iso, str(r["record_date"] or ex_iso)},
+            )
         if nse_ops:
             # Handle partially recorded compounds: submit only the missing compatible actions.
             remaining_ops = [op for op in nse_ops if not all_ops_already_recorded(conn, [op])]
@@ -501,9 +567,24 @@ def run_corporate_action_proposer(
         # Enqueue standalone "Needs details" notices for NSE demerger/merger/rights/unparseable.
         for nkind, r in nse_notice_rows:
             purpose_text = str(r["raw_purpose"])
+            only_record_date = _only_record_date(r)
+            if not only_record_date and r["record_date"]:
+                _drop_replaced_notices(
+                    conn,
+                    r,
+                    isin=canon_isin,
+                    instrument_id=canon_id,
+                    dates={str(r["record_date"])} - {ex_iso},
+                )
+            if only_record_date:
+                announced = f"(record date {ex_iso}) without an ex-date"
+                enter = "the ex-date and the exact terms"
+            else:
+                announced = f"(ex-date {ex_iso})"
+                enter = "the exact terms"
             guidance = (
-                f"NSE announced '{purpose_text}' (ex-date {ex_iso}). "
-                "Open this holding to enter the exact terms from the official circular, "
+                f"NSE announced '{purpose_text}' {announced}. "
+                f"Open this holding to enter {enter} from the official circular, "
                 "or ask an AI agent connected via MCP to propose the full details."
             )
             notice_op: dict[str, Any] = {
@@ -517,6 +598,12 @@ def run_corporate_action_proposer(
             }
             if r["record_date"]:
                 notice_op["record_date"] = str(r["record_date"])
+            if nkind != "UNPARSEABLE" and conn.execute(
+                "SELECT 1 FROM review_items WHERE dedup_key = ?",
+                (change_set_dedup_key(conn, [{**notice_op, "notice_kind": "UNPARSEABLE"}]),),
+            ).fetchone():
+                # The same announcement is in the Inbox from before Chavanni knew its kind.
+                continue
             notice_ev = [_row_evidence(r)]
             _record_notice(
                 enqueue_change_set(
@@ -529,7 +616,10 @@ def run_corporate_action_proposer(
                         f"builtin:ca:notice:{canon_isin}:{ex_iso}:{nkind}",
                         {"op": notice_op, "evidence": notice_ev},
                     ),
-                    title=f"{inst_name}: {nkind.replace('_', ' ').title()} needs details ({ex_iso})",
+                    title=(
+                        f"{inst_name}: {_notice_name(nkind, r)} needs details "
+                        f"({'record date ' if only_record_date else ''}{ex_iso})"
+                    ),
                     proposal_meta={
                         "inferred_from_prices": False,
                         "warnings": [],

@@ -6,7 +6,8 @@ import io
 import json
 import zipfile
 from collections import Counter
-from datetime import UTC, date, datetime
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -148,6 +149,64 @@ def test_sync_all_includes_benchmark_and_survives_benchmark_error(tmp_path: Path
         assert res.summary["sync_nav"] == {"prices_upserted": 10}
         assert res.summary["sync_bhavcopy"] == {"prices_upserted": 5}
         assert "Yahoo offline" in str(res.summary["sync_benchmark"]["error"])
+
+
+def test_sync_all_keeps_the_amfi_navs_when_nps_fails(tmp_path: Path) -> None:
+    from chavanni.core.jobs import failed_parts
+    from chavanni.core.settings import set_app_settings
+
+    cfg = _cfg(tmp_path)
+    conn = connect_rw(cfg.db_path)
+    set_app_settings(conn, {"nps_nav_feed_enabled": "true"})
+    conn.close()
+    ok = {"data_date": "2026-12-17"}
+    with (
+        patch("chavanni.core.jobs._has_nps_holdings", return_value=True),
+        patch("chavanni.core.jobs.sync_amfi_nav", return_value={"navs": 3, **ok}),
+        patch("chavanni.core.jobs.sync_nps_nav", side_effect=TimeoutError()),
+        patch("chavanni.core.jobs.sync_nse_bhavcopy", return_value=ok),
+        patch("chavanni.core.jobs.sync_nifty_benchmark", return_value=ok),
+        patch("chavanni.core.feeds.corporate_actions_sync.sync_corporate_actions_data", return_value=ok),
+    ):
+        summary = run_job(cfg, "sync-all").summary
+    assert summary["sync_nav"] == {"navs": 3, **ok, "nps": {"error": "TimeoutError"}}
+    assert failed_parts(summary) == [{"label": "NPS NAVs", "error": "TimeoutError"}]
+
+
+@pytest.mark.parametrize("working", [True, False])
+def test_sync_all_goes_on_after_a_failure_and_fails_only_when_nothing_works(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, working: bool
+) -> None:
+    from chavanni.cli.main import main as cli_main
+
+    cfg = _cfg(tmp_path)
+    monkeypatch.setenv("CHAVANNI_DATA_DIR", str(cfg.data_dir))
+    monkeypatch.setenv("CHAVANNI_CONFIG_DIR", str(cfg.config_dir))
+    offline = ConnectionError("no route")
+    rest = {"return_value": {"data_date": "2026-12-17"}} if working else {"side_effect": offline}
+    with (
+        patch("chavanni.core.jobs.sync_amfi_nav", side_effect=offline),
+        patch("chavanni.core.jobs.sync_nse_bhavcopy", side_effect=offline),
+        patch("chavanni.core.jobs.sync_nifty_benchmark", **rest),
+        patch(
+            "chavanni.core.feeds.corporate_actions_sync.sync_corporate_actions_data", **rest
+        ) as actions,
+        pytest.raises(SystemExit) as stopped,
+    ):
+        cli_main(["run", "sync-all"])
+    assert stopped.value.code == 1
+    assert actions.called
+    shown = capsys.readouterr()
+    summary = json.loads(shown.out[shown.out.index("{") :])["summary"]
+    assert summary["sync_nav"] == {"error": "no route"}
+    assert "AMFI NAVs" in shown.err
+    conn = connect_rw(cfg.db_path)
+    try:
+        run = conn.execute("SELECT status, summary FROM job_runs WHERE job_name = 'sync-all'").fetchone()
+    finally:
+        conn.close()
+    assert run["status"] == ("ok" if working else "failed")
+    assert json.loads(run["summary"]) == summary
 
 
 def test_batch_preview_then_sequential_commit_deduplicates_overlap(tmp_path: Path) -> None:
@@ -670,6 +729,99 @@ def test_catch_up_finished_before_the_scheduled_time_does_not_cancel_it(tmp_path
         assert loop.tick(start) == ["sync-bhavcopy"]
         assert loop.tick(_ist(2026, 12, 14, 19, 0, 10)) == ["sync-bhavcopy"]
     assert calls == ["sync-bhavcopy", "sync-bhavcopy"]
+
+
+class _FailingRunner(_FakeRunner):
+    """Fails the first `failures` runs of sync-nav, as without a network."""
+
+    def __init__(self, failures: int, error: type[Exception] = ConnectionError) -> None:
+        super().__init__()
+        self.failures = failures
+        self.error = error
+
+    def __call__(self, config: Config, job_name: str) -> object:
+        result = super().__call__(config, job_name)
+        if job_name == "sync-nav" and self.calls.count("sync-nav") <= self.failures:
+            raise self.error("no network")
+        return result
+
+
+def _offline_start(
+    cfg: Config, monkeypatch: pytest.MonkeyPatch, runner: _FakeRunner
+) -> Callable[[datetime], list[str]]:
+    """Start at 10:00 with only sync-nav overdue; returns a tick at a given time."""
+    _all_jobs_ok_at(cfg, _ist(2026, 12, 15, 9, 59))
+    conn = connect_rw(cfg.db_path)
+    with write_tx(conn):
+        conn.execute("DELETE FROM job_runs WHERE job_name = 'sync-nav'")
+    conn.close()
+    loop = _loop(cfg, runner)
+
+    def tick(at: datetime) -> list[str]:
+        _pin_clock(monkeypatch, at)
+        return loop.tick(at)
+
+    assert tick(_ist(2026, 12, 15, 10, 0)) == ["sync-nav"]
+    return tick
+
+
+def test_a_failed_sync_is_tried_again_until_it_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = _FailingRunner(failures=2)
+    tick = _offline_start(_cfg(tmp_path), monkeypatch, runner)
+    assert tick(_ist(2026, 12, 15, 10, 1)) == []
+    assert tick(_ist(2026, 12, 15, 10, 2)) == ["sync-nav"]
+    assert tick(_ist(2026, 12, 15, 10, 4)) == []
+    assert tick(_ist(2026, 12, 15, 10, 7)) == ["sync-nav"]  # this one succeeds
+    assert tick(_ist(2026, 12, 15, 12, 0)) == []
+    assert runner.calls == ["sync-nav"] * 3
+
+
+def test_retries_end_and_the_next_scheduled_time_starts_afresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tick = _offline_start(_cfg(tmp_path), monkeypatch, _FailingRunner(failures=99))
+    tried = [
+        minute
+        for minute in range(1, 13 * 60)
+        if "sync-nav" in tick(_ist(2026, 12, 15, 10, 0) + timedelta(minutes=minute))
+    ]
+    assert tried == [2, 7, 22, 52, 112, 172, 232, 292]
+    assert "sync-nav" in tick(_ist(2026, 12, 15, 23, 30))
+    assert "sync-nav" in tick(_ist(2026, 12, 15, 23, 32))
+
+
+@pytest.mark.parametrize("instead", ["turned off", "own run", "Sync feeds"])
+def test_a_retry_is_dropped_when_it_is_no_longer_needed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, instead: str
+) -> None:
+    cfg = _cfg(tmp_path)
+    runner = _FailingRunner(failures=1)
+    tick = _offline_start(cfg, monkeypatch, runner)
+    if instead == "turned off":
+        conn = connect_rw(cfg.db_path)
+        update_job_schedule(conn, "sync-nav", enabled=False, cron="30 23 * * *")
+        conn.close()
+    else:
+        job, summary = ("sync-nav", {}) if instead == "own run" else ("sync-all", {"sync_nav": {}})
+        _record_ok(cfg, job, _ist(2026, 12, 15, 10, 1), summary)
+    tick(_ist(2026, 12, 15, 10, 2))
+    assert tick(_ist(2026, 12, 15, 10, 30)) == []
+    assert runner.calls == ["sync-nav"]
+
+
+def test_a_sync_that_runs_elsewhere_is_looked_at_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from chavanni.core.jobs import JobAlreadyRunning
+
+    runner = _FailingRunner(failures=3, error=JobAlreadyRunning)
+    tick = _offline_start(_cfg(tmp_path), monkeypatch, runner)
+    # Not counted as failures, so the wait stays short.
+    for minute in (2, 4, 6):
+        assert tick(_ist(2026, 12, 15, 10, minute)) == ["sync-nav"]
+    assert tick(_ist(2026, 12, 15, 10, 30)) == []
 
 
 # ---------------------------------------------------------------------------

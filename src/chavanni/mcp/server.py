@@ -2096,7 +2096,11 @@ def create_ext_read_service(
         held_only: bool = True,
         limit: int = 100,
     ) -> dict[str, Any]:
-        """Read stored NSE/BSE corporate-action feed observations and coverage (read-only)."""
+        """Read stored NSE/BSE corporate-action feed observations and coverage (read-only).
+
+        `ex_date` is null when the exchange gave only a record date. Rows are sorted and filtered by
+        the record date then.
+        """
         from chavanni.core.feeds.bse_bhavcopy import held_equity_instruments
         from chavanni.core.feeds.corporate_actions_coverage import corporate_action_coverage
         from chavanni.core.jobs import latest_feed_check, latest_feed_run
@@ -2127,7 +2131,8 @@ def create_ext_read_service(
                 """
                 SELECT id, source, exchange, trade_date, ex_date, record_date, symbol, series,
                        scrip_code, isin, new_isin, raw_purpose, event_category, prev_close,
-                       close_price, source_file, source_url, fetched_at
+                       close_price, source_file, source_url, fetched_at,
+                       coalesce(json_extract(detail_json, '$.ex_date_from_record_date'), 0) AS no_ex_date
                 FROM corporate_action_feed
                 ORDER BY ex_date DESC, id DESC
                 """
@@ -2165,7 +2170,10 @@ def create_ext_read_service(
                     continue
                 if norm_to and r_ex > norm_to:
                     continue
-                visible.append(dict(r))
+                item = dict(r)
+                if item.pop("no_ex_date"):
+                    item["ex_date"] = None  # the exchange gave only a record date
+                visible.append(item)
 
             coverage = corporate_action_coverage(conn, allowed_pans=allowed_pans)
             run = latest_feed_run(conn, "sync-corporate-actions")

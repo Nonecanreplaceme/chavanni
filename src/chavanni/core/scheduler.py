@@ -13,12 +13,13 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 
 from chavanni.core import clock
 from chavanni.core.clock import IST
 from chavanni.core.config import Config
 from chavanni.core.db.connect import connect_rw
-from chavanni.core.jobs import run_job
+from chavanni.core.jobs import FEED_JOBS, JobAlreadyRunning, latest_feed_check, run_job
 
 log = logging.getLogger("chavanni.scheduler")
 
@@ -406,17 +407,22 @@ def _run_one(
     runner: Callable[[Config, str], object],
     *,
     emit_stdout: bool = True,
-) -> None:
+) -> Literal["ok", "failed", "busy"]:
     try:
         res = runner(config, job_name)
         status = getattr(res, "status", "?")
         _emit(f"[scheduler] job={job_name} status={status}", emit_stdout=emit_stdout)
+        return "ok"
+    except JobAlreadyRunning as exc:
+        _emit(f"[scheduler] {exc}", emit_stdout=emit_stdout)
+        return "busy"
     except Exception as exc:
         _emit(
             f"[scheduler] job={job_name} error={type(exc).__name__}: {exc}",
             emit_stdout=emit_stdout,
             is_error=True,
         )
+        return "failed"
 
 
 def _spawn_thread(name: str, fn: Callable[[], None]) -> None:
@@ -441,6 +447,28 @@ def _last_ok_starts(conn: sqlite3.Connection) -> dict[str, datetime]:
     return out
 
 
+# When a failed feed sync is tried again, in minutes after each failure (about five hours in all).
+RETRY_MINUTES = (2, 5, 15, 30, 60, 60, 60, 60)
+
+
+@dataclass(frozen=True, slots=True)
+class _Retry:
+    scheduled: datetime  # the scheduled time the failed run was for
+    failures: int
+    at: datetime
+
+
+def _ran_since(conn: sqlite3.Connection, job_name: str, scheduled: datetime) -> bool:
+    """Whether the job, or its part of "Sync feeds", has succeeded since `scheduled`."""
+    ok_at = _last_ok_starts(conn).get(job_name)
+    if ok_at is not None and ok_at >= scheduled:
+        return True
+    if job_name not in FEED_JOBS:
+        return False
+    checked = latest_feed_check(conn, job_name).last_checked_at
+    return checked is not None and datetime.fromisoformat(checked) >= scheduled
+
+
 class SchedulerLoop:
     """The one scheduler: runs each enabled job when its IST cron time passes.
 
@@ -449,6 +477,9 @@ class SchedulerLoop:
     last successful run in `job_runs` (or it never succeeded). Either way a job runs at most once per
     tick however many scheduled times were missed: downtime, a suspended laptop or a long poll gap
     gives one catch-up run, not one per missed time.
+
+    A feed sync that fails is tried again after the times in `RETRY_MINUTES`, until it succeeds, is
+    turned off, or its next scheduled time comes.
     """
 
     def __init__(
@@ -459,8 +490,10 @@ class SchedulerLoop:
         spawn: Callable[[str, Callable[[], None]], None] | None = None,
         stop_event: threading.Event | None = None,
         emit_stdout: bool = True,
+        retry: bool = True,
     ) -> None:
         self.config = config
+        self._retry = retry
         self._runner = runner or run_job
         self._custom_spawn = spawn
         self._stop_event = stop_event
@@ -472,6 +505,7 @@ class SchedulerLoop:
         # Per-job time a startup catch-up run finished, and jobs currently queued/running.
         self._job_done_at: dict[str, datetime] = {}
         self._active_jobs: set[str] = set()
+        self._retries: dict[str, _Retry] = {}
 
     def _spawn(self, name: str, fn: Callable[[], None]) -> None:
         if self._custom_spawn is not None:
@@ -541,8 +575,41 @@ class SchedulerLoop:
                 due.append((spec.job_name, prev))
         return due
 
+    def _due_retries(self, conn: sqlite3.Connection, now: datetime) -> list[tuple[str, datetime]]:
+        from chavanni.core.settings import get_app_settings
+
+        prefs = get_app_settings(conn) if self._retries else {}
+        due: list[tuple[str, datetime]] = []
+        for job_name, retry in list(self._retries.items()):
+            spec = SCHEDULED_JOBS_BY_NAME[job_name]
+            if prefs.get(scheduler_setting_keys(spec)[0], spec.default_enabled) != "true":
+                self._retries.pop(job_name, None)
+            elif retry.at <= now and job_name not in self._active_jobs:
+                due.append((job_name, retry.scheduled))
+        return due
+
+    def _run_due(self, job_name: str, scheduled: datetime) -> None:
+        """Run a due job, and note when to try again if a feed sync fails."""
+        outcome = _run_one(self.config, job_name, self._runner, emit_stdout=self._emit_stdout)
+        previous = self._retries.pop(job_name, None)
+        if outcome == "ok" or not self._retry or not job_name.startswith("sync-"):
+            return
+        failures = previous.failures if previous and previous.scheduled == scheduled else 0
+        if outcome == "failed":
+            failures += 1
+        if failures > len(RETRY_MINUTES):
+            return
+        # A run that is going on elsewhere isn't a failure; look again soon, in case that one fails.
+        wait = timedelta(minutes=RETRY_MINUTES[max(0, failures - 1)])
+        at = clock.now_ist().astimezone(IST) + wait
+        self._retries[job_name] = _Retry(scheduled=scheduled, failures=failures, at=at)
+        _emit(
+            f"[scheduler] job={job_name} will be tried again at {at:%H:%M}",
+            emit_stdout=self._emit_stdout,
+        )
+
     def tick(self, now: datetime | None = None) -> list[str]:
-        """Start every due job and return their names. The first tick runs catch-ups one by one."""
+        """Start every due job and return their names. Catch-ups and retries run one by one."""
         from chavanni.core.data_mode import read_active_mode
 
         if read_active_mode(self.config) == "sample":
@@ -552,6 +619,9 @@ class SchedulerLoop:
         conn = connect_rw(self.config.db_path)
         try:
             due = self.due_jobs(conn, now_ist)
+            for job_name, _ in due:
+                self._retries.pop(job_name, None)  # the new scheduled time takes over
+            retries = self._due_retries(conn, now_ist)
             from chavanni.core.alerts import has_due_alert_deliveries
 
             has_due_deliveries = has_due_alert_deliveries(conn)
@@ -583,61 +653,58 @@ class SchedulerLoop:
         for job_name, scheduled in due:
             self._triggered[job_name] = scheduled
         names = [job_name for job_name, _ in due]
-        if not names:
-            return names
-        if first:
-            self._active_jobs.update(names)
+        if first and names:
             _emit(
                 f"[scheduler] catching up missed runs: {', '.join(names)}",
                 emit_stdout=self._emit_stdout,
             )
-
-            def _catch_up() -> None:
-                try:
-                    for job_name, scheduled in due:
-                        if self._stop_event is not None and self._stop_event.is_set():
-                            break
-                        try:
-                            check_conn = connect_rw(self.config.db_path)
-                            try:
-                                ok_at = _last_ok_starts(check_conn).get(job_name)
-                            finally:
-                                check_conn.close()
-                            if ok_at is not None and ok_at >= scheduled:
-                                # Another process or a manual run already covered this due time.
-                                continue
-                            _run_one(
-                                self.config,
-                                job_name,
-                                self._runner,
-                                emit_stdout=self._emit_stdout,
-                            )
-                        finally:
-                            finished = clock.now_ist().astimezone(IST)
-                            self._job_done_at[job_name] = max(finished, now_ist)
-                            self._active_jobs.discard(job_name)
-                finally:
-                    for job_name, _ in due:
-                        self._active_jobs.discard(job_name)
-
-            self._spawn("sched-catch-up", _catch_up)
+            self._run_in_order("sched-catch-up", due, now_ist)
         else:
-            for job_name in names:
+            for job_name, scheduled in due:
                 self._active_jobs.add(job_name)
 
-                def _run(jn: str = job_name) -> None:
+                def _run(jn: str = job_name, at: datetime = scheduled) -> None:
                     try:
-                        _run_one(
-                            self.config,
-                            jn,
-                            self._runner,
-                            emit_stdout=self._emit_stdout,
-                        )
+                        self._run_due(jn, at)
                     finally:
                         self._active_jobs.discard(jn)
 
                 self._spawn(f"sched-{job_name}", _run)
-        return names
+        if retries:
+            self._run_in_order("sched-retry", retries, now_ist)
+        return names + [job_name for job_name, _ in retries]
+
+    def _run_in_order(
+        self, thread_name: str, jobs: list[tuple[str, datetime]], now_ist: datetime
+    ) -> None:
+        """Run jobs one after another, except those that something else has run since."""
+        self._active_jobs.update(job_name for job_name, _ in jobs)
+
+        def _run_all() -> None:
+            try:
+                for job_name, scheduled in jobs:
+                    if self._stop_event is not None and self._stop_event.is_set():
+                        break
+                    try:
+                        conn = connect_rw(self.config.db_path)
+                        try:
+                            done = _ran_since(conn, job_name, scheduled)
+                        finally:
+                            conn.close()
+                        if done:
+                            # Another process or a manual run already covered this due time.
+                            self._retries.pop(job_name, None)
+                            continue
+                        self._run_due(job_name, scheduled)
+                    finally:
+                        finished = clock.now_ist().astimezone(IST)
+                        self._job_done_at[job_name] = max(finished, now_ist)
+                        self._active_jobs.discard(job_name)
+            finally:
+                for job_name, _ in jobs:
+                    self._active_jobs.discard(job_name)
+
+        self._spawn(thread_name, _run_all)
 
 
 _startup_sync_lock = threading.Lock()
@@ -710,7 +777,8 @@ def start_startup_sync(
             clear_interrupted_job_runs(conn, config)
         finally:
             conn.close()
-        loop = SchedulerLoop(config, runner=runner, spawn=spawn)
+        # Only this one tick runs, so nothing would be there to try again.
+        loop = SchedulerLoop(config, runner=runner, spawn=spawn, retry=False)
         with _startup_sync_lock:
             _startup_sync_loops.add(loop)
         return loop.tick()

@@ -269,6 +269,52 @@ def _has_nps_holdings(conn: sqlite3.Connection) -> bool:
     )
 
 
+class _NpsNavFailed(RuntimeError):
+    """The AMFI NAVs were saved, but the NPS file could not be read."""
+
+    def __init__(self, amfi: dict[str, object], cause: Exception) -> None:
+        nps = _error_summary(cause)
+        super().__init__(f"NPS NAVs: {nps['error']}")
+        self.partial_summary = {**amfi, "nps": nps}
+
+
+class AllSyncsFailed(RuntimeError):
+    """No feed could be updated, as without a network."""
+
+    def __init__(self, summary: dict[str, object]) -> None:
+        first = failed_parts(summary)[0]
+        super().__init__(f"No feed could be updated. {first['label']}: {first['error']}")
+        self.partial_summary = summary
+
+
+# What each part of a `sync-all` summary is called in messages.
+PART_LABELS: dict[str, str] = {
+    "sync_nav": "AMFI NAVs",
+    "nps": "NPS NAVs",
+    "sync_bhavcopy": "NSE prices",
+    "sync_benchmark": "Nifty 50",
+    "sync_mf_portfolios": "Fund holdings",
+    "sync_equity_metadata": "Sectors and market caps",
+    "sync_historical_nav": "Older NAVs",
+    "sync_historical_equity": "Older share prices",
+    "sync_corporate_actions": "Corporate actions",
+}
+
+
+def failed_parts(summary: object) -> list[dict[str, str]]:
+    """The parts of a `sync-all` summary that failed, as `{"label", "error"}`."""
+    if not isinstance(summary, dict):
+        return []
+    parts = list(summary.items())
+    if isinstance(summary.get("sync_nav"), dict):
+        parts.insert(1, ("nps", summary["sync_nav"].get("nps")))
+    return [
+        {"label": PART_LABELS[key], "error": str(part["error"])}
+        for key, part in parts
+        if key in PART_LABELS and isinstance(part, dict) and "error" in part
+    ]
+
+
 def _sync_nav_with_nps(conn: sqlite3.Connection, config: Config | None = None) -> dict[str, object]:
     """AMFI NAVs, plus the official NPS bulk NAV file when an NPS scheme is held and the feed is on."""
     from chavanni.core.settings import get_app_settings
@@ -276,7 +322,10 @@ def _sync_nav_with_nps(conn: sqlite3.Connection, config: Config | None = None) -
     out = dict(sync_amfi_nav(conn))
     feed_on = get_app_settings(conn).get("nps_nav_feed_enabled", "false") == "true"
     if feed_on and _has_nps_holdings(conn):
-        nps = sync_nps_nav(conn)
+        try:
+            nps = sync_nps_nav(conn)
+        except Exception as exc:
+            raise _NpsNavFailed(out, exc) from exc
         out["nps"] = nps
         if nps.get("data_date") and (
             not out.get("data_date") or str(nps["data_date"]) > str(out["data_date"])
@@ -286,13 +335,24 @@ def _sync_nav_with_nps(conn: sqlite3.Connection, config: Config | None = None) -
 
 
 def _sync_all(conn: sqlite3.Connection, config: Config) -> dict[str, object]:
-    nav = _call_part(conn, "sync_nav", lambda: _sync_nav_with_nps(conn, config))
-    bhav = _call_part(conn, "sync_bhavcopy", lambda: sync_nse_bhavcopy(conn))
-    try:
-        bench: dict[str, object] = _call_part(conn, "sync_benchmark", lambda: sync_nifty_benchmark(conn))
-    except Exception as exc:
-        bench = _error_summary(exc)
-    out: dict[str, object] = {"sync_nav": nav, "sync_bhavcopy": bhav, "sync_benchmark": bench}
+    """Run every feed. One that fails is noted in the summary and doesn't stop the others."""
+
+    def nav() -> dict:
+        try:
+            return _sync_nav_with_nps(conn, config)
+        except _NpsNavFailed as exc:
+            return exc.partial_summary
+
+    out: dict[str, object] = {}
+    for key, fn in (
+        ("sync_nav", nav),
+        ("sync_bhavcopy", lambda: sync_nse_bhavcopy(conn)),
+        ("sync_benchmark", lambda: sync_nifty_benchmark(conn)),
+    ):
+        try:
+            out[key] = _call_part(conn, key, fn)
+        except Exception as exc:
+            out[key] = _error_summary(exc)
 
     try:
         from chavanni.core.settings import effective_staleness_days
@@ -408,6 +468,9 @@ def _sync_all(conn: sqlite3.Connection, config: Config) -> dict[str, object]:
                 err_part = {**partial, **err_part}
             out["sync_corporate_actions"] = err_part
 
+    feeds = [part for key in FEED_JOBS.values() if isinstance(part := out.get(key), dict)]
+    if feeds and all("error" in part for part in feeds):
+        raise AllSyncsFailed(out)
     return out
 
 
@@ -715,6 +778,10 @@ def latest_feed_data_date(conn: sqlite3.Connection, job_name: str) -> date | Non
     return None
 
 
+class JobAlreadyRunning(RuntimeError):
+    """Another process or thread is running this job now."""
+
+
 def running_jobs(config: Config) -> list[str]:
     """Return sorted names of jobs whose flock is currently held by any process."""
     if not config.locks_dir.is_dir():
@@ -795,7 +862,7 @@ def run_job(config: Config, job_name: str) -> JobResult:
         try:
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise RuntimeError(f"Job '{job_name}' is already running.") from exc
+            raise JobAlreadyRunning(f"Job '{job_name}' is already running.") from exc
 
         conn = connect_rw(config.db_path)
         started_at = datetime.now(UTC).isoformat()
@@ -886,7 +953,7 @@ def run_corporate_actions_backfill_job(
         try:
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise RuntimeError(f"Job '{job_name}' is already running.") from exc
+            raise JobAlreadyRunning(f"Job '{job_name}' is already running.") from exc
 
         conn = connect_rw(config.db_path)
         started_at = datetime.now(UTC).isoformat()

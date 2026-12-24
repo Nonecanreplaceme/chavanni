@@ -15,6 +15,7 @@ from chavanni.core.db.connect import connect_rw
 from chavanni.core.db.migrate import migrate
 from chavanni.core.feeds.corporate_actions_nse import (
     backfill_nse_corporate_actions,
+    classify_nse_purpose,
     extract_bc_csv_from_pr_zip,
     ingest_nse_pr_zip_bytes,
     parse_nse_bc_csv,
@@ -103,6 +104,21 @@ def test_parse_nse_bc_csv_filters_routine_keeps_compound_and_validates_headers()
     bad_zip = _make_pr_zip("pd231226.csv", "FOO,BAR\n1,2\n")
     with pytest.raises(ValueError, match="bc\\*\\.csv"):
         extract_bc_csv_from_pr_zip(bad_zip)
+
+
+@pytest.mark.parametrize(
+    ("purpose", "category"),
+    [
+        ("CNSLDATNRE1 TO RS10", "split"),
+        ("FVSPLTFRM RS 10 TO RS 2", "split"),
+        ("BONUS1:1", "bonus"),
+        ("RIGHTS97:1000 @ PRM RS 9", "rights"),
+        ("RGHTS 1:4", "rights"),
+        ("ANNUAL GENERAL MEETING/BONUSES POLICY", "other_unparsed"),
+    ],
+)
+def test_short_forms_nse_uses_are_recognised(purpose: str, category: str) -> None:
+    assert classify_nse_purpose(purpose) == category
 
 
 def test_bundle_date_bhavcopy_matching_and_series_collapse(tmp_path: Path) -> None:

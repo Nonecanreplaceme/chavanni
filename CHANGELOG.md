@@ -10,7 +10,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - **Original statements:** choose not to keep imported statement files, and delete the ones already saved.
 
 ### Changed
-- **For apps that use REST or MCP:** `holdings`, `lots` and `events` now return `rows`, `total_count` and `truncated` instead of a plain list, so an app can tell when there is more. REST refuses misspelt names and wrong corporate-action filters instead of ignoring them, and its errors are always one `detail` text. An app written for 0.5.0 that reads these lists needs a small change.
+- **For apps that use REST or MCP:** `holdings`, `lots` and `events` now return `rows`, `total_count` and `truncated` instead of a plain list, so an app can tell when there is more. REST refuses misspelt names and wrong corporate-action filters instead of ignoring them, and its errors are always one `detail` text. In the corporate-action feed, `ex_date` is empty when NSE gave only a record date. An app written for 0.5.0 that reads these lists needs a small change.
 - Making and restoring encrypted full backups needs much less memory.
 
 ### Fixed
@@ -38,6 +38,8 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - Approved changes to the same transaction, or to transactions of the same day, can be undone one after another in **To review**, newest first.
 - **To review** no longer says that nothing is waiting when the list couldn't be loaded, stops offering an item that was handled in another tab, and shows the whole impact table on a laptop.
 - **Holdings** says when NPS couldn't be loaded, instead of "0 schemes".
+- **Sync feeds** and `chavanni run sync-all` carry on when one source fails, and name what wasn't updated. A scheduled sync that fails, for example before Wi-Fi is up, is tried again within minutes.
+- A share consolidation, capital reduction or merger that NSE lists with only a record date now appears in **To review** as "needs details". More of NSE's short forms, such as `CNSLDATN` for a consolidation, are recognised.
 - Buttons, tabs and switches show the hand cursor in every theme, by [Karan Sharma](https://github.com/mr-karan) (#295).
 
 ## [0.5.0] - 2026-12-24

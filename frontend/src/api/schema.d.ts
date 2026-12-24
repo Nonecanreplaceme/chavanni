@@ -3962,8 +3962,11 @@ export interface components {
             exchange: string;
             /** Trade Date */
             trade_date: string;
-            /** Ex Date */
-            ex_date: string;
+            /**
+             * Ex Date
+             * @description Empty when the exchange gave only a record date.
+             */
+            ex_date?: string | null;
             /** Record Date */
             record_date?: string | null;
             /** Symbol */
