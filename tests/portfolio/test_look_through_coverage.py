@@ -1769,3 +1769,50 @@ def test_sync_reads_a_renamed_fund_from_its_newest_entry(tmp_path: Path) -> None
     }
     assert stored == {(renamed, "2026-11", INFY), (described, "2026-11", TCS)}
     conn.close()
+
+
+@pytest.mark.parametrize("no_weight", [None, "", "N/A", 0])
+def test_a_newer_month_with_no_weights_does_not_hide_an_older_usable_one(
+    tmp_path: Path, no_weight: object
+) -> None:
+    from chavanni.core.feeds.mf_portfolios import sync_mf_portfolios
+
+    cfg, conn = _setup(tmp_path)
+    _pan(conn)
+    mf_acc = _account(conn, external_id="MF-1", kind="mf_folio")
+    renamed = _inst(
+        conn, kind="mutual_fund", isin="INF000A93001", name="Sample Large Cap Fund - Growth",
+        category="Equity Scheme", sub_category="Large Cap Fund",
+    )
+    same_entry = _inst(
+        conn, kind="mutual_fund", isin="INF000A93002", name="Sample Focused Fund - Growth",
+        category="Equity Scheme", sub_category="Focused Fund",
+    )
+    for fund in (renamed, same_entry):
+        _event(conn, mf_acc, fund, "10")
+        _price(conn, fund, "100")
+
+    def row(sid: str, month: str, name: str, isin: str, pct: object) -> tuple[object, ...]:
+        return (sid, month, f"{month}-28", "Equity & Equity Related", "Listed", name, isin, "Banks", 1, 1, pct, None)
+
+    zst = _sync_feed(
+        tmp_path,
+        [
+            ("LC1", "Sample AMC", "Sample Large Cap Fund (erstwhile Bluechip Fund)", ""),
+            ("LC2", "Sample AMC", "Sample Large Cap Fund", ""),
+            ("FO1", "Sample AMC", "Sample Focused Fund", ""),
+        ],
+        [
+            row("LC1", "2026-10", "HDFC Bank Ltd", HDFC, 60),
+            row("LC2", "2026-11", "Infosys Ltd", INFY, no_weight),
+            row("FO1", "2026-10", "ITC Ltd", ITC, 40),
+            row("FO1", "2026-11", "TCS Ltd", TCS, no_weight),
+        ],
+    )
+    sync_mf_portfolios(conn, local_zst_path=zst)
+    stored = {
+        (int(r["scheme_id"]), r["month"], r["holding_isin"])
+        for r in conn.execute("SELECT scheme_id, month, holding_isin FROM mf_portfolio_holdings")
+    }
+    assert stored == {(renamed, "2026-10", HDFC), (same_entry, "2026-10", ITC)}
+    conn.close()

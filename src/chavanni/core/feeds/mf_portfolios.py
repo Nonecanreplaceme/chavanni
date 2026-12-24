@@ -674,10 +674,13 @@ def sync_mf_portfolios(
                     ext_sids = sorted({sid for sids in candidates.values() for sid in sids})
                     ph = ",".join("?" for _ in ext_sids)
                     # Pick the newest valid month that is not after today (a damaged 2099-12 row
-                    # never wins over a real month, and an unreadable month is ignored).
+                    # never wins over a real month, and an unreadable month is ignored). A month
+                    # with no weights has nothing to import, so it must not hide one that has. The
+                    # cast only asks "is there a weight?": NULL, blank, "N/A" and 0 are left out.
                     period_pairs = ext.execute(
                         f"SELECT scheme_id, {period_col} AS p_val, {as_on_expr} FROM holdings "
-                        f"WHERE scheme_id IN ({ph}) GROUP BY scheme_id, {period_col}, "
+                        f"WHERE scheme_id IN ({ph}) AND CAST(pct_nav AS REAL) != 0 "
+                        f"GROUP BY scheme_id, {period_col}, "
                         f"{'as_on' if 'as_on' in cols else period_col}",
                         ext_sids,
                     ).fetchall()

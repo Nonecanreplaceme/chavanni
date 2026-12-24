@@ -14,7 +14,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 
 ### Fixed
 - A PAN column in a mapped CSV or Excel file is no longer suggested as the account number.
-- **MF Monthly Holdings (Look-through)** reads a fund's newest list of holdings when the fund house has printed the fund's name differently over the years. Such a fund could keep a list that was months or years old, and **Data Health** said "Disclosure too old" after every sync. A fund whose name differs from another's only in a word such as Quarterly or Annual no longer gets the other fund's holdings.
+- **MF Monthly Holdings (Look-through)** reads a fund's newest list of holdings when the fund house has printed the fund's name differently over the years. Such a fund could keep a list that was months or years old, and **Data Health** said "Disclosure too old" after every sync. It also tells apart funds whose names differ only in a word such as Quarterly or Annual. By [Sharath Patali](https://github.com/patali) (#286).
 
 ## [0.5.0] - 2026-12-24
 
