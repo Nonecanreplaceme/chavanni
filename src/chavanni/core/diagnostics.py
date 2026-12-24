@@ -13,10 +13,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from chavanni import __version__
 from chavanni.core.config import Config
 from chavanni.core.db.connect import SCHEMA_VERSION, connect_ro, read_schema_version
-from chavanni.core.install_kind import is_in_docker
+from chavanni.core.install_kind import build_version, is_in_docker
 from chavanni.core.log_redaction import (
     PanRedactingFilter,
     mask_pans_in_text,
@@ -315,7 +314,7 @@ def collect_environment_metadata(
     """Return ONLY non-sensitive environment metadata (no hostnames, usernames, paths, or PANs)."""
     return {
         "generated_at": datetime.now(UTC).isoformat(),
-        "app_version": __version__,
+        "app_version": build_version(),
         "schema_version": SCHEMA_VERSION,
         "db_schema_version": _read_db_schema_version(real_config),
         "python_version": platform.python_version(),

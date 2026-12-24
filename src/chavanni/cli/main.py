@@ -65,7 +65,7 @@ from chavanni.core.ingest.models import CommitBlockedError, IngestionError
 from chavanni.core.ingest.parsers.interface import SOURCE_KINDS
 from chavanni.core.ingest.pipeline import commit_import, preview_import_with_auto_unlock
 from chavanni.core.ingest.pipeline.common import commit_blockers
-from chavanni.core.install_kind import is_in_docker
+from chavanni.core.install_kind import build_version, is_in_docker
 from chavanni.core.jobs import (
     JOBS,
     AllSyncsFailed,
@@ -204,7 +204,7 @@ def _main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Use the sample data set instead of the real installation (where supported)",
     )
-    parser.add_argument("--version", action="version", version=f"chavanni {__version__}")
+    parser.add_argument("--version", action="version", version=f"chavanni {build_version()}")
     # A metavar keeps `desktop-helper`, which only the desktop app runs, out of the usage line.
     sub = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
 
@@ -1202,6 +1202,7 @@ def _run_command(
                 started_at=now_iso,
                 updated_at=now_iso,
                 instance_id=instance_id,
+                version=build_version(),
             )
             try:
                 write_runtime_record(cfg, initial_record, exclusive=True)

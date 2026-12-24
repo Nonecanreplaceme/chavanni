@@ -37,6 +37,7 @@ from chavanni.core.db.backup import BackupError, write_checked_backup
 from chavanni.core.db.connect import SCHEMA_VERSION, connect_rw, write_tx
 from chavanni.core.db.migrate import inspect_database, migrate
 from chavanni.core.db.restore import DatabaseAccessLock
+from chavanni.core.install_kind import build_version
 from chavanni.core.log_redaction import uvicorn_log_config
 from chavanni.core.permissions import PRIVATE_FILE_MODE, ensure_private_dir, plain_error
 from chavanni.web.app import create_app
@@ -600,9 +601,12 @@ def _run_start_command_inner(
             if record.status == "starting":
                 record = _wait_for_ready_record(cfg, record)
             if verify_running_start_instance(record, cfg=cfg):
-                if inspect_database(cfg.db_path).version < SCHEMA_VERSION:
+                if (
+                    record.version != build_version()
+                    or inspect_database(cfg.db_path).version < SCHEMA_VERSION
+                ):
                     raise StartError(
-                        "An older version of Chavanni is still running. Choose Quit Chavanni from "
+                        "Another version of Chavanni is still running. Choose Quit Chavanni from "
                         "its icon (or press Ctrl+C in its terminal), then open Chavanni again. "
                         "If you can't find it, restart your computer."
                     )
@@ -680,6 +684,7 @@ def _run_start_command_inner(
             started_at=now_iso,
             updated_at=now_iso,
             instance_id=instance_id,
+            version=build_version(),
         )
         try:
             write_runtime_record(cfg, initial_record, exclusive=True)

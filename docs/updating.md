@@ -2,6 +2,8 @@
 
 **Your data is safe.** It's kept apart from the app, so updating, switching or removing Chavanni doesn't delete it. Chavanni also saves a backup before it changes your data for a new version.
 
+When a new version is out, **Summary** says so and shows the steps for your computer.
+
 - [Update the Mac or Linux app](#update-the-mac-or-linux-app)
 - [Update Docker](#update-docker)
 - [Update a source install](#update-a-source-install)

@@ -136,6 +136,29 @@ class AuthStatusResponse(BaseModel):
     has_legacy_passkeys: bool = False
 
 
+class UpdateDto(BaseModel):
+    version: str
+    kind: Literal["docker", "source", "mac", "deb", "tar"] = Field(
+        description="How this copy was installed, which decides how it is updated."
+    )
+    download_url: str | None = Field(
+        default=None, description="The file to install; null where commands do the update."
+    )
+    commands: list[str]
+    release_url: str
+    guide_url: str
+
+
+class UpdateStatusResponse(BaseModel):
+    current_version: str
+    checking: bool = Field(
+        default=False, description="True while a check runs in the background; ask again soon."
+    )
+    update: UpdateDto | None = Field(
+        default=None, description="The newer version, or null when there is none or it isn't known."
+    )
+
+
 class RecoveryLoginRequest(BaseModel):
     recovery_key: str
 

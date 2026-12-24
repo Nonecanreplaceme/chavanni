@@ -87,6 +87,8 @@ class RuntimeRecord:
     started_at: str
     updated_at: str
     instance_id: str
+    # None in a record that 0.5.0 or older wrote.
+    version: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -99,6 +101,7 @@ class RuntimeRecord:
             "started_at": self.started_at,
             "updated_at": self.updated_at,
             "instance_id": self.instance_id,
+            "version": self.version,
         }
 
     @classmethod
@@ -114,6 +117,7 @@ class RuntimeRecord:
         started_at = data.get("started_at")
         updated_at = data.get("updated_at")
         instance_id = data.get("instance_id")
+        version = data.get("version")
         if mode not in ("start", "web") or status not in ("starting", "ready"):
             return None
         if isinstance(pid, bool) or not isinstance(pid, int):
@@ -135,6 +139,7 @@ class RuntimeRecord:
             started_at=started_at,
             updated_at=updated_at,
             instance_id=instance_id,
+            version=version if isinstance(version, str) and version else None,
         )
 
 
