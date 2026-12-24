@@ -170,4 +170,30 @@ describe("InboxAlertsTab", () => {
     await userEvent.type(serverInput, "https://ntfy.other.test");
     expect(localBox.checked).toBe(false);
   });
+
+  it("does not leave an old success message over a new error", async () => {
+    mockApiJson
+      .mockResolvedValueOnce(sampleAlertsResponse) // initial GET /api/alerts
+      .mockResolvedValueOnce({
+        evaluated_rules: 5,
+        created: 0,
+        updated: 1,
+        resolved: 0,
+        active_alert_count: 1,
+        alerts_version: "v2",
+      }) // POST /api/alerts/run
+      .mockResolvedValueOnce(sampleAlertsResponse) // reload
+      .mockRejectedValueOnce(new Error("Chavanni can't be reached.")); // dismiss
+    render(
+      <QualityUiContext.Provider value={{ privacy: false, navigate: vi.fn() }}>
+        <InboxAlertsTab privacy={false} />
+      </QualityUiContext.Provider>
+    );
+    await screen.findByText(/112A headroom left/);
+    await userEvent.click(screen.getByRole("button", { name: /Run now/ }));
+    await screen.findByText(/Checked 5 rules/);
+    await userEvent.click(screen.getByRole("button", { name: /^Dismiss$/ }));
+    await screen.findByText("Chavanni can't be reached.");
+    expect(screen.queryByText(/Checked 5 rules/)).toBeNull();
+  });
 });

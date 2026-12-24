@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../lib/api";
 import { InboxReviewTab } from "./InboxReviewTab";
@@ -471,5 +471,38 @@ describe("InboxReviewTab", () => {
     render(<InboxReviewTab pans={PANS} privacy={false} />);
     await screen.findByText(message);
     expect(screen.queryByLabelText("Statement PDF password") !== null).toBe(asks);
+  });
+
+  it("stays on the open item when it is tapped again while another one loads", async () => {
+    const item = (id: number, title: string) => ({
+      id,
+      kind: "statement",
+      state: "rejected",
+      producer: "mcp_token:2",
+      producer_label: "Submitter",
+      title,
+      source_count: 1,
+      option_count: 0,
+      created_at: new Date(2026, 0, 10).toISOString(),
+      updated_at: new Date(2026, 0, 10).toISOString(),
+      owner_choices: {},
+      options: [],
+    });
+    const [first, second] = [item(1, "First item"), item(2, "Second item")];
+    let sendSecond: (value: unknown) => void = () => {};
+    mockApiJson.mockImplementation((url: string) => {
+      if (url.startsWith("/api/review-items?state=all")) {
+        return Promise.resolve({ items: [first, second], pending_count: 0, review_queue_version: "v1" });
+      }
+      if (url === "/api/review-items/1") return Promise.resolve(first);
+      return new Promise((resolve) => (sendSecond = resolve));
+    });
+    render(<InboxReviewTab pans={PANS} privacy={false} />);
+    await screen.findByRole("heading", { name: "First item" });
+    fireEvent.click(screen.getByRole("button", { name: /Second item/ }));
+    fireEvent.click(screen.getByRole("button", { name: /First item/ }));
+    await act(async () => sendSecond(second));
+    expect(screen.getByRole("heading", { name: "First item" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Second item" })).toBeNull();
   });
 });

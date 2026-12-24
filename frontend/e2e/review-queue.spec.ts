@@ -230,3 +230,63 @@ test("agent submits statement & corporate action via MCP, owner reviews, approve
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByRole("status").filter({ hasText: /Undid/ })).toBeVisible();
 });
+
+test("on a phone, results and the opened item are on the screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signInWithCreateSession(server, page.context());
+
+  // The new token is shown only once, so it must not appear below the screen.
+  await page.goto(`${server.url}/#settings?tab=mcp`);
+  await page.getByPlaceholder(/Client name/i).fill("Phone agent");
+  await page.getByLabel(/AI agent/).check();
+  await page.getByRole("button", { name: "Create token" }).click();
+  const newToken = page.getByRole("group", { name: /Your new token/ });
+  await expect(newToken).toBeInViewport({ ratio: 1 });
+  await expect(newToken).toBeFocused();
+  const token = (await newToken.locator(".select-all").innerText()).trim();
+
+  for (let i = 1; i <= 8; i += 1) {
+    await mcpCall(server.url, token, "submit_statement", {
+      title: `Phone item ${i}`,
+      retry_key: `phone-${i}`,
+      statement: {
+        format: "statement-v1",
+        events: [
+          {
+            account: "E2E-PHONE-1",
+            institution: "Vault",
+            kind: "custom",
+            name: `Phone asset ${i}`,
+            event_type: "BUY",
+            trade_date: "2024-06-15",
+            quantity: "1",
+            price: "10.00",
+            amount: "10.00",
+          },
+        ],
+      },
+    });
+  }
+
+  await page.goto(`${server.url}/#inbox`);
+  await page.getByRole("button", { name: /Phone item 2/ }).click();
+  await expect(page.getByRole("heading", { name: "Phone item 2" })).toBeInViewport();
+  const panSelect = page.getByLabel(/PAN for /);
+  if (await panSelect.isVisible()) await panSelect.selectOption({ index: 1 });
+  const approve = page.getByRole("button", { name: "Approve" });
+  await expect(approve).toBeEnabled();
+  await approve.click();
+  await expect(page.getByRole("status").filter({ hasText: /Approved/ })).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Dismiss message" }).click();
+  await expect(page.getByText(/^Approved "/)).toHaveCount(0);
+
+  // A value that a plugin refuses is explained where the owner is looking.
+  await page.goto(`${server.url}/#settings?tab=extensions`);
+  await page
+    .getByTestId("plugin-row-goal_projection")
+    .getByRole("button", { name: /^Settings$/ })
+    .click();
+  await page.getByLabel(/Horizon/).fill("41");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: /at most 40/ })).toBeInViewport({ ratio: 1 });
+});

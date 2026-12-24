@@ -1,6 +1,7 @@
 import { Database, Lock, Network, Puzzle, Users } from "lucide-react";
 import React, { useEffect, useState } from "react";
 import type { components } from "../api/schema";
+import { ResultMessage } from "../components/common/ResultMessage";
 import { SettingsExtensionsTab } from "../components/settings/SettingsExtensionsTab";
 import { SettingsFamilyTab } from "../components/settings/SettingsFamilyTab";
 import { SettingsMcpTab, type McpPreset } from "../components/settings/SettingsMcpTab";
@@ -162,6 +163,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [copyFailedKey, setCopyFailedKey] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  // Both stick in the same place, so an error replaces the last success.
+  useEffect(() => {
+    if (errMsg) setStatusMsg(null);
+  }, [errMsg]);
 
   // Confirmations
   const [confirmRevokeId, setConfirmRevokeId] = useState<number | null>(null);
@@ -386,14 +391,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       )}
 
       {statusMsg && (
-        <div className="p-2.5 rounded-[2px] border border-[var(--cv-gain)] bg-[var(--cv-gain-soft)] text-[var(--cv-gain)] text-[13px] font-semibold">
+        <ResultMessage tone="success" onDismiss={() => setStatusMsg(null)}>
           {statusMsg}
-        </div>
+        </ResultMessage>
       )}
       {errMsg && (
-        <div className="p-2.5 rounded-[2px] border border-[var(--cv-error)] bg-[var(--cv-error-soft)] text-[var(--cv-error)] text-[13px]">
+        <ResultMessage tone="error" onDismiss={() => setErrMsg(null)}>
           {errMsg}
-        </div>
+        </ResultMessage>
       )}
 
       {subTab === "family" && (

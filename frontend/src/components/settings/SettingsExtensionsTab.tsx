@@ -917,7 +917,7 @@ export const SettingsExtensionsTab: React.FC<SettingsExtensionsTabProps> = ({
       </div>
 
       {/* 4. Broker Recipes */}
-      <BrokerRecipesCard onMessage={(m) => setStatusMsg(m)} />
+      <BrokerRecipesCard onMessage={(m) => { setErrMsg(null); setStatusMsg(m); }} />
 
       {/* Preview / Enable Consent Dialog */}
       {modalPlugin && (

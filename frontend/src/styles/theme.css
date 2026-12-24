@@ -279,6 +279,17 @@
   vertical-align: top;
 }
 
+/* --cv-top-bar is the height of the sticky top bar; AppShell sets it. */
+.cv-below-top-bar {
+  position: sticky;
+  top: calc(var(--cv-top-bar, 53px) + 8px);
+  z-index: 20;
+}
+
+.cv-scroll-below-top-bar {
+  scroll-margin-top: calc(var(--cv-top-bar, 53px) + 8px);
+}
+
 .cv-expanded-cell {
   position: sticky;
   left: 0;

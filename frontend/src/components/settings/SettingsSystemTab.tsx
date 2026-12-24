@@ -508,8 +508,8 @@ export const SettingsSystemTab: React.FC<{
             onRestored={onRestored}
           />
           <DiagnosticsCard />
-          <BrokerRecipesCard onMessage={(m) => setStatusMsg(m)} />
-          <SavedColumnMappingsCard onMessage={(m) => setStatusMsg(m)} />
+          <BrokerRecipesCard onMessage={(m) => { setErrMsg(null); setStatusMsg(m); }} />
+          <SavedColumnMappingsCard onMessage={(m) => { setErrMsg(null); setStatusMsg(m); }} />
 
           <div className="cv-card p-5 space-y-3">
             <div>
