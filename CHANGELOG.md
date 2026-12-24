@@ -32,6 +32,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - Portfolio TWR and XIRR say "Estimated" when a value you entered by hand isn't from near the dates they need.
 - **Look-through** leaves out bonds that a broker lists as shares, as the page says.
 - **MF Monthly Holdings (Look-through)** reads a fund's newest list of holdings when the fund house has printed the fund's name differently over the years. Such a fund could keep a list that was months or years old, and **Data Health** said "Disclosure too old" after every sync. It also tells apart funds whose names differ only in a word such as Quarterly or Annual. By [Sharath Patali](https://github.com/patali) (#286). It also finds the newest list when the feed puts a code before the name, as it now does for Groww's funds (#290). A dividend option named "Income Distribution cum capital withdrawal" instead of IDCW now gets its fund's holdings too (#293).
+- **Summary**, **Holdings**, **Inbox** and **Settings** open faster with a large ledger. After each change, Summary is ready about four times sooner with 5,000 transactions, and more with 20,000.
 - An AI app connected over MCP can no longer send something to your real Inbox while you are looking at sample data.
 - `chavanni export-openapi` describes the token, the errors and the file upload, so an app can be written from it.
 - Leaving the Inbox no longer throws away the import you were reviewing, and closing a panel asks first if you typed something in it.

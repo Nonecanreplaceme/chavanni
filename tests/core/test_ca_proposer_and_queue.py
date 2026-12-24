@@ -1094,7 +1094,7 @@ def test_ca_sync_and_proposer_default_on_with_opt_out_and_empty_health(tmp_path:
         assert prefs["builtin_ca_proposer_enabled"] == "true"
         assert prefs["sched_sync_corporate_actions_enabled"] == "true"
         assert corporate_actions_sync_enabled(conn) is True
-        assert corporate_action_coverage(conn, as_of=date(2026, 12, 23))["sync_enabled"] is True
+        assert corporate_action_coverage(conn, [])["sync_enabled"] is True
 
         # Empty DB must still report 0 feed attention items even with sync enabled by default.
         empty_ledger = load_ledger(conn, as_of=date(2026, 12, 23))
@@ -1105,7 +1105,7 @@ def test_ca_sync_and_proposer_default_on_with_opt_out_and_empty_health(tmp_path:
         # Explicit opt-out is still strictly honored.
         set_app_settings(conn, {"sched_sync_corporate_actions_enabled": "false"})
         assert corporate_actions_sync_enabled(conn) is False
-        assert corporate_action_coverage(conn, as_of=date(2026, 12, 23))["sync_enabled"] is False
+        assert corporate_action_coverage(conn, [])["sync_enabled"] is False
         res = sync_corporate_actions_data(conn, as_of=date(2026, 12, 23))
         assert res["skipped"] is True
 

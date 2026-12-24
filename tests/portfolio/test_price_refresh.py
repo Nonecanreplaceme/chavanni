@@ -410,12 +410,11 @@ def test_mcp_restricted_memo_is_fresh_and_mcp_does_not_mutate_shared_cached_ledg
         assert client.get("/api/overview").status_code == 200
         assert client.get("/api/holdings").status_code == 200
         cached = app.state.ledger_cache.get()
-        cached.memo["events_by_inst"] = {}
+        assert "events_by_instrument" in cached.memo
         cached.memo.pop("statement_values", None)
         before_keys = set(cached.memo)
         restricted = restrict_ledger(cached, {"ABCDE1234F"})
         assert set(restricted.memo) == {"mcp_restricted"}
-        assert "events_by_inst" not in restricted.memo
 
         def call(tok: str, tool: str, args: dict) -> object:
             r = client.post(
@@ -437,12 +436,10 @@ def test_mcp_restricted_memo_is_fresh_and_mcp_does_not_mutate_shared_cached_ledg
         events = call(only_a, "list_events", {"limit": 500})["rows"]
         assert events and all(e["owner_pan"] == "******234F" for e in events)
         assert set(cached.memo) == before_keys
-        assert cached.memo["events_by_inst"] == {}
-        # Drop the sentinel so a full MCP read that memoised on the shared ledger would add it back.
-        cached.memo.pop("events_by_inst", None)
+        # Drop one entry so that a full MCP read that used the shared ledger would add it back.
+        cached.memo.pop("events_by_instrument")
         full_before = set(cached.memo)
         call(full, "list_events", {"limit": 500})
         call(full, "get_holdings", {})
         call(full, "get_overview", {})
         assert set(cached.memo) == full_before
-        assert "events_by_inst" not in cached.memo

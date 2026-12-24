@@ -480,6 +480,51 @@ def test_replay_lots_runs_once_per_ledger_snapshot_across_holdings_routes(
         assert len(calls) == 2
 
 
+def test_settings_summary_uses_the_loaded_ledger_and_still_sees_new_shares(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Inbox and Settings wait for this request, and a large ledger takes seconds to load (#279)."""
+    from chavanni.core.feeds import bse_bhavcopy
+    from chavanni.core.ledger import cache as ledger_cache_module
+
+    cfg, client = _setup(tmp_path)
+    loads: list[str] = []
+    for module in (bse_bhavcopy, ledger_cache_module):
+        original = module.load_ledger
+
+        def counted(*args, _original=original, **kwargs):
+            loads.append("load")
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(module, "load_ledger", counted)
+
+    def held() -> int:
+        body = client.get("/api/settings/summary").json()
+        return body["corporate_action_coverage"]["held_equity_count"]
+
+    with client:
+        assert client.get("/api/holdings").status_code == 200
+        assert (held(), held()) == (1, 1)
+        assert client.get("/api/corporate-action-feed").json()["coverage"]["held_equity_count"] == 1
+        assert len(loads) == 1
+
+        conn = connect_rw(cfg.db_path)
+        with write_tx(conn):
+            share = conn.execute(
+                "INSERT INTO instruments (kind, isin, ticker, name) "
+                "VALUES ('equity', 'INE000A01010', 'TSTX', 'Test X Ltd')"
+            ).lastrowid
+            conn.execute(
+                "INSERT INTO ledger_events (event_type, account_id, instrument_id, trade_date, "
+                "quantity, price, amount, source_kind, dedup_key, created_at) SELECT 'BUY', "
+                "account_id, ?, trade_date, '5', '10', '50', 'manual', 'k2', created_at "
+                "FROM ledger_events WHERE dedup_key = 'k'",
+                (share,),
+            )
+        conn.close()
+        assert held() == 2
+
+
 def test_ledger_version_changes_only_when_ledger_inputs_change(tmp_path: Path) -> None:
     cfg, client = _setup(tmp_path)
     with client:
