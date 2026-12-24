@@ -224,7 +224,7 @@ def heading_column_is_strict(heading: object) -> bool:
     joined = "".join(tokens)
     if any(token in _STRICT_HEADING_TOKENS for token in tokens):
         return True
-    return joined in {"buysell", "transactiontype", "ordertype", "clientid", "tradingsymbol"}
+    return joined in {"bs", "buysell", "transactiontype", "ordertype", "clientid", "tradingsymbol"}
 
 
 def _heading_kind(heading: object) -> str | None:

@@ -582,7 +582,7 @@ export const ColumnMappingPanel: React.FC<{
             </Field>
           )}
 
-          {typeQuestion.needed && (
+          {(typeQuestion.needed || (typeQuestion.value && typeQuestion.value !== "column")) && (
             <Field label="How do we tell a buy from a sell?" className="max-w-md">
               <Select
                 label="How do we tell a buy from a sell?"
@@ -603,6 +603,9 @@ export const ColumnMappingPanel: React.FC<{
                   { value: "all_purchases", label: "All rows are purchases" },
                 ]}
               />
+              <span className="block text-xs text-ink-muted">
+                If a column says buy or sell, choose “Buy or Sell (type)” for that column above instead.
+              </span>
             </Field>
           )}
 

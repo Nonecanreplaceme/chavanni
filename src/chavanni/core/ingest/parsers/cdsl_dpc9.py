@@ -1269,7 +1269,7 @@ def parse_cdsl_csv(data: bytes) -> ParsedStatement:
 
 
 def _is_cdsl_csv_head(head: str) -> bool:
-    for row in list(csv.reader(io.StringIO(head)))[:25]:
+    for row in list(csv.reader(io.StringIO(head, newline="")))[:25]:
         norm = [c.strip().lower() for c in row if c.strip()]
         if _detect_csv_section(norm) in ("sot_iso", "soh_iso"):
             return True

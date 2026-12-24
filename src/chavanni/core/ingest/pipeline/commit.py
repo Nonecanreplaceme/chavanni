@@ -106,7 +106,7 @@ from chavanni.core.ledger_export import (
 )
 from chavanni.core.log_redaction import redact_text_keep_example
 from chavanni.core.secrets import mask_pan
-from chavanni.core.statement_files import store_statement
+from chavanni.core.statement_files import empty_write_ahead_log, store_statement
 
 
 def _upsert_pan(conn: sqlite3.Connection, pan: str, now: str) -> None:
@@ -506,6 +506,9 @@ def commit_import(
         account_overrides=account_overrides,
     )
 
+    # Imported here because the review queue itself imports this module.
+    from chavanni.core.review_queue import resolve_items_for_imported_file
+
     now = datetime.now(UTC).isoformat()
     with write_tx(conn):
         outcome = _import_transaction(
@@ -520,7 +523,10 @@ def commit_import(
             force_reparse=force_reparse,
             extra_summary=extra_summary,
         )
+        dropped = resolve_items_for_imported_file(conn, outcome.result, now=now)
 
+    if dropped:
+        empty_write_ahead_log(conn)
     store_statement(conn, config, preview.file_sha256, raw_bytes)
 
     return outcome.result

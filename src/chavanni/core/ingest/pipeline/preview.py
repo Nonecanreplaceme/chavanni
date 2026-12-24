@@ -157,6 +157,7 @@ def _format_mismatch_error(parser: str, exc: IngestionError) -> bool:
                 "Chavanni CSV missing required 'trade_date' column.",
                 "Chavanni CSV must contain at least one of 'name', 'ticker', or 'isin'.",
                 "Chavanni CSV is not valid UTF-8 text.",
+                "Chavanni CSV missing the 'event_type' column.",
             )
         )
     if parser == "zerodha":
@@ -260,7 +261,7 @@ def _detect_and_parse(
     except IngestionError as exc:
         if str(exc).startswith("Unsupported source_kind"):
             raise
-        unknown_exc = unknown_file_error(raw_bytes, filename)
+        unknown_exc = unknown_file_error(raw_bytes, filename, conn)
         detection = None
     if detection is not None:
         try:
@@ -275,7 +276,7 @@ def _detect_and_parse(
             raise
         except IngestionError as exc:
             if _format_mismatch_error(detection.parser, exc):
-                unknown_exc = unknown_file_error(raw_bytes, filename)
+                unknown_exc = unknown_file_error(raw_bytes, filename, conn)
             else:
                 raise
     assert unknown_exc is not None

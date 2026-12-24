@@ -569,7 +569,7 @@ def api_import_preview(
     except (IngestionError, ValueError) as exc:
         if isinstance(exc, MappingQuestionsError) and exc.from_recipe is not None:
             try:
-                detail = UnknownFileError(build_unknown_file_info(raw, fname)).detail()
+                detail = UnknownFileError(build_unknown_file_info(raw, fname, conn)).detail()
             except IngestionError as info_exc:
                 raise _preview_error(info_exc, _known_pans(conn)) from info_exc
             detail["mapping_missing"] = [redact_text_keep_example(m) for m in exc.missing]
@@ -596,7 +596,7 @@ def api_import_preview(
             raise HTTPException(status_code=400, detail=detail) from exc
         if isinstance(exc, MappingQuestionsError) and exc.from_saved:
             try:
-                detail = UnknownFileError(build_unknown_file_info(raw, fname)).detail()
+                detail = UnknownFileError(build_unknown_file_info(raw, fname, conn)).detail()
             except IngestionError as info_exc:
                 raise _preview_error(info_exc, _known_pans(conn)) from info_exc
             detail["mapping_missing"] = [redact_text_keep_example(m) for m in exc.missing]

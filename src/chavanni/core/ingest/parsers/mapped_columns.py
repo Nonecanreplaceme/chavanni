@@ -9,7 +9,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -761,6 +761,7 @@ def _suggest_field(name: str) -> str:
     if any(t in token_set for t in ("date", "dt", "day")):
         return "date"
     if any(t in token_set for t in COLUMN_HINTS["type"]) or joined in (
+        "bs",
         "buysell",
         "transactiontype",
         "ordertype",
@@ -916,8 +917,41 @@ def delete_saved_mapping(conn: sqlite3.Connection, mapping_id: int) -> int:
     return int(cur.rowcount or 0)
 
 
+def buy_sell_column(table: LoadedTable, fields: Sequence[str]) -> int | None:
+    """The column without a meaning whose cells say only buy or sell, whatever its heading.
+
+    A lone "B" can be a share series, so the column must hold both words or a word longer than
+    one letter.
+    """
+    rows = [row for row in table.rows if sum(1 for cell in row.cells if cell.strip()) > 1]
+    for idx, field_name in enumerate(fields):
+        if field_name != "ignore":
+            continue
+        meanings: dict[str, str] = {}
+        for row in rows:
+            word = row.cells[idx].strip() if idx < len(row.cells) else ""
+            if not word or word in meanings:
+                continue
+            meaning = _suggest_word(word)
+            if meaning not in ("buy", "sell"):
+                break
+            meanings[word] = meaning
+        else:
+            if len(set(meanings.values())) == 2 or any(len(word) > 1 for word in meanings):
+                return idx
+    return None
+
+
+def says_sell(table: LoadedTable, idx: int) -> bool:
+    return any(idx < len(row.cells) and _suggest_word(row.cells[idx]) == "sell" for row in table.rows)
+
+
 def _default_mapping(table: LoadedTable) -> dict[str, Any]:
     fields = _suggest_fields(table.columns)
+    if not {"type", "buy_quantity", "sell_quantity"} & set(fields):
+        type_idx = buy_sell_column(table, fields)
+        if type_idx is not None:
+            fields[type_idx] = "type"
     return {
         "file_kind": table.kind,
         "columns": list(table.columns),

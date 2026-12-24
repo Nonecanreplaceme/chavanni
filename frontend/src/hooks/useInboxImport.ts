@@ -1344,8 +1344,8 @@ export function useInboxImport({
     }
   };
 
-  const handlePreview = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handlePreview = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (latestRef.current.files.length === 0 || latestRef.current.committing || committing) return;
     const state = latestRef.current;
     const currentFiles = state.files;
