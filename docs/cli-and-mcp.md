@@ -56,6 +56,8 @@ Chavanni exposes 14 strictly read-only tools backed by `connect_ro` (`?mode=ro` 
 | `get_income_summary` | Dividends and interest for a PAN and financial year |
 | `get_corporate_action_feed` | Stored NSE PR and conditional BSE bhavcopy corporate-action observations, coverage summary, and feed status (PAN-scoped) |
 
+`get_holdings`, `get_lots` and `list_events` return `rows`, `total_count` and `truncated`. When `truncated` is true, ask again with a higher `offset`. `limit` is at most 500; it is 500 for holdings and 50 for lots and events unless you set it. Take totals from `get_overview` instead of adding up rows.
+
 ### Schema & proposal tools (wait in Inbox → To review)
 
 AI agents can never mutate your ledger directly. Write tools only queue items in **Inbox → To review**, where you inspect the exact preview and click **Approve**, **Reject**, or **Undo**:
@@ -145,9 +147,9 @@ Every MCP read tool has a 1:1 REST mirror:
 - `GET /api/ext/pans`
 - `GET /api/ext/overview` (`pan_id`, `bucket`, `as_of`)
 - `GET /api/ext/data-health` (`pan_id`, `bucket`, `as_of`)
-- `GET /api/ext/holdings` (`pan_id`, `bucket`, `as_of`)
+- `GET /api/ext/holdings` (`pan_id`, `bucket`, `as_of`, `limit`, `offset`)
 - `GET /api/ext/unmatched-sales` (`pan_id`, `bucket`, `as_of`)
-- `GET /api/ext/lots` (`pan_id`, `instrument_id`, `bucket`, `as_of`)
+- `GET /api/ext/lots` (`pan_id`, `instrument_id`, `bucket`, `as_of`, `limit`, `offset`)
 - `GET /api/ext/events` (`pan_id`, `instrument_id`, `event_type`, `from_date`, `to_date`, `limit`, `offset`)
 - `GET /api/ext/reconcile` (`pan_id`, `bucket`)
 - `GET /api/ext/jobs` (`limit`)
@@ -156,6 +158,21 @@ Every MCP read tool has a 1:1 REST mirror:
 - `GET /api/ext/look-through` (`pan_id`, `bucket`, `as_of`, `top_n`, `min_overlap_pct`)
 - `GET /api/ext/income` (`pan_id`, `fy`)
 - `GET /api/ext/corporate-action-feed` (`isin`, `symbol`, `exchange`, `category`, `from_date`, `to_date`, `held_only`, `limit`)
+
+`holdings`, `lots` and `events` come in pages, as [in MCP](#read-tools-strictly-read-only-require-read-permission).
+
+### Errors
+
+Every refusal is `{"detail": "..."}` with the reason in words:
+
+- `400`: a value is wrong, or a parameter or field name isn't known. The message lists the valid names.
+- `401`: no token, or it is unknown, revoked or expired.
+- `403`: the token is paused or lacks the permission.
+- `409`: the retry key was already used for other content.
+- `413`: the request is too large.
+- `503`: access for connected apps is turned off in Settings.
+
+`chavanni export-openapi` writes a description of every address, its fields and its errors.
 
 ### Write & operational endpoints
 

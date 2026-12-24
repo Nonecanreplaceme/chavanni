@@ -829,9 +829,9 @@ def validate_operations(
     """Syntactically validate a list of change-set operations without DB lookups."""
     limit = max_ops if max_ops is not None else MAX_OPS_PER_OPTION
     if not isinstance(operations, list) or not operations:
-        raise ChangeSetValidationError(f"{path} must be a non-empty array of operations.")
+        raise ChangeSetValidationError(f"{path} must be a non-empty array.")
     if len(operations) > limit:
-        raise ChangeSetValidationError(f"{path} can have at most {limit} operations.")
+        raise ChangeSetValidationError(f"{path} can have at most {limit} entries.")
     out: list[dict[str, Any]] = []
     seen_event_ids: set[int] = set()
     for idx, raw in enumerate(operations):
@@ -873,6 +873,7 @@ def validate_operations(
 def validate_change_set_payload(
     *,
     operations: Any,
+    path: str = "operations",
     evidence: Any = None,
     choices: Any = None,
     default_op: str = "corporate_action",
@@ -882,7 +883,7 @@ def validate_change_set_payload(
     """Validate and normalize a change-set submission payload (no DB access)."""
     norm_ops = validate_operations(
         operations,
-        path="operations",
+        path=path,
         default_op=default_op,
         allowed_ops=allowed_ops,
         max_ops=max_ops,
@@ -1231,9 +1232,9 @@ def _check_op_isin(conn: sqlite3.Connection, op: Mapping[str, Any], inst_id: int
 def _build_draft_for_op(conn: sqlite3.Connection, op: Mapping[str, Any]) -> corp_actions.ActionDraft:
     inst_id = _resolve_op_instrument_id(conn, op)
     if inst_id is None:
-        target = op.get("isin") or f"instrument #{op.get('instrument_id')}"
+        target = op.get("isin") or f"Instrument #{op.get('instrument_id')}"
         raise corp_actions.CorporateActionNotFound(
-            f"Instrument {target} is not in your portfolio yet."
+            f"{target} is not in your portfolio yet."
         )
     _check_op_isin(conn, op, inst_id)
     return corp_actions.parse_draft(
@@ -1618,7 +1619,7 @@ def _check_action_shortfalls(
         after_ledger,
         unmatched(before_replay),
         unmatched(after_replay),
-        verb="Approving",
+        verb="Approving this",
         confirm_word="approve",
     )
 
@@ -1863,7 +1864,7 @@ def _preview_transaction_change_set(
                     conn,
                     sorted(touched_inst_ids),
                     before_unmatched,
-                    verb="Approving",
+                    verb="Approving this",
                     confirm_word="approve",
                 )
             except ShortfallRequiredError as exc:
@@ -2325,7 +2326,7 @@ def _apply_transaction_change_set(
                 conn,
                 sorted(touched_inst_ids),
                 before_unmatched,
-                verb="Approving",
+                verb="Approving this",
                 confirm_word="approve",
             )
         except ShortfallRequiredError as exc:

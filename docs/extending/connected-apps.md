@@ -39,6 +39,8 @@ curl -s "$CHAVANNI_URL/api/ext/overview?pan_id=$PAN_ID" \
 
 Read endpoints mirror the MCP read tools: `/api/ext/overview`, `holdings`, `lots`, `events`, `reconcile`, `realized-gains`, `tax-harvesting`, `income`, `look-through`, `corporate-action-feed`, `data-health`, `unmatched-sales`, `jobs`, and `pans`.
 
+`holdings`, `lots` and `events` answer with `rows`, `total_count` and `truncated`; ask for the next page with `offset`. A misspelt parameter or field name is refused, never ignored. See [errors](../cli-and-mcp.md#errors).
+
 Write and operational endpoints:
 
 - `GET /api/ext/statement-schema` — `statement-v1` JSON Schema and examples.

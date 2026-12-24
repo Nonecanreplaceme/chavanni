@@ -335,8 +335,8 @@ def test_holdings_lots_tax_and_mcp_agree_on_term_at_boundaries(
 
 def _payload(res: object) -> list[dict]:
     sc = getattr(res, "structured_content", None)
-    assert isinstance(sc, dict) and "result" in sc
-    return sc["result"]
+    assert isinstance(sc, dict)
+    return sc["rows"]
 
 
 @pytest.mark.parametrize("fees", ["0", "250.50"], ids=["no-fees", "with-fees"])

@@ -2129,7 +2129,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ext List Pans */
+        /**
+         * Ext List Pans
+         * @description The people this token can see. Use their `pan_id` in the other requests.
+         */
         get: operations["ext_list_pans_api_ext_pans_get"];
         put?: never;
         post?: never;
@@ -2146,7 +2149,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ext Get Overview */
+        /**
+         * Ext Get Overview
+         * @description Net worth, invested amount, gain and returns.
+         */
         get: operations["ext_get_overview_api_ext_overview_get"];
         put?: never;
         post?: never;
@@ -2163,7 +2169,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ext Get Data Health */
+        /**
+         * Ext Get Data Health
+         * @description What is missing or out of date in the data, and what to do about it.
+         */
         get: operations["ext_get_data_health_api_ext_data_health_get"];
         put?: never;
         post?: never;
@@ -2180,7 +2189,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ext Get Holdings */
+        /**
+         * Ext Get Holdings
+         * @description Holdings with units, cost, value and returns, largest first.
+         *
+         *     The answer has `rows`, `total_count` and `truncated`. Take totals from `/api/ext/overview`.
+         */
         get: operations["ext_get_holdings_api_ext_holdings_get"];
         put?: never;
         post?: never;
@@ -2197,7 +2211,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ext Get Unmatched Sales */
+        /**
+         * Ext Get Unmatched Sales
+         * @description Sales without a matching purchase, so without a known gain.
+         */
         get: operations["ext_get_unmatched_sales_api_ext_unmatched_sales_get"];
         put?: never;
         post?: never;
@@ -2214,7 +2231,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ext Get Lots */
+        /**
+         * Ext Get Lots
+         * @description Open lots, oldest first: `rows`, `total_count` and `truncated`.
+         *
+         *     Use `instrument_id` for the lots of one holding, and `offset` for the next page.
+         */
         get: operations["ext_get_lots_api_ext_lots_get"];
         put?: never;
         post?: never;
@@ -2231,7 +2253,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ext List Events */
+        /**
+         * Ext List Events
+         * @description Ledger events, newest first: `rows`, `total_count` and `truncated`. `offset` gives the next page.
+         */
         get: operations["ext_list_events_api_ext_events_get"];
         put?: never;
         post?: never;
@@ -2248,7 +2273,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ext Get Reconcile */
+        /**
+         * Ext Get Reconcile
+         * @description Units in the ledger next to the units on the latest statement.
+         */
         get: operations["ext_get_reconcile_api_ext_reconcile_get"];
         put?: never;
         post?: never;
@@ -2265,7 +2293,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ext Get Jobs */
+        /**
+         * Ext Get Jobs
+         * @description The latest runs of the background jobs.
+         */
         get: operations["ext_get_jobs_api_ext_jobs_get"];
         put?: never;
         post?: never;
@@ -2282,7 +2313,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ext Get Realized Gains */
+        /**
+         * Ext Get Realized Gains
+         * @description Realized gains and estimated tax for one financial year.
+         */
         get: operations["ext_get_realized_gains_api_ext_realized_gains_get"];
         put?: never;
         post?: never;
@@ -2299,7 +2333,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ext Get Tax Harvesting */
+        /**
+         * Ext Get Tax Harvesting
+         * @description Lots that could be sold to use the tax-free limit or a loss.
+         */
         get: operations["ext_get_tax_harvesting_api_ext_tax_harvesting_get"];
         put?: never;
         post?: never;
@@ -2316,7 +2353,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ext Get Look Through */
+        /**
+         * Ext Get Look Through
+         * @description The companies that the funds hold, and how much the funds overlap.
+         */
         get: operations["ext_get_look_through_api_ext_look_through_get"];
         put?: never;
         post?: never;
@@ -2333,7 +2373,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ext Get Income */
+        /**
+         * Ext Get Income
+         * @description Dividends and interest for one financial year.
+         */
         get: operations["ext_get_income_api_ext_income_get"];
         put?: never;
         post?: never;
@@ -2350,7 +2393,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ext Get Corporate Action Feed */
+        /**
+         * Ext Get Corporate Action Feed
+         * @description Splits, bonuses and other corporate actions that the exchanges published.
+         */
         get: operations["ext_get_corporate_action_feed_api_ext_corporate_action_feed_get"];
         put?: never;
         post?: never;
@@ -2367,7 +2413,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ext Get Statement Schema */
+        /**
+         * Ext Get Statement Schema
+         * @description The JSON Schema of `statement-v1`, with examples.
+         */
         get: operations["ext_get_statement_schema_api_ext_statement_schema_get"];
         put?: never;
         post?: never;
@@ -2386,7 +2435,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ext Submit Statement */
+        /**
+         * Ext Submit Statement
+         * @description Put a `statement-v1` statement in the Inbox. Nothing is imported until the owner approves it.
+         */
         post: operations["ext_submit_statement_api_ext_submit_statement_post"];
         delete?: never;
         options?: never;
@@ -2403,7 +2455,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ext Submit File */
+        /**
+         * Ext Submit File
+         * @description Put a statement file in the Inbox. PDF passwords are never accepted here.
+         */
         post: operations["ext_submit_file_api_ext_submit_file_post"];
         delete?: never;
         options?: never;
@@ -2420,7 +2475,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ext Propose Corporate Action */
+        /**
+         * Ext Propose Corporate Action
+         * @description Propose corporate actions. They wait in the Inbox for the owner.
+         */
         post: operations["ext_propose_corporate_action_api_ext_propose_corporate_action_post"];
         delete?: never;
         options?: never;
@@ -2437,7 +2495,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ext Propose Transaction Changes */
+        /**
+         * Ext Propose Transaction Changes
+         * @description Propose edits or deletions of transactions. They wait in the Inbox for the owner.
+         */
         post: operations["ext_propose_transaction_changes_api_ext_propose_transaction_changes_post"];
         delete?: never;
         options?: never;
@@ -2454,7 +2515,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ext Post App Run */
+        /**
+         * Ext Post App Run
+         * @description Record what the app did in one run, for the owner to see in Settings.
+         */
         post: operations["ext_post_app_run_api_ext_app_runs_post"];
         delete?: never;
         options?: never;
@@ -4912,6 +4976,17 @@ export interface components {
             recorded: boolean;
             run: components["schemas"]["ConnectedAppRunDto"];
         };
+        /**
+         * ExtError
+         * @description Every refusal of `/api/ext/*` has this shape.
+         */
+        ExtError: {
+            /**
+             * Detail
+             * @description What was wrong, in words.
+             */
+            detail: string;
+        };
         /** ExtProposeCorporateActionRequest */
         ExtProposeCorporateActionRequest: {
             /** Operations */
@@ -4928,9 +5003,15 @@ export interface components {
             choices?: {
                 [key: string]: unknown;
             }[] | null;
-            /** Retry Key */
+            /**
+             * Retry Key
+             * @description Send the same key when you repeat a request, so that it isn't queued twice.
+             */
             retry_key?: string | null;
-            /** Title */
+            /**
+             * Title
+             * @description Shown to the owner in the Inbox.
+             */
             title?: string | null;
         };
         /** ExtProposeTransactionChangesRequest */
@@ -4945,9 +5026,15 @@ export interface components {
             } | {
                 [key: string]: unknown;
             }[] | null;
-            /** Retry Key */
+            /**
+             * Retry Key
+             * @description Send the same key when you repeat a request, so that it isn't queued twice.
+             */
             retry_key?: string | null;
-            /** Title */
+            /**
+             * Title
+             * @description Shown to the owner in the Inbox.
+             */
             title?: string | null;
         };
         /** ExtSubmissionReceiptDto */
@@ -4971,9 +5058,15 @@ export interface components {
             statement: {
                 [key: string]: unknown;
             };
-            /** Retry Key */
+            /**
+             * Retry Key
+             * @description Send the same key when you repeat a request, so that it isn't queued twice.
+             */
             retry_key?: string | null;
-            /** Title */
+            /**
+             * Title
+             * @description Shown to the owner in the Inbox.
+             */
             title?: string | null;
         };
         /** FixedDepositChangeResponse */
@@ -14325,6 +14418,42 @@ export interface operations {
                     }[];
                 };
             };
+            /** @description A value or name in the request is wrong. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
         };
     };
     ext_get_overview_api_ext_overview_get: {
@@ -14351,13 +14480,40 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14386,13 +14542,40 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14403,6 +14586,8 @@ export interface operations {
                 pan_id?: string | null;
                 bucket?: "all" | "mutual_funds" | "stocks" | "etfs" | "equity" | "nps" | "fixed_gold";
                 as_of?: string | null;
+                limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -14418,16 +14603,43 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: unknown;
-                    }[];
+                    };
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14456,13 +14668,40 @@ export interface operations {
                     }[];
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14474,6 +14713,8 @@ export interface operations {
                 instrument_id?: number | null;
                 bucket?: "all" | "mutual_funds" | "stocks" | "etfs" | "equity" | "nps" | "fixed_gold";
                 as_of?: string | null;
+                limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -14489,16 +14730,43 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: unknown;
-                    }[];
+                    };
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14528,16 +14796,43 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: unknown;
-                    }[];
+                    };
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14565,13 +14860,40 @@ export interface operations {
                     }[];
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14598,13 +14920,40 @@ export interface operations {
                     }[];
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14634,13 +14983,40 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14670,13 +15046,40 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14707,13 +15110,40 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14741,13 +15171,40 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14781,13 +15238,40 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14810,6 +15294,42 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description A value or name in the request is wrong. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14836,13 +15356,40 @@ export interface operations {
                     "application/json": components["schemas"]["ExtSubmissionReceiptDto"];
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14854,7 +15401,35 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: binary
+                     * @description A .pdf, .csv or .xlsx file, at most 20 MiB.
+                     */
+                    file: string;
+                    /**
+                     * @description How the app got the file. Only `email` can be imported automatically, if the owner allows it.
+                     * @enum {string}
+                     */
+                    channel: "direct" | "email";
+                    /**
+                     * @description For `email`: whether the DKIM signature was verified.
+                     * @enum {string}
+                     */
+                    email_dkim_passed?: "true" | "false";
+                    /** @description For `email`: the domain of the From address. */
+                    email_from_domain?: string;
+                    /** @description For `email`: the domain that signed the message. */
+                    email_sender_domain?: string;
+                    /** @description Send the same key when you repeat a request, so that it isn't queued twice. */
+                    retry_key?: string;
+                    /** @description Shown to the owner in the Inbox. */
+                    title?: string;
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -14863,6 +15438,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExtSubmissionReceiptDto"];
+                };
+            };
+            /** @description A value or name in the request is wrong. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14889,13 +15500,40 @@ export interface operations {
                     "application/json": components["schemas"]["ExtSubmissionReceiptDto"];
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14922,13 +15560,40 @@ export interface operations {
                     "application/json": components["schemas"]["ExtSubmissionReceiptDto"];
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };
@@ -14955,13 +15620,40 @@ export interface operations {
                     "application/json": components["schemas"]["ExtAppRunResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description A value or name in the request is wrong. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description No token, or it is unknown, revoked or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description The token is paused or lacks the permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
+                };
+            };
+            /** @description 409: the retry key was used for other content. 413: the request is too large. 503: access for connected apps is turned off in Settings. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtError"];
                 };
             };
         };

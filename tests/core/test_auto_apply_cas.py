@@ -493,10 +493,19 @@ def test_direct_channel_never_auto_applies_and_disabled_token_records_reason(
             files={"file": ("manual_cas.pdf", month2_pdf, "application/pdf")},
         )
         assert r_disabled.status_code == 200
+        # 3. A file that could never be applied by itself doesn't blame the switch.
+        r_plain = client.post(
+            "/api/ext/submit/file",
+            headers={"Authorization": f"Bearer {env['tok_manual']}"},
+            data={"channel": "direct"},
+            files={"file": ("trades.csv", b"a,b\n1,2\n", "text/csv")},
+        )
+        assert r_plain.status_code == 200, r_plain.text
 
         items = {it["title"]: it for it in list_review_items(conn, state="pending")["items"]}
         assert any("channel='email'" in r for r in items["direct_cas.pdf"]["auto_apply_reasons"])
         assert any("turned off" in r.lower() for r in items["manual_cas.pdf"]["auto_apply_reasons"])
+        assert items["trades.csv"]["auto_apply_reasons"] == []
     finally:
         conn.close()
 

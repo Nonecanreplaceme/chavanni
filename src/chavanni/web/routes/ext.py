@@ -9,9 +9,11 @@ request bodies or multipart uploads are parsed; write endpoints also recheck the
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Security
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.datastructures import UploadFile
 
 from chavanni.core.db.connect import connect_rw
@@ -34,19 +36,74 @@ from chavanni.web.schemas import (
     ConnectedAppRunDto,
     ExtAppRunRequest,
     ExtAppRunResponse,
+    ExtError,
     ExtProposeCorporateActionRequest,
     ExtProposeTransactionChangesRequest,
     ExtSubmissionReceiptDto,
     ExtSubmitStatementRequest,
 )
 
-router = APIRouter(prefix="/api/ext", tags=["ext"])
+# `RequestLimitsMiddleware` checks the token before a request gets here; this only describes it.
+_bearer = HTTPBearer(
+    auto_error=False,
+    description="A token from Settings → Connected apps & AI, sent as `Authorization: Bearer chv_...`.",
+)
+
+
+def _refuse_unknown_parameters(request: Request) -> None:
+    """A misspelt filter must not be ignored: the answer would cover more than was asked for."""
+    valid = [param.alias for param in request.scope["route"].dependant.query_params]
+    unknown = sorted(set(request.query_params) - set(valid))
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=redact_text_keep_example(
+                f"Unknown parameter(s): {', '.join(unknown)}. "
+                + (f"Valid parameters: {', '.join(valid)}." if valid else "This address takes none.")
+            ),
+        )
+
+
+def plain_validation_text(errors: Sequence[Any]) -> str:
+    """FastAPI's list of errors as one line, without the values that were sent."""
+    parts = []
+    for err in errors:
+        loc = err.get("loc", ())[1:]
+        if err.get("type") == "json_invalid":
+            loc = ()  # only a byte offset
+        # FastAPI adds the type it tried, such as "dict[str,any]"; that is no name the app sent.
+        where = ".".join(str(p) for p in loc if "[" not in str(p))
+        text = str(err.get("msg", "Invalid value")).removeprefix("Value error, ").rstrip(".")
+        parts.append(f"{where}: {text}." if where else f"{text}.")
+    return redact_text_keep_example(" ".join(parts))
+
+
+router = APIRouter(
+    prefix="/api/ext",
+    tags=["ext"],
+    dependencies=[Depends(_refuse_unknown_parameters)],
+    responses={
+        400: {"model": ExtError, "description": "A value or name in the request is wrong."},
+        401: {"model": ExtError, "description": "No token, or it is unknown, revoked or expired."},
+        403: {"model": ExtError, "description": "The token is paused or lacks the permission."},
+        "default": {
+            "model": ExtError,
+            "description": (
+                "409: the retry key was used for other content. 413: the request is too large. "
+                "503: access for connected apps is turned off in Settings."
+            ),
+        },
+    },
+)
 
 _MAX_MULTIPART_FIELDS = 12
 _MAX_MULTIPART_FILES = 1
 
 
-def _get_ext_scope(request: Request) -> TokenScope:
+def _get_ext_scope(
+    request: Request,
+    _credentials: Annotated[HTTPAuthorizationCredentials | None, Security(_bearer)] = None,
+) -> TokenScope:
     scope = getattr(request.state, "ext_token_scope", None)
     if not isinstance(scope, TokenScope):
         raise HTTPException(
@@ -129,6 +186,7 @@ def _producer_for(scope: TokenScope) -> str:
 
 @router.get("/pans")
 def ext_list_pans(request: Request, scope: ExtScopeDep) -> list[dict[str, Any]]:
+    """The people this token can see. Use their `pan_id` in the other requests."""
     return _call_read(_reads(request, scope).list_pans)
 
 
@@ -140,6 +198,7 @@ def ext_get_overview(
     bucket: BucketFilter = "all",
     as_of: str | None = Query(default=None),
 ) -> dict[str, Any]:
+    """Net worth, invested amount, gain and returns."""
     return _call_read(_reads(request, scope).get_overview, pan=pan_id, bucket=bucket, as_of=as_of)
 
 
@@ -151,6 +210,7 @@ def ext_get_data_health(
     bucket: BucketFilter = "all",
     as_of: str | None = Query(default=None),
 ) -> dict[str, Any]:
+    """What is missing or out of date in the data, and what to do about it."""
     return _call_read(_reads(request, scope).get_data_health, pan=pan_id, bucket=bucket, as_of=as_of)
 
 
@@ -161,8 +221,21 @@ def ext_get_holdings(
     pan_id: str | None = Query(default=None),
     bucket: BucketFilter = "all",
     as_of: str | None = Query(default=None),
-) -> list[dict[str, Any]]:
-    return _call_read(_reads(request, scope).get_holdings, pan=pan_id, bucket=bucket, as_of=as_of)
+    limit: int = Query(default=500, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    """Holdings with units, cost, value and returns, largest first.
+
+    The answer has `rows`, `total_count` and `truncated`. Take totals from `/api/ext/overview`.
+    """
+    return _call_read(
+        _reads(request, scope).get_holdings,
+        pan=pan_id,
+        bucket=bucket,
+        as_of=as_of,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get("/unmatched-sales")
@@ -173,6 +246,7 @@ def ext_get_unmatched_sales(
     bucket: BucketFilter = "all",
     as_of: str | None = Query(default=None),
 ) -> list[dict[str, Any]]:
+    """Sales without a matching purchase, so without a known gain."""
     return _call_read(
         _reads(request, scope).get_unmatched_sales,
         pan=pan_id,
@@ -189,13 +263,21 @@ def ext_get_lots(
     instrument_id: int | None = Query(default=None),
     bucket: BucketFilter = "all",
     as_of: str | None = Query(default=None),
-) -> list[dict[str, Any]]:
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    """Open lots, oldest first: `rows`, `total_count` and `truncated`.
+
+    Use `instrument_id` for the lots of one holding, and `offset` for the next page.
+    """
     return _call_read(
         _reads(request, scope).get_lots,
         pan=pan_id,
         instrument_id=instrument_id,
         bucket=bucket,
         as_of=as_of,
+        limit=limit,
+        offset=offset,
     )
 
 
@@ -210,7 +292,8 @@ def ext_list_events(
     to_date: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
+    """Ledger events, newest first: `rows`, `total_count` and `truncated`. `offset` gives the next page."""
     return _call_read(
         _reads(request, scope).list_events,
         pan=pan_id,
@@ -230,6 +313,7 @@ def ext_get_reconcile(
     pan_id: str | None = Query(default=None),
     bucket: BucketFilter = "all",
 ) -> list[dict[str, Any]]:
+    """Units in the ledger next to the units on the latest statement."""
     return _call_read(_reads(request, scope).get_reconcile_status, pan=pan_id, bucket=bucket)
 
 
@@ -239,6 +323,7 @@ def ext_get_jobs(
     scope: ExtScopeDep,
     limit: int = Query(default=10, ge=1, le=200),
 ) -> list[dict[str, Any]]:
+    """The latest runs of the background jobs."""
     return _call_read(_reads(request, scope).get_job_status, limit=limit)
 
 
@@ -251,6 +336,7 @@ def ext_get_realized_gains(
     include_rows: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=500),
 ) -> dict[str, Any]:
+    """Realized gains and estimated tax for one financial year."""
     return _call_read(
         _reads(request, scope).get_realized_gains,
         pan=pan_id,
@@ -269,6 +355,7 @@ def ext_get_tax_harvesting(
     bucket: BucketFilter = "all",
     limit: int = Query(default=25, ge=1, le=200),
 ) -> dict[str, Any]:
+    """Lots that could be sold to use the tax-free limit or a loss."""
     return _call_read(
         _reads(request, scope).get_tax_harvesting,
         pan=pan_id,
@@ -288,6 +375,7 @@ def ext_get_look_through(
     top_n: int = Query(default=25, ge=1, le=100),
     min_overlap_pct: float = Query(default=25.0, ge=0.0, le=100.0),
 ) -> dict[str, Any]:
+    """The companies that the funds hold, and how much the funds overlap."""
     return _call_read(
         _reads(request, scope).get_look_through,
         pan=pan_id,
@@ -305,6 +393,7 @@ def ext_get_income(
     pan_id: str | None = Query(default=None),
     fy: str | None = Query(default=None),
 ) -> dict[str, Any]:
+    """Dividends and interest for one financial year."""
     return _call_read(_reads(request, scope).get_income_summary, pan=pan_id, fy=fy)
 
 
@@ -321,6 +410,7 @@ def ext_get_corporate_action_feed(
     held_only: bool = Query(default=True),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> dict[str, Any]:
+    """Splits, bonuses and other corporate actions that the exchanges published."""
     return _call_read(
         _reads(request, scope).get_corporate_action_feed,
         isin=isin,
@@ -339,6 +429,7 @@ def ext_get_corporate_action_feed(
 
 @router.get("/statement-schema")
 def ext_get_statement_schema(scope: ExtScopeDep) -> dict[str, Any]:
+    """The JSON Schema of `statement-v1`, with examples."""
     _require_perm(scope, "read", "submit")
     return statement_v1_json_schema()
 
@@ -349,6 +440,7 @@ def ext_submit_statement(
     request: Request,
     scope: ExtScopeDep,
 ) -> ExtSubmissionReceiptDto:
+    """Put a `statement-v1` statement in the Inbox. Nothing is imported until the owner approves it."""
     _require_perm(scope, "submit")
     _require_real_write_context(request)
     cfg = get_real_config(request)
@@ -386,11 +478,53 @@ def _parse_optional_bool_field(raw: str | None, field_name: str) -> bool | None:
     raise HTTPException(status_code=400, detail=f"{field_name} must be 'true' or 'false'.")
 
 
-@router.post("/submit/file", response_model=ExtSubmissionReceiptDto)
+def _text_field(description: str, **more: Any) -> dict[str, Any]:
+    return {"type": "string", "description": description, **more}
+
+
+# The handler reads the form itself, to limit its size, so FastAPI can't describe it.
+_SUBMIT_FILE_FORM: dict[str, dict[str, Any]] = {
+    "file": _text_field("A .pdf, .csv or .xlsx file, at most 20 MiB.", format="binary"),
+    "channel": _text_field(
+        "How the app got the file. Only `email` can be imported automatically, if the owner allows it.",
+        enum=["direct", "email"],
+    ),
+    "email_dkim_passed": _text_field(
+        "For `email`: whether the DKIM signature was verified.", enum=["true", "false"]
+    ),
+    "email_from_domain": _text_field("For `email`: the domain of the From address."),
+    "email_sender_domain": _text_field("For `email`: the domain that signed the message."),
+    "retry_key": _text_field(
+        "Send the same key when you repeat a request, so that it isn't queued twice."
+    ),
+    "title": _text_field("Shown to the owner in the Inbox."),
+}
+
+
+@router.post(
+    "/submit/file",
+    response_model=ExtSubmissionReceiptDto,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["file", "channel"],
+                        "additionalProperties": False,
+                        "properties": _SUBMIT_FILE_FORM,
+                    }
+                }
+            },
+        }
+    },
+)
 async def ext_submit_file(
     request: Request,
     scope: ExtScopeDep,
 ) -> ExtSubmissionReceiptDto:
+    """Put a statement file in the Inbox. PDF passwords are never accepted here."""
     _require_perm(scope, "submit")
     _require_real_write_context(request)
     try:
@@ -414,20 +548,14 @@ async def ext_submit_file(
                 status_code=400,
                 detail="Passwords cannot be sent to /api/ext/submit/file; save CAS passwords in Chavanni Settings.",
             )
-        allowed_fields = {
-            "file",
-            "channel",
-            "email_dkim_passed",
-            "email_from_domain",
-            "email_sender_domain",
-            "retry_key",
-            "title",
-        }
-        unknown_fields = sorted(set(form.keys()) - allowed_fields)
+        unknown_fields = sorted(set(form.keys()) - set(_SUBMIT_FILE_FORM))
         if unknown_fields:
             raise HTTPException(
                 status_code=400,
-                detail=f"Unknown form field(s): {', '.join(unknown_fields)}.",
+                detail=redact_text_keep_example(
+                    f"Unknown field(s): {', '.join(unknown_fields)}. "
+                    f"Valid fields: {', '.join(_SUBMIT_FILE_FORM)}."
+                ),
             )
         upload = form.get("file")
         if not isinstance(upload, UploadFile):
@@ -496,6 +624,7 @@ def ext_propose_corporate_action(
     request: Request,
     scope: ExtScopeDep,
 ) -> ExtSubmissionReceiptDto:
+    """Propose corporate actions. They wait in the Inbox for the owner."""
     _require_perm(scope, "propose")
     _require_real_write_context(request)
     cfg = get_real_config(request)
@@ -528,6 +657,7 @@ def ext_propose_transaction_changes(
     request: Request,
     scope: ExtScopeDep,
 ) -> ExtSubmissionReceiptDto:
+    """Propose edits or deletions of transactions. They wait in the Inbox for the owner."""
     _require_perm(scope, "propose")
     _require_real_write_context(request)
     cfg = get_real_config(request)
@@ -560,6 +690,7 @@ def ext_post_app_run(
     request: Request,
     scope: ExtScopeDep,
 ) -> ExtAppRunResponse:
+    """Record what the app did in one run, for the owner to see in Settings."""
     _require_real_write_context(request)
     if scope.token_id is None:
         raise HTTPException(status_code=401, detail="Valid Bearer token required.")

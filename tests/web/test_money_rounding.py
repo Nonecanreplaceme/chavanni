@@ -29,6 +29,7 @@ def test_money_rounds_through_to_paisa_on_web_and_mcp(tmp_path: Path) -> None:
     try:
         inst = world.instrument(kind="mutual_fund", name="Rounding Fund", isin="INF000A01048")
         world.event(world.acc_a, inst, "BUY", "2026-01-10", "100.5", "10000")
+        world.price(inst, "148.37", on="2026-12-08")
         world.price(inst, "150.01", on="2026-12-09")
         # 100.5 x 150.01 = 15076.005 -> half up 15076.01; gain 5076.005 -> 5076.01.
         pid = world.pan_id(PAN_A)
@@ -44,11 +45,10 @@ def test_money_rounds_through_to_paisa_on_web_and_mcp(tmp_path: Path) -> None:
         assert detail["holding"]["unrealized_gain"] == "5076.01"
 
         mcp = create_mcp_server(world.cfg)
-        mh = _payload(asyncio.run(mcp.call_tool("get_holdings", {"pan": PAN_A})))
-        if isinstance(mh, dict) and "holdings" in mh:
-            mh = mh["holdings"]
+        mh = _payload(asyncio.run(mcp.call_tool("get_holdings", {"pan": PAN_A})))["rows"]
         assert mh[0]["market_value"] == "15076.01"
         assert mh[0]["unrealized_gain"] == "5076.01"
+        assert mh[0]["day_change_pct"] == holdings[0]["day_change_pct"] == "1.1"
         mo = _payload(asyncio.run(mcp.call_tool("get_overview", {"pan": PAN_A})))
         assert mo["net_worth"] == "15076.01"
         assert mo["unrealized_gain"] == "5076.01"

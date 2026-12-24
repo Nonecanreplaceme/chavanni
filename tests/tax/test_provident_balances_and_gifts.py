@@ -1041,7 +1041,7 @@ def test_family_totals_are_incomplete_with_one_unexplained_provident_account(
         assert mo["invested_quality"]["state"] == "incomplete"
         hs_mcp = asyncio.run(mcp.call_tool("get_holdings", {}))
         sc2 = getattr(hs_mcp, "structured_content", None) or {}
-        mh = sc2.get("result", sc2)
+        mh = sc2["rows"]
         by_inst = {h["instrument_id"]: h for h in mh}
         assert by_inst[unknown_inst]["cost_basis"] is None
         assert "provident_invested_unknown" in by_inst[unknown_inst]["quality_reasons"]

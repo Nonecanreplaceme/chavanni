@@ -193,7 +193,7 @@ def test_limited_mcp_token_accepts_corporate_action_instruments(tmp_path: Path) 
         _, _, token = create_mcp_token(conn, "A only", allowed_pan_ids=[ids[PAN_A]])
         err, text, lots = _call(client, token, "get_lots", {"instrument_id": result_id})
         assert not err, text
-        assert any(int(lot["instrument_id"]) == result_id for lot in lots)
+        assert any(int(lot["instrument_id"]) == result_id for lot in lots["rows"])
         hidden_err, hidden_text, _ = _call(client, token, "get_lots", {"instrument_id": other_id})
         miss_err, miss_text, _ = _call(client, token, "get_lots", {"instrument_id": 99999999})
         assert hidden_err and miss_err

@@ -706,7 +706,11 @@ def submit_external_file(
         previously_undone = undone_row is not None
 
         auto_apply_attempted = bool(fresh.auto_apply_cas)
-        auto_apply_reason_codes: list[str] = [] if fresh.auto_apply_cas else ["auto_apply_disabled"]
+        # Only an emailed PDF could have been applied without the owner, so only there is it news
+        # that the switch is off.
+        auto_apply_reason_codes: list[str] = []
+        if not fresh.auto_apply_cas and eff_channel == "email" and ext == ".pdf":
+            auto_apply_reason_codes = ["auto_apply_disabled"]
 
         if fresh.auto_apply_cas:
             tx_preview: ImportPreview | None = None
@@ -1514,6 +1518,7 @@ def enqueue_transaction_change_set(
 
     validated = validate_change_set_payload(
         operations=changes,
+        path="changes",
         evidence=evidence,
         choices=None,
         default_op="",

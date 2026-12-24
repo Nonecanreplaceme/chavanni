@@ -240,12 +240,12 @@ def test_demat_cas_alone_shows_value_and_cost_unknown_but_no_gain_or_xirr(tmp_pa
         }
         assert {"cost_unknown", "purchase_date_unknown"} <= codes
 
-    mcp_h = {h["isin"]: h for h in _mcp(cfg, "get_holdings", {})}
+    mcp_h = {h["isin"]: h for h in _mcp(cfg, "get_holdings", {})["rows"]}
     assert mcp_h[HDFC]["market_value"] == "18000.00"
     assert mcp_h[HDFC]["cost_basis"] is None and mcp_h[HDFC]["unrealized_gain"] is None
     assert mcp_h[HDFC]["xirr_pct"] is None
     assert mcp_h[HDFC]["quality_reasons"] == ["cost_unknown", "purchase_date_unknown"]
-    mcp_lot = next(lot for lot in _mcp(cfg, "get_lots", {}) if lot["isin"] == HDFC)
+    mcp_lot = next(lot for lot in _mcp(cfg, "get_lots", {})["rows"] if lot["isin"] == HDFC)
     assert mcp_lot["acq_date"] is None and mcp_lot["remaining_cost"] is None
     assert mcp_lot["unrealized_gain"] is None and mcp_lot["tax_term"] is None
     mcp_ov = _mcp(cfg, "get_overview", {})

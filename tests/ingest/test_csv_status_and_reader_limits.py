@@ -276,7 +276,6 @@ def test_mcp_get_lots_own_instrument_before_first_purchase_is_empty(tmp_path) ->
             result = r.json()["result"]
             assert not result.get("isError"), result
             sc = result.get("structuredContent")
-            payload = sc.get("result", sc) if isinstance(sc, dict) and "result" in sc else sc
-            assert payload == []
+            assert sc == {"rows": [], "total_count": 0, "truncated": False}
     finally:
         conn.close()

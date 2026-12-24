@@ -233,8 +233,9 @@ def test_list_events_exact_precision_and_all_asset_details(tmp_path: Path) -> No
 
     app = build_standalone_http_app(cfg, create_mcp_server(cfg))
     with TestClient(app) as client:
-        is_err, events = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 50}))
+        is_err, listed = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 50}))
         assert not is_err
+        events = listed["rows"]
         by_id = {e["id"]: e for e in events}
 
         mf_ev = by_id[mf_id]
@@ -610,8 +611,9 @@ def test_bulk_40_trade_fee_fix_untick_2_approve_38_and_undo_all_38(tmp_path: Pat
 
     app = build_standalone_http_app(cfg, create_mcp_server(cfg))
     with TestClient(app) as client:
-        is_err, events = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 100}))
+        is_err, listed = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 100}))
         assert not is_err
+        events = listed["rows"]
         by_id = {e["id"]: e for e in events}
         changes = [
             {
@@ -869,8 +871,9 @@ def test_asset_parity_fd_epf_ppf_custom_and_nps_guards(tmp_path: Path) -> None:
 
     app = build_standalone_http_app(cfg, create_mcp_server(cfg))
     with TestClient(app) as client:
-        is_err, events = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 100}))
+        is_err, listed = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 100}))
         assert not is_err
+        events = listed["rows"]
         by_id = {e["id"]: e for e in events}
 
         # 1) FD amount edit + EPF split clearing + Custom VALUATION edit + NPS paired deletion
@@ -997,8 +1000,9 @@ def test_stale_rows_shortfall_consent_and_undo_safety_invariants(tmp_path: Path)
 
     app = build_standalone_http_app(cfg, create_mcp_server(cfg))
     with TestClient(app) as client:
-        is_err, events = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 50}))
+        is_err, listed = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 50}))
         assert not is_err
+        events = listed["rows"]
         buy_ev = next(e for e in events if e["event_type"] == "BUY")
         sell_ev = next(e for e in events if e["event_type"] == "SELL")
 
@@ -1095,8 +1099,9 @@ def test_stale_rows_shortfall_consent_and_undo_safety_invariants(tmp_path: Path)
     # 2) Batch undo MUST be blocked if source import was reversed (never resurrects reversed import!)
     app2 = build_standalone_http_app(cfg, create_mcp_server(cfg))
     with TestClient(app2) as client:
-        is_err, events = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 50}))
+        is_err, listed = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 50}))
         assert not is_err
+        events = listed["rows"]
         sell_ev2 = next(e for e in events if e["event_type"] == "SELL")
         is_err, _ = _rpc_result(
             _mcp_rpc(
@@ -1197,8 +1202,9 @@ def test_same_day_custom_valuation_ordering_preserved_on_batch_undo(tmp_path: Pa
     # Batch edit v1 -> 650000, approve, then undo: v2's 720000 must still win!
     app1 = build_standalone_http_app(cfg, create_mcp_server(cfg))
     with TestClient(app1) as client:
-        is_err, events = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 50}))
+        is_err, listed = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 50}))
         assert not is_err
+        events = listed["rows"]
         v1_ev = next(e for e in events if e["id"] == v1_id)
         is_err, _ = _rpc_result(
             _mcp_rpc(
@@ -1236,8 +1242,9 @@ def test_same_day_custom_valuation_ordering_preserved_on_batch_undo(tmp_path: Pa
     # Now batch delete restored v1, approve, then undo: v2's 720000 must STILL win!
     app2 = build_standalone_http_app(cfg, create_mcp_server(cfg))
     with TestClient(app2) as client:
-        is_err, events = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 50}))
+        is_err, listed = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 50}))
         assert not is_err
+        events = listed["rows"]
         v1_restored = next(e for e in events if e["event_type"] == "VALUATION" and e["exact_amount"] == "600000")
         is_err, _ = _rpc_result(
             _mcp_rpc(
@@ -1372,8 +1379,9 @@ def test_batch_undo_blocked_by_later_user_action_import_and_linked_isin(tmp_path
 
     app = build_standalone_http_app(cfg, create_mcp_server(cfg))
     with TestClient(app) as client:
-        is_err, events = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 50}))
+        is_err, listed = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 50}))
         assert not is_err
+        events = listed["rows"]
         by_id = {e["id"]: e for e in events}
         for target_id, fee_val in ((ev_a, "10"), (ev_b, "10"), (ev_old, "10")):
             is_err, _ = _rpc_result(
@@ -1497,8 +1505,9 @@ def test_reread_no_false_lost_deletion_after_batch_undo_and_manual_edit(tmp_path
     # Batch delete -> approve -> batch undo -> manual edit of restored row -> reread_import_preview
     app = build_standalone_http_app(cfg, create_mcp_server(cfg))
     with TestClient(app) as client:
-        is_err, events = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 10}))
+        is_err, listed = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 10}))
         assert not is_err
+        events = listed["rows"]
         ev = events[0]
         is_err, _ = _rpc_result(
             _mcp_rpc(
@@ -1612,8 +1621,9 @@ def test_nested_choices_allowlist_mixed_stale_untick_and_nps_pran_masking(tmp_pa
     app = build_standalone_http_app(cfg, create_mcp_server(cfg))
     with TestClient(app) as client:
         # 1) list_events masks raw PRAN on NPS rows
-        is_err, events = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 50}))
+        is_err, listed = _rpc_result(_mcp_rpc(client, ai_tok, "list_events", {"limit": 50}))
         assert not is_err
+        events = listed["rows"]
         assert raw_pran not in json.dumps(events)
         by_id = {e["id"]: e for e in events}
 

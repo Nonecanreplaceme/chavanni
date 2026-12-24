@@ -487,7 +487,7 @@ def test_scheme_xirr_left_out_with_reason_after_change_but_family_stays(tmp_path
     assert by_id[inst_c]["xirr_pct"] is None
     assert "units moved between NPS schemes" in (by_id[inst_c]["xirr_note"] or "")
     mcp = asyncio.run(create_mcp_server(cfg).call_tool("get_holdings", {}))
-    payload = mcp.structured_content["result"] if isinstance(getattr(mcp, "structured_content", None), dict) else mcp
+    payload = mcp.structured_content["rows"]
     mcp_by_id = {h["instrument_id"]: h for h in payload}
     assert "units moved between NPS schemes" in (mcp_by_id[inst_c]["xirr_note"] or "")
     # The household/person XIRR still counts both sides and is not left out.

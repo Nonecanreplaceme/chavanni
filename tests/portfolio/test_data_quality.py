@@ -272,7 +272,7 @@ def test_exact_figures_are_exact_and_mcp_agrees_with_web(tmp_path: Path) -> None
         assert gains["tax_quality"]["state"] == "exact"
         assert all(r["quality"]["state"] == "exact" for r in gains["rows"])
 
-        mcp_h = _mcp(cfg, "get_holdings", {"pan": PAN})
+        mcp_h = _mcp(cfg, "get_holdings", {"pan": PAN})["rows"]
         assert mcp_h[0]["quality"] == h["quality"]
         mcp_ov = _mcp(cfg, "get_overview", {"pan": PAN})
         for key in (
@@ -327,7 +327,7 @@ def test_one_unknown_cost_lot_changes_the_total_state_reason_and_value(tmp_path:
         mcp_ov = _mcp(cfg, "get_overview", {"pan": PAN})
         for key in ("net_worth_quality", "invested_quality", "gain_quality"):
             assert mcp_ov[key] == ov[key], key
-        mcp_h = {h["isin"]: h for h in _mcp(cfg, "get_holdings", {"pan": PAN})}
+        mcp_h = {h["isin"]: h for h in _mcp(cfg, "get_holdings", {"pan": PAN})["rows"]}
         for isin in (HDFC, INFY):
             assert mcp_h[isin]["quality"] == hs[isin]["quality"]
     conn.close()
@@ -371,7 +371,7 @@ def test_price_missing_makes_holding_and_net_worth_unknown_without_inventing_zer
         assert ov["xirr_quality"]["state"] != "exact"
         assert any(r["code"] == "price_missing" for r in ov["xirr_quality"]["reasons"])
 
-        mcp_h = _mcp(cfg, "get_holdings", {"pan": PAN})[0]
+        mcp_h = _mcp(cfg, "get_holdings", {"pan": PAN})["rows"][0]
         assert mcp_h["quality"] == h["quality"]
     conn.close()
 
@@ -600,16 +600,16 @@ def test_quality_payload_shape_is_identical_for_web_and_mcp(tmp_path: Path) -> N
             assert r.status_code == 200, (path, r.text)
     # MCP get_holdings/get_lots/list_events carry the same quality payloads as the API.
     api_h = client.get(f"/api/holdings?pan_id={_pid(conn)}").json()[0]["quality"]
-    mcp_h = _mcp(cfg, "get_holdings", {"pan": PAN})[0]["quality"]
+    mcp_h = _mcp(cfg, "get_holdings", {"pan": PAN})["rows"][0]["quality"]
     assert mcp_h == api_h
     api_lot = client.get(f"/api/lots?pan_id={_pid(conn)}").json()[0]["quality"]
-    mcp_lot = _mcp(cfg, "get_lots", {"pan": PAN})[0]["quality"]
+    mcp_lot = _mcp(cfg, "get_lots", {"pan": PAN})["rows"][0]["quality"]
     assert mcp_lot == api_lot
     api_ev = next(
         e for e in client.get(f"/api/events?pan_id={_pid(conn)}").json() if e["event_type"] == "BUY"
     )["quality"]
     mcp_ev = next(
-        e for e in _mcp(cfg, "list_events", {"pan": PAN}) if e["event_type"] == "BUY"
+        e for e in _mcp(cfg, "list_events", {"pan": PAN})["rows"] if e["event_type"] == "BUY"
     )["quality"]
     assert mcp_ev == api_ev
     conn.close()

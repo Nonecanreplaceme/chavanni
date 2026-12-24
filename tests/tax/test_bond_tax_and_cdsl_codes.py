@@ -694,8 +694,7 @@ def test_bond_holding_harvesting_and_lots_show_by_hand(tmp_path: Path) -> None:
     assert "custom_asset_tax_unsupported" in {item["code"] for item in health["items"]}
     lots = client.get("/api/lots").json()
     assert lots and all(lot["term_status"] is None for lot in lots)
-    mcp_lots = _mcp_payload(cfg, "get_lots", {"pan": PAN})
-    rows = mcp_lots if isinstance(mcp_lots, list) else mcp_lots.get("lots", mcp_lots.get("rows", []))
+    rows = _mcp_payload(cfg, "get_lots", {"pan": PAN})["rows"]
     assert rows and all(r["tax_term"] is None and r["tax_section"] is None for r in rows)
     mcp_harvest = _mcp_payload(cfg, "get_tax_harvesting", {"pan": PAN, "fy": "2026-27"})
     assert mcp_harvest["gain_suggestions"] == [] and mcp_harvest["loss_suggestions"] == []
