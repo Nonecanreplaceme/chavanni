@@ -60,6 +60,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 - **Linux app:** its icon shows the coin instead of an empty square, it appears at once and opens Chavanni in about half the time, and its window comes back if the tray goes away. `install.sh --prefix` accepts an empty folder.
 - Connected apps can use `http://127.0.0.1:8765` with `chavanni start` and the desktop apps, because not every program on Linux finds `chavanni.localhost`. **Settings → Connected apps & AI** shows that address.
 - `chavanni start` and the desktop apps no longer take a port that another program uses. When 8765 is busy they take the next free one, so the address that connected apps saved is less likely to change.
+- **Mac app:** it starts faster, and so does each later **Open Chavanni**.
 - Quitting the Mac app while it starts works at once.
 - Opening a newly installed version while the old one is still running asks you to quit the old one first. Before, it could open the old version without saying so. For a source install, `chavanni --version` and **Diagnostics** also name the commit.
 - Checking for updates while offline, and a data folder that Chavanni has no permission for, give a plain message.

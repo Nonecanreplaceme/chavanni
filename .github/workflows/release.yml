@@ -334,6 +334,10 @@ jobs:
           export CHAVANNI_CONFIG_DIR="$SMOKE_DIR/config"
           export PYTHONDONTWRITEBYTECODE=1
 
+          # The app ships compiled Python files and must never write into itself.
+          test -f "$APP_DIR/Contents/Resources/Python/lib/python3.12/site-packages/chavanni/__pycache__/__init__.cpython-312.pyc"
+          find "$APP_DIR" | LC_ALL=C sort > "$SMOKE_DIR/files-before"
+
           PATHS_JSON="$("$BUNDLED_PYTHON" -I -B -m chavanni desktop-helper paths)"
           echo "desktop-helper paths: $PATHS_JSON"
 
@@ -518,10 +522,9 @@ jobs:
 
           codesign --verify --deep --strict "$APP_DIR"
 
-          PYCACHE_COUNT="$(find "$APP_DIR" \( -type d -name "__pycache__" -o -type f -name "*.pyc" -o -type f -name "*.pyo" \) | wc -l | tr -d ' ')"
-          if [ "$PYCACHE_COUNT" != "0" ]; then
-            echo "::error::Found $PYCACHE_COUNT bytecode/__pycache__ entries inside $APP_DIR after smoke test" >&2
-            find "$APP_DIR" \( -type d -name "__pycache__" -o -type f -name "*.pyc" -o -type f -name "*.pyo" \) >&2
+          find "$APP_DIR" | LC_ALL=C sort > "$SMOKE_DIR/files-after"
+          if ! diff "$SMOKE_DIR/files-before" "$SMOKE_DIR/files-after"; then
+            echo "::error::The smoke test added or removed files inside $APP_DIR" >&2
             exit 1
           fi
 
