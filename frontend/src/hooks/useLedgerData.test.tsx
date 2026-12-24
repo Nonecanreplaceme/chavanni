@@ -85,6 +85,57 @@ beforeEach(() => {
   apiJsonMock.mockReset();
 });
 
+describe("plugin cards older than the ledger", () => {
+  const overviewTab = { tab: "overview" as const };
+
+  it("asks for one new run and then shows the new cards", async () => {
+    const posts: string[] = [];
+    let token: string | null = "ledger-2";
+    mockResponses();
+    const base = apiJsonMock.getMockImplementation()!;
+    apiJsonMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/extensions/plugins/refresh") {
+        posts.push(init?.method ?? "GET");
+        token = null;
+        return { ran: 1, ok: 1, failed: 0 };
+      }
+      if (url.startsWith("/api/overview")) return { net_worth: "1", plugins_refresh_token: token };
+      return base(url);
+    });
+    const seen: Array<string | null> = [];
+    const { result } = renderHook(() => {
+      const value = useLedgerData(params(overviewTab));
+      seen.push(value.pluginsRefresh);
+      return value;
+    });
+    await waitFor(() => expect(seen).toContain("updating"));
+    await waitFor(() => expect(result.current.pluginsRefresh).toBeNull());
+    expect(posts).toEqual(["POST"]);
+  });
+
+  it.each([
+    [500, "failed"],
+    [409, "updating"],
+  ])("does not ask again for the same data after error %i", async (status, shown) => {
+    let posts = 0;
+    mockResponses();
+    const base = apiJsonMock.getMockImplementation()!;
+    apiJsonMock.mockImplementation(async (url: string) => {
+      if (url === "/api/extensions/plugins/refresh") {
+        posts += 1;
+        throw new ApiError(status, "No", null, null);
+      }
+      if (url.startsWith("/api/overview")) return { net_worth: "1", plugins_refresh_token: "ledger-2" };
+      return base(url);
+    });
+    const { result } = renderHook(() => useLedgerData(params(overviewTab)));
+    await waitFor(() => expect(result.current.pluginsRefresh).toBe(shown));
+    await act(() => result.current.refreshData());
+    expect(result.current.pluginsRefresh).toBe(shown);
+    expect(posts).toBe(1);
+  });
+});
+
 describe("useLedgerData scoped cache", () => {
   it("returns to a previously loaded scope without another request or stale flash", async () => {
     const requests = mockResponses();

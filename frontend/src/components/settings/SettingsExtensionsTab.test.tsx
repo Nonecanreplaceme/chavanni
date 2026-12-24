@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsExtensionsTab } from "./SettingsExtensionsTab";
 
@@ -236,5 +236,61 @@ describe("SettingsExtensionsTab", () => {
         "Saved Asset drift settings, but refreshing the Overview card failed: boom"
       );
     });
+  });
+
+  it("asks before replacing an installed plugin and before removing one", async () => {
+    const mine = {
+      ...SAMPLE_PLUGINS_RESPONSE.plugins[0],
+      id: "mine",
+      name: "Mine",
+      source: "unverified",
+      settings_reset: ["Target equity (%)"],
+    };
+    const writes: string[] = [];
+    mockFetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST" || init?.method === "DELETE") writes.push(`${init.method} ${url}`);
+      if (url.endsWith("/plugins/upload")) {
+        return new Response(JSON.stringify({ detail: "Mine 1.0.0 is already installed." }), { status: 409 });
+      }
+      if (url.endsWith("/plugins/upload?replace=true")) {
+        return new Response(JSON.stringify({ ...mine, version: "1.1.0" }), { status: 200 });
+      }
+      if (url.endsWith("/api/extensions/plugins")) {
+        return new Response(JSON.stringify({ plugins_enabled: true, plugins: [mine] }), { status: 200 });
+      }
+      return new Response(url.includes("/settings/recipes") ? "[]" : "{}", { status: 200 });
+    });
+    const setErrMsg = vi.fn();
+    render(
+      <SettingsExtensionsTab
+        summary={null}
+        sampleMode={false}
+        onUpdatePreferences={vi.fn()}
+        onRunJob={vi.fn()}
+        onOpenMcpTab={vi.fn()}
+        setErrMsg={setErrMsg}
+        setStatusMsg={vi.fn()}
+      />
+    );
+    const row = await screen.findByTestId("plugin-row-mine");
+    expect(within(row).getByText(/Target equity \(%\)/)).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("plugin-zip-upload"), {
+      target: { files: [new File(["zip"], "mine.zip")] },
+    });
+    const replace = await screen.findByRole("alertdialog");
+    expect(within(replace).getByText("Mine 1.0.0 is already installed.")).toBeTruthy();
+    expect(writes).toEqual(["POST /api/extensions/plugins/upload"]);
+    fireEvent.click(within(replace).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(writes).toContain("POST /api/extensions/plugins/upload?replace=true"));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    fireEvent.click(within(screen.getByTestId("plugin-row-mine")).getByRole("button", { name: "Remove" }));
+    const remove = await screen.findByRole("alertdialog");
+    expect(writes).toHaveLength(2);
+    fireEvent.click(within(remove).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(writes).toContain("DELETE /api/extensions/plugins/mine"));
+    expect(setErrMsg).not.toHaveBeenCalledWith(expect.any(String));
   });
 });

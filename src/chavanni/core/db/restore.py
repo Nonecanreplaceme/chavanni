@@ -392,6 +392,8 @@ def _pause_user_plugins_and_clear_cards(conn: sqlite3.Connection, now: str) -> N
         )
     if "plugin_cards" in tables:
         conn.execute("DELETE FROM plugin_cards")
+        # Bundled plugins that are on run again when Summary is opened.
+        conn.execute("UPDATE plugin_state SET input_version = NULL")
 
 
 def finalize_staged_database(

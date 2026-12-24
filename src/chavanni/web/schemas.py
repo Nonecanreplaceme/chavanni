@@ -608,6 +608,7 @@ class OverviewPluginCardDto(BaseModel):
     card_key: str
     run_date: str
     generated_at: str
+    outdated: bool = Field(default=False, description="The ledger changed after this card was made.")
     stale_refresh: bool = False
     stale_error: str | None = None
     card: PluginCardContentDto
@@ -639,6 +640,10 @@ class PluginDto(BaseModel):
     outputs: list[str]
     settings_schema: list[PluginSettingSpecDto]
     settings_values: dict[str, str | int | bool]
+    settings_reset: list[str] = Field(
+        default_factory=list,
+        description="Labels of saved settings that this version refuses; they have their defaults.",
+    )
     last_run_at: str | None = None
     last_run_status: str | None = None
     last_run_duration_ms: int | None = None
@@ -862,6 +867,13 @@ class OverviewResponse(BaseModel):
     plugin_cards: list[OverviewPluginCardDto] = Field(
         default_factory=list,
         description="Cached Overview cards emitted by enabled, unpaused sandboxed WASM plugins (household scope only).",
+    )
+    plugins_refresh_token: str | None = Field(
+        default=None,
+        description=(
+            "Set when a plugin that is on last ran on older data. Post to "
+            "`/api/extensions/plugins/refresh` once per value to run those plugins again."
+        ),
     )
 
 

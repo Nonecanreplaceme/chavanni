@@ -11,6 +11,7 @@ const SAMPLE_CARD = {
   card_key: "asset_drift",
   run_date: new Date(Date.UTC(2026, 5, 15)).toISOString().slice(0, 10),
   generated_at: new Date(Date.UTC(2026, 5, 15, 4, 0, 0)).toISOString(),
+  outdated: false,
   stale_refresh: true,
   stale_error: "Last run failed",
   card: {

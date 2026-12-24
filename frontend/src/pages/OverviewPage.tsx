@@ -9,7 +9,7 @@ import { OverviewMarginNotes } from "../components/overview/OverviewMarginNotes"
 import { OverviewMovers } from "../components/overview/OverviewMovers";
 import { OverviewOnboarding } from "../components/overview/OverviewOnboarding";
 import { OverviewPerformanceChart } from "../components/overview/OverviewPerformanceChart";
-import { OverviewPluginCards } from "../components/overview/OverviewPluginCards";
+import { OverviewPluginCards, type PluginsRefresh } from "../components/overview/OverviewPluginCards";
 import { OverviewRecentActivity } from "../components/overview/OverviewRecentActivity";
 import { OverviewTopHoldings } from "../components/overview/OverviewTopHoldings";
 
@@ -24,6 +24,7 @@ export interface OverviewPageProps {
   onNavigate: OverviewNavigate;
   onOpenManual: () => void;
   sampleMode?: boolean;
+  pluginsRefresh?: PluginsRefresh;
   launchMode?: "start" | "web";
   onOpenBackups?: () => void;
   onEnterSample: () => Promise<void> | void;
@@ -41,6 +42,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   onNavigate,
   onOpenManual,
   sampleMode = false,
+  pluginsRefresh = null,
   launchMode = "web",
   onOpenBackups,
   onEnterSample,
@@ -63,6 +65,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         />
         <OverviewPluginCards
           cards={data.plugin_cards ?? []}
+          refresh={pluginsRefresh}
           privacy={privacy}
           onNavigate={onNavigate}
         />
@@ -101,6 +104,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           />
           <OverviewPluginCards
             cards={data.plugin_cards ?? []}
+            refresh={pluginsRefresh}
             privacy={privacy}
             onNavigate={onNavigate}
           />
