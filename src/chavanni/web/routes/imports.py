@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import secrets
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from threading import Lock
 from typing import Annotated
@@ -20,6 +21,7 @@ from fastapi import (
     UploadFile,
 )
 
+from chavanni.core.config import Config
 from chavanni.core.db.connect import write_tx
 from chavanni.core.ingest.file_guidance import UnknownFileError, build_unknown_file_info
 from chavanni.core.ingest.models import (
@@ -50,6 +52,7 @@ from chavanni.core.ingest.pipeline.common import (
     pan_confirmation_required,
     pan_required_message,
 )
+from chavanni.core.ingest.pipeline.reread import edits_lost_by_undo
 from chavanni.core.ingest.recipes.contribute import build_contribution_for_import
 from chavanni.core.ledger.fixed_deposits import deposit_terms, masked_reference
 from chavanni.core.ledger.quality import (
@@ -112,12 +115,17 @@ router = APIRouter()
 _PREVIEW_CACHE: dict[str, tuple[ImportPreview, bytes, datetime, str, int, RereadContext | None]] = {}
 _PREVIEW_LOCK = Lock()
 _MAX_PREVIEW_CACHE = 128
+# Commits that succeeded, by preview token, with the request that made them. A client that lost the
+# answer asks again and gets the same one. The lock makes a retry wait for a commit still running.
+_DONE_COMMITS: dict[str, tuple[CommitImportRequest, ImportCommitResponse, str, int]] = {}
+_COMMIT_LOCK = Lock()
 
 
 def clear_preview_cache() -> None:
     """Drop all cached import previews (called after an in-app backup restore)."""
     with _PREVIEW_LOCK:
         _PREVIEW_CACHE.clear()
+        _DONE_COMMITS.clear()
 _MAX_IMPORT_BYTES = 50 * 1024 * 1024
 _GROUP_KEY_SECRET = secrets.token_bytes(32)
 _ACCOUNT_KEY_SECRET = secrets.token_bytes(32)
@@ -728,9 +736,16 @@ def api_reread_import(
     conflict_resolutions: Annotated[str | None, Form()] = None,
     depository_answers: Annotated[str | None, Form()] = None,
     use_saved_choices: Annotated[bool, Form()] = True,
+    file: Annotated[UploadFile | None, File()] = None,
 ) -> ImportPreviewResponse:
     cfg = get_config(request)
     require_full_session(request, conn, cfg)
+    uploaded = file.file.read(_MAX_IMPORT_BYTES + 1) if file is not None else None
+    if uploaded is not None and len(uploaded) > _MAX_IMPORT_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Uploaded statement exceeds 50 MB size limit.",
+        )
     parsed_confirmations = _parse_confirmations(pan_confirmations)
     parsed_overrides = _parse_account_overrides(account_overrides)
     parsed_resolutions = _parse_conflict_resolutions(conflict_resolutions)
@@ -750,6 +765,7 @@ def api_reread_import(
             depository_answers=parsed_answers,
             answer_key=_public_group_key,
             use_saved_choices=use_saved_choices,
+            file_bytes=uploaded,
         )
     except (IngestionError, ValueError) as exc:
         raise _preview_error(exc, _known_pans(conn)) from exc
@@ -760,18 +776,65 @@ def api_reread_import(
 def api_import_commit(
     body: CommitImportRequest, request: Request, conn: DbDep
 ) -> ImportCommitResponse:
+    """Add a previewed file to the ledger. Sending the same request again repeats the answer."""
     cfg = get_config(request)
     require_full_session(request, conn, cfg)
+    data_ctx = getattr(request.state, "data_context", None)
+    current_mode = data_ctx.mode if data_ctx is not None else "real"
+    current_generation = data_ctx.generation if data_ctx is not None else 0
+    token = body.preview_token
+    with _COMMIT_LOCK:
+        with _PREVIEW_LOCK:
+            done = _DONE_COMMITS.get(token)
+        if (
+            done is not None
+            and done[2:] == (current_mode, current_generation)
+            # Undone since: the answer is no longer true, so the file must be previewed again.
+            and conn.execute(
+                "SELECT 1 FROM import_files WHERE id = ? AND status = 'committed'",
+                (done[1].import_file_id,),
+            ).fetchone()
+        ):
+            first_body, response = done[:2]
+            if body == first_body:
+                return response
+            return response.model_copy(
+                update={
+                    "already_imported": True,
+                    "inserted_events": 0,
+                    "skipped_duplicates": 0,
+                    "inserted_snapshots": 0,
+                    "settled_events": 0,
+                    "settled_stored_rows": 0,
+                }
+            )
+        response = _commit_preview(body, request, conn, cfg, current_mode, current_generation)
+        with _PREVIEW_LOCK:
+            _PREVIEW_CACHE.pop(token, None)
+            while len(_DONE_COMMITS) >= _MAX_PREVIEW_CACHE:
+                _DONE_COMMITS.pop(next(iter(_DONE_COMMITS)))
+            _DONE_COMMITS[token] = (body, response, current_mode, current_generation)
+        return response
+
+
+def _commit_preview(
+    body: CommitImportRequest,
+    request: Request,
+    conn: sqlite3.Connection,
+    cfg: Config,
+    current_mode: str,
+    current_generation: int,
+) -> ImportCommitResponse:
     with _PREVIEW_LOCK:
         entry = _PREVIEW_CACHE.get(body.preview_token)
     if entry is None:
         raise HTTPException(
-            status_code=400, detail="Import preview expired. Please upload the file again."
+            status_code=400,
+            detail=PreviewOutdatedDto(
+                message="This preview has expired. Preview the file again."
+            ).model_dump(),
         )
     prev, raw, _ts, preview_mode, preview_generation, context = entry
-    data_ctx = getattr(request.state, "data_context", None)
-    current_mode = data_ctx.mode if data_ctx is not None else "real"
-    current_generation = data_ctx.generation if data_ctx is not None else 0
     if preview_mode != current_mode or preview_generation != current_generation:
         raise HTTPException(
             status_code=400,
@@ -903,8 +966,6 @@ def api_import_commit(
             )
         except Exception:
             log.warning("Could not schedule corporate-action catch-up after import", exc_info=True)
-    with _PREVIEW_LOCK:
-        _PREVIEW_CACHE.pop(body.preview_token, None)
     return ImportCommitResponse(
         import_file_id=res.import_file_id,
         file_sha256=res.file_sha256,
@@ -953,6 +1014,30 @@ def list_imports(request: Request, conn: DbDep) -> list[ImportFileDto]:
             ),
         )
         for r in rows
+    ]
+
+
+@router.get(
+    "/api/imports/{import_file_id}/lost-edits", response_model=list[LostEditDto], tags=["imports"]
+)
+def api_edits_lost_by_reverse(
+    import_file_id: SqliteId, request: Request, conn: DbDep
+) -> list[LostEditDto]:
+    """The changes made by hand that reversing this import would lose. Nothing is changed."""
+    require_full_session(request, conn, get_config(request))
+    known = _known_pans(conn)
+    try:
+        lost = edits_lost_by_undo(conn, import_file_id)
+    except IngestionError as exc:
+        raise HTTPException(status_code=400, detail=_file_error_text(str(exc), known)) from exc
+    return [
+        LostEditDto(
+            kind=edit.kind,
+            instrument=_file_text(edit.instrument, known),
+            account=_file_text(edit.account, known),
+            message=_file_text(edit.message, known),
+        )
+        for edit in lost
     ]
 
 

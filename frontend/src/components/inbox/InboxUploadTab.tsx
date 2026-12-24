@@ -25,8 +25,13 @@ export const InboxUploadTab: React.FC<{
     null
   );
   const commitResultRef = useRef<HTMLDivElement | null>(null);
+  const announcedResultRef = useRef<string | null>(null);
   useEffect(() => {
-    if (commitResult) commitResultRef.current?.focus();
+    // Coming back from another page shows the same result again; don't move focus to it twice.
+    if (commitResult && commitResult !== announcedResultRef.current) {
+      commitResultRef.current?.focus();
+    }
+    announcedResultRef.current = commitResult;
   }, [commitResult]);
   return (
     <div className="space-y-4">
@@ -222,7 +227,7 @@ export const InboxUploadTab: React.FC<{
                 Download CSV template
               </Button>
               {stepText && (
-                <span className="text-sm text-ink-muted">
+                <span className="min-w-0 text-sm text-ink-muted wrap-anywhere">
                   {stepText}
                   {previewing && previewSlow
                     ? " Still reading, or waiting for another file to finish…"
@@ -323,7 +328,7 @@ export const InboxUploadTab: React.FC<{
 
           {commitResult && (
             <div ref={commitResultRef} role="status" tabIndex={-1}>
-              <Callout tone="success">{commitResult}</Callout>
+              <Callout tone="success" className="wrap-anywhere">{commitResult}</Callout>
             </div>
           )}
 
@@ -357,7 +362,7 @@ export const InboxUploadTab: React.FC<{
                 {manualCommits.map((ctx) => (
                   <div
                     key={ctx.importFileId}
-                    className="inline-flex items-center gap-2 px-2.5 py-1 rounded-box border border-rule bg-surface"
+                    className="inline-flex flex-wrap items-center gap-2 px-2.5 py-1 rounded-box border border-rule bg-surface"
                   >
                     <span className="font-semibold text-ink max-w-[200px] truncate">
                       {maskPanText(ctx.fileName)}

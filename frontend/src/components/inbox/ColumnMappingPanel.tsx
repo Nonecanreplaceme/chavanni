@@ -218,7 +218,16 @@ export const ColumnMappingPanel: React.FC<{
     return () => window.clearTimeout(timer);
   }, [loading]);
 
+  const startedWithRef = useRef<typeof queuePlan | null>(null);
   useEffect(() => {
+    if (startedWithRef.current === queuePlan && draftRef.current) {
+      // The page was hidden and is shown again: keep the answers given so far.
+      queuePlan(sheetRef.current, draftRef.current, { keepSheet: true });
+      return () => {
+        if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      };
+    }
+    startedWithRef.current = queuePlan;
     const firstSheet =
       typeof initialMapping?.sheet === "string" ? initialMapping.sheet : "";
     setSheet(firstSheet);
@@ -395,7 +404,7 @@ export const ColumnMappingPanel: React.FC<{
       className="mt-3 p-3.5 sm:p-4 rounded-box border border-rule-strong bg-surface space-y-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
+        <div className="min-w-0 wrap-anywhere">
           <h3 className="text-md font-semibold">Match the columns yourself</h3>
           <p className="text-sm text-ink-muted">
             {fileName}. Nothing is written to the ledger until you review the normal preview.

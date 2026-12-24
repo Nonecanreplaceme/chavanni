@@ -912,7 +912,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Api Import Commit */
+        /**
+         * Api Import Commit
+         * @description Add a previewed file to the ledger. Sending the same request again repeats the answer.
+         */
         post: operations["api_import_commit_api_imports_commit_post"];
         delete?: never;
         options?: never;
@@ -929,6 +932,26 @@ export interface paths {
         };
         /** List Imports */
         get: operations["list_imports_api_imports_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/imports/{import_file_id}/lost-edits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Api Edits Lost By Reverse
+         * @description The changes made by hand that reversing this import would lose. Nothing is changed.
+         */
+        get: operations["api_edits_lost_by_reverse_api_imports__import_file_id__lost_edits_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3069,6 +3092,8 @@ export interface components {
              * @default true
              */
             use_saved_choices: boolean;
+            /** File */
+            file?: string | null;
         };
         /** Body_restore_uploaded_full_backup_api_api_backup_restore_upload_post */
         Body_restore_uploaded_full_backup_api_api_backup_restore_upload_post: {
@@ -11918,7 +11943,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/x-www-form-urlencoded": components["schemas"]["Body_api_reread_import_api_imports__import_file_id__reread_post"];
+                "multipart/form-data": components["schemas"]["Body_api_reread_import_api_imports__import_file_id__reread_post"];
             };
         };
         responses: {
@@ -12000,6 +12025,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportFileDto"][];
+                };
+            };
+        };
+    };
+    api_edits_lost_by_reverse_api_imports__import_file_id__lost_edits_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_file_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LostEditDto"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

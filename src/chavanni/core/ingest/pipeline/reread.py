@@ -380,7 +380,12 @@ def _account_instrument_text(
     return instrument, account
 
 
-def _edit_effects(conn: sqlite3.Connection) -> dict[int, LostEdit]:
+REREAD_LOSES_EDIT = " would be lost: the file will be imported as parsed again."
+
+
+def _edit_effects(
+    conn: sqlite3.Connection, ending: str = REREAD_LOSES_EDIT
+) -> dict[int, LostEdit]:
     effects: dict[int, LostEdit] = {}
     for action in conn.execute(
         "SELECT seq, instrument_id, content FROM user_actions WHERE kind = 'edit' ORDER BY seq"
@@ -412,8 +417,7 @@ def _edit_effects(conn: sqlite3.Connection) -> dict[int, LostEdit]:
         by_text = f" (proposed by {proposed_by})" if proposed_by else ""
         message = (
             f"Your edit{by_text} to {instrument} in {account} on {row['trade_date']} "
-            f"(quantity {plain_units(Decimal(str(row['quantity'])))}) would be lost: "
-            "the file will be imported as parsed again."
+            f"(quantity {plain_units(Decimal(str(row['quantity'])))}){ending}"
         )
         effects[seq] = LostEdit(kind="edit", instrument=instrument, account=account, message=message)
     return effects
@@ -560,6 +564,25 @@ def _lost_edits(conn: sqlite3.Connection, before: Mapping[int, LostEdit]) -> tup
     return tuple(value for seq, value in sorted(before.items()) if seq not in after)
 
 
+def edits_lost_by_undo(conn: sqlite3.Connection, import_file_id: int) -> tuple[LostEdit, ...]:
+    """The hand edits that undoing this import would take away; nothing is written.
+
+    If there are any and the undo itself would be refused, this raises the same error.
+    """
+    before = _edit_effects(conn, ending=".")
+    if not before:
+        return ()
+    # A read transaction, like the undo's own: the replay can take seconds and must not hold up
+    # other writers.
+    conn.execute("BEGIN")
+    try:
+        reverse_import_in_transaction(conn, import_file_id)
+        after = _edit_effects(conn)
+    finally:
+        conn.execute("ROLLBACK")
+    return tuple(value for seq, value in sorted(before.items()) if seq not in after)
+
+
 def _saved_commit_rows(conn: sqlite3.Connection, import_file_id: int) -> list[sqlite3.Row]:
     return conn.execute(
         """
@@ -624,6 +647,27 @@ def _match_saved_choices(
     return resolutions, answers
 
 
+def _saved_file_bytes(config: Config, row: sqlite3.Row) -> bytes:
+    saved_path = config.imports_dir / str(row["sha256"])
+    if saved_path.is_symlink():
+        raise IngestionError(
+            f"The saved file for import #{row['id']} ({row['filename']}) is a symbolic link; "
+            "it was not read."
+        )
+    if not saved_path.is_file():
+        raise IngestionError(
+            f"The saved file for import #{row['id']} ({row['filename']}) is no longer in the "
+            "imports folder. Upload the file again to preview it."
+        )
+    raw_bytes = saved_path.read_bytes()
+    if hashlib.sha256(raw_bytes).hexdigest() != str(row["sha256"]):
+        raise IngestionError(
+            f"The saved file for import #{row['id']} ({row['filename']}) has changed since it "
+            "was imported (its hash differs). Upload the file again to preview it."
+        )
+    return raw_bytes
+
+
 def reread_import_preview(
     conn: sqlite3.Connection,
     config: Config,
@@ -637,8 +681,11 @@ def reread_import_preview(
     depository_answers: Mapping[str, str] | None = None,
     answer_key: Callable[[str], str] = str,
     use_saved_choices: bool = True,
+    file_bytes: bytes | None = None,
 ) -> tuple[ImportPreview, bytes, RereadContext]:
     """Preview undo-then-import from the bytes saved in the imports folder (nothing is written).
+
+    `file_bytes` is the same file from the user, for those who don't keep a saved copy.
 
     The units before and after hold for exactly these answers; `commit_reread_import` refuses
     answers that give other units. `answer_key` turns a group key into the key its answer has in
@@ -652,23 +699,12 @@ def reread_import_preview(
     ).fetchone()
     if row is None:
         raise IngestionError(f"Import #{import_file_id} was not found.")
-    saved_path = config.imports_dir / str(row["sha256"])
-    if saved_path.is_symlink():
-        raise IngestionError(
-            f"The saved file for import #{import_file_id} ({row['filename']}) is a symbolic link; "
-            "it was not read."
-        )
-    if not saved_path.is_file():
-        raise IngestionError(
-            f"The saved file for import #{import_file_id} ({row['filename']}) is no longer in the "
-            "imports folder. Upload the file again to preview it."
-        )
-    raw_bytes = saved_path.read_bytes()
-    if hashlib.sha256(raw_bytes).hexdigest() != str(row["sha256"]):
-        raise IngestionError(
-            f"The saved file for import #{import_file_id} ({row['filename']}) has changed since it "
-            "was imported (its hash differs). Upload the file again to preview it."
-        )
+    if file_bytes is not None:
+        if hashlib.sha256(file_bytes).hexdigest() != str(row["sha256"]):
+            raise IngestionError(f"This is not the file of import #{import_file_id}.")
+        raw_bytes = file_bytes
+    else:
+        raw_bytes = _saved_file_bytes(config, row)
 
     fingerprint = state_fingerprint(conn)
     now = datetime.now(UTC).isoformat()

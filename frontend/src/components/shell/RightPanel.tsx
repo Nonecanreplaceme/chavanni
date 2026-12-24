@@ -1,7 +1,7 @@
 import { X } from "../ui/icons";
 import React, { useEffect, useRef, useState } from "react";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
-import { IconButton } from "../ui";
+import { Button, IconButton } from "../ui";
 
 const NON_MODAL_QUERY = "(min-width: 1500px)";
 
@@ -19,6 +19,17 @@ function useNonModalWidth(): boolean {
     return () => mq.removeEventListener?.("change", update);
   }, []);
   return matches;
+}
+
+const TYPED_FIELDS =
+  'form textarea, form input:not([type="search"]):not([type="checkbox"]):not([type="radio"])';
+
+let askBeforeLeaving: ((leave: () => void) => void) | null = null;
+
+/** Do something that closes the open panel, after asking if text typed in it would be lost. */
+export function leavePanel(leave: () => void): void {
+  if (askBeforeLeaving) askBeforeLeaving(leave);
+  else leave();
 }
 
 export interface RightPanelProps {
@@ -40,7 +51,42 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 }) => {
   const panelRef = useRef<HTMLElement | null>(null);
   const nonModal = useNonModalWidth();
-  useFocusTrap(open, panelRef, onClose, { nonModal, returnFocusKey });
+  const keepEditingRef = useRef<HTMLButtonElement | null>(null);
+  // What each field held when it was first used. A saved form is gone, so its fields don't count.
+  const startValues = useRef(new Map<HTMLInputElement | HTMLTextAreaElement, string>());
+  const lastField = useRef<HTMLElement | null>(null);
+  const [leaving, setLeaving] = useState<{ leave: () => void } | null>(null);
+
+  const askThen = (leave: () => void) => {
+    const typed = [...startValues.current].some(
+      ([field, start]) => field.isConnected && field.value !== start
+    );
+    if (typed) setLeaving({ leave });
+    else leave();
+  };
+  const keepEditing = () => {
+    setLeaving(null);
+    if (lastField.current?.isConnected) lastField.current.focus();
+    else panelRef.current?.focus();
+  };
+  const requestClose = () => (leaving ? keepEditing() : askThen(onClose));
+  useFocusTrap(open, panelRef, requestClose, { nonModal, returnFocusKey });
+
+  const askThenRef = useRef(askThen);
+  askThenRef.current = askThen;
+  useEffect(() => {
+    if (!open) return;
+    const ask = (leave: () => void) => askThenRef.current(leave);
+    askBeforeLeaving = ask;
+    return () => {
+      if (askBeforeLeaving === ask) askBeforeLeaving = null;
+      startValues.current.clear();
+      setLeaving(null);
+    };
+  }, [open]);
+  useEffect(() => {
+    if (leaving) keepEditingRef.current?.focus();
+  }, [leaving]);
 
   if (!open) return null;
 
@@ -49,13 +95,20 @@ export const RightPanel: React.FC<RightPanelProps> = ({
       {/* Translucent click-outside backdrop in overlay mode (<1440px) */}
       <div
         aria-hidden="true"
-        onClick={onClose}
+        onClick={requestClose}
         className="fixed inset-0 top-header z-(--z-scrim) bg-scrim min-[1440px]:hidden"
       />
       <aside
         ref={panelRef}
         aria-label={title}
         tabIndex={-1}
+        onFocusCapture={(e) => {
+          const field = e.target as HTMLElement;
+          if (!field.matches(TYPED_FIELDS)) return;
+          const input = field as HTMLInputElement | HTMLTextAreaElement;
+          lastField.current = input;
+          if (!startValues.current.has(input)) startValues.current.set(input, input.value);
+        }}
         className="cv-panel-slide fixed top-header bottom-0 right-0 z-(--z-panel) w-full sm:w-[448px] min-[1440px]:sticky min-[1440px]:top-header min-[1440px]:h-[calc(100vh-var(--spacing-header))] min-[1440px]:z-auto min-[1440px]:shrink-0 bg-surface-raised border-l border-rule-strong shadow-raised flex flex-col outline-none"
       >
         <div className="flex items-start justify-between gap-3 px-4 py-3.5 border-b border-rule bg-surface/50 shrink-0">
@@ -71,11 +124,37 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <kbd className="cv-kbd hidden sm:inline-flex">Esc</kbd>
-            <IconButton label="Close panel" variant="secondary" size="sm" onClick={onClose}>
+            <IconButton label="Close panel" variant="secondary" size="sm" onClick={requestClose}>
               <X />
             </IconButton>
           </div>
         </div>
+        {leaving && (
+          <div
+            role="alertdialog"
+            aria-label="Close without saving?"
+            className="px-4 py-3 border-b border-warning bg-warning-soft space-y-2 text-sm shrink-0"
+          >
+            <p>
+              <strong>Close without saving?</strong> What you typed will be lost.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button ref={keepEditingRef} size="sm" variant="primary" onClick={keepEditing}>
+                Keep editing
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setLeaving(null);
+                  startValues.current.clear();
+                  leaving.leave();
+                }}
+              >
+                Discard
+              </Button>
+            </div>
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto scroll-pb-20 p-4">{children}</div>
       </aside>
     </>

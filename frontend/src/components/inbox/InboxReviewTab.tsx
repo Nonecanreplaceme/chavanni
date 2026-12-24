@@ -579,7 +579,7 @@ export const InboxReviewTab: React.FC<{
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <span className="text-base font-semibold break-words">
+                          <span className="min-w-0 text-base font-semibold wrap-anywhere">
                             {appText(it.title, it.change_set_kind, privacy)}
                           </span>
                           <Badge
@@ -627,7 +627,7 @@ export const InboxReviewTab: React.FC<{
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <span className="text-base font-medium break-words">
+                          <span className="min-w-0 text-base font-medium wrap-anywhere">
                             {appText(it.title, it.change_set_kind, privacy)}
                           </span>
                           <Badge tone={stateTone(it.state)} className="shrink-0 capitalize">
@@ -654,9 +654,9 @@ export const InboxReviewTab: React.FC<{
             ) : (
               <Card className="p-5 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-rule pb-3">
-                  <div className="space-y-1">
+                  <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-lg font-semibold break-words">
+                      <h2 className="min-w-0 text-lg font-semibold wrap-anywhere">
                         {appText(detail.title, detail.change_set_kind, privacy)}
                       </h2>
                       <Badge tone={stateTone(detail.state)} className="shrink-0 capitalize">

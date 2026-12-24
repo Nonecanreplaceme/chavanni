@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../lib/api";
 import type { InboxImportState } from "../../hooks/useInboxImport";
+import type { BatchItem } from "../../lib/inbox";
 import { InboxHistoryTab } from "./InboxHistoryTab";
 
 const imports = [
@@ -21,10 +23,9 @@ const imports = [
 
 function state(overrides: Partial<InboxImportState> = {}): InboxImportState {
   return {
+    batchItems: [],
     error: null,
     setError: () => {},
-    confirmReverseId: null,
-    setConfirmReverseId: () => {},
     undoResult: null,
     setUndoResult: () => {},
     startReread: vi.fn().mockResolvedValue({
@@ -35,7 +36,67 @@ function state(overrides: Partial<InboxImportState> = {}): InboxImportState {
   } as unknown as InboxImportState;
 }
 
+const noLostEdits = () => Promise.resolve([]);
+
+/** The tab with the parent's part of the state, so a click shows what the person would see. */
+function Harness({
+  overrides = {},
+  onEditsLostByReverse = noLostEdits,
+  onReverseImport = vi.fn(),
+}: {
+  overrides?: Partial<InboxImportState>;
+  onEditsLostByReverse?: React.ComponentProps<typeof InboxHistoryTab>["onEditsLostByReverse"];
+  onReverseImport?: React.ComponentProps<typeof InboxHistoryTab>["onReverseImport"];
+}) {
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <InboxHistoryTab
+      s={state({ error, setError, ...overrides })}
+      imports={imports}
+      onEditsLostByReverse={onEditsLostByReverse}
+      onReverseImport={onReverseImport}
+    />
+  );
+}
+
 describe("InboxHistoryTab", () => {
+  it("names the hand edits a reverse would lose before it can be confirmed", async () => {
+    const onReverseImport = vi.fn();
+    const message = "Your edit to Reliance would be lost.";
+    render(
+      <Harness
+        onEditsLostByReverse={async () => [
+          { kind: "edit", instrument: "Reliance", account: "Demo", message },
+        ]}
+        onReverseImport={onReverseImport}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Reverse" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(message);
+    expect(onReverseImport).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText(message)).toBeNull();
+  });
+
+  it("does not offer to confirm a reverse that would be refused", async () => {
+    render(
+      <Harness onEditsLostByReverse={() => Promise.reject(new Error("Undo the later import first."))} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Reverse" }));
+    expect(await screen.findByText("Undo the later import first.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reverse import" })).toBeNull();
+  });
+
+  it("asks before reading a file again replaces files still under review", async () => {
+    const startReread = vi.fn().mockResolvedValue({});
+    const waiting = { id: "x", preview: null, commitResult: null } as unknown as BatchItem;
+    render(<Harness overrides={{ startReread, batchItems: [waiting] }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Read this file again" }));
+    expect(startReread).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Replace them" }));
+    await waitFor(() => expect(startReread).toHaveBeenCalledWith(7, undefined));
+  });
+
   it("shows what an undo did and that accounts and instruments stay", async () => {
     const onReverseImport = vi.fn().mockResolvedValue({
       reversed_events: 3,
@@ -51,16 +112,27 @@ describe("InboxHistoryTab", () => {
         },
       ],
     });
-    let current = state({ confirmReverseId: 7 });
+    let current = state();
     const { rerender } = render(
-      <InboxHistoryTab s={current} imports={imports} onReverseImport={onReverseImport} />
+      <InboxHistoryTab
+        s={current}
+        imports={imports}
+        onEditsLostByReverse={noLostEdits}
+        onReverseImport={onReverseImport}
+      />
     );
-    fireEvent.click(screen.getAllByRole("button", { name: "Reverse import" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Reverse" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reverse import" }));
     await waitFor(() => expect(onReverseImport).toHaveBeenCalledWith(7));
     const result = await onReverseImport.mock.results[0].value;
     current = state({ undoResult: result });
     rerender(
-      <InboxHistoryTab s={current} imports={imports} onReverseImport={onReverseImport} />
+      <InboxHistoryTab
+        s={current}
+        imports={imports}
+        onEditsLostByReverse={noLostEdits}
+        onReverseImport={onReverseImport}
+      />
     );
     const status = screen.getByRole("status");
     expect(status.textContent).toContain("3 events reversed");
@@ -86,6 +158,7 @@ describe("InboxHistoryTab", () => {
       <InboxHistoryTab
         s={state({ startReread })}
         imports={imports}
+        onEditsLostByReverse={noLostEdits}
         onReverseImport={vi.fn()}
         onShowUpload={onShowUpload}
       />
@@ -112,6 +185,7 @@ describe("InboxHistoryTab", () => {
       <InboxHistoryTab
         s={state({ startReread, setError })}
         imports={imports}
+        onEditsLostByReverse={noLostEdits}
         onReverseImport={vi.fn()}
       />
     );
@@ -133,6 +207,7 @@ describe("InboxHistoryTab", () => {
             producer_label: "Email CAS",
           },
         ]}
+        onEditsLostByReverse={noLostEdits}
         onReverseImport={vi.fn()}
       />
     );
