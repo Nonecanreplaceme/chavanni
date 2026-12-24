@@ -265,7 +265,7 @@ function Panel() {
       <Section title="Callouts" note="A note about the whole view, with the fix on the right.">
         <div className="max-w-3xl space-y-2">
           <Callout tone="warning" action={<Button size="sm">Review sales</Button>}>
-            2 items · ₹2.14 L: cost unknown, purchase date unknown. Left out of this estimate until fixed.
+            1 sale · ₹1.07 L left out of this estimate: cost unknown, purchase date unknown.
           </Callout>
           <Callout tone="error" title="The import could not be read">The PDF password was not accepted.</Callout>
           <Callout tone="success">Statement matches the ledger.</Callout>

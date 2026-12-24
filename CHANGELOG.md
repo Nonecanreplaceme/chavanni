@@ -14,6 +14,8 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 
 ### Fixed
 - A PAN column in a mapped CSV or Excel file is no longer suggested as the account number.
+- Selling or moving every share after a consolidation such as 1:3 no longer leaves a sale of "0.0000" units without a cost.
+- The Tax page says which sales the estimate leaves out and which it counts unverified, and counts each sale once.
 - **MF Monthly Holdings (Look-through)** reads a fund's newest list of holdings when the fund house has printed the fund's name differently over the years. Such a fund could keep a list that was months or years old, and **Data Health** said "Disclosure too old" after every sync. It also tells apart funds whose names differ only in a word such as Quarterly or Annual. By [Sharath Patali](https://github.com/patali) (#286). It also finds the newest list when the feed puts a code before the name, as it now does for Groww's funds (#290).
 
 ## [0.5.0] - 2026-12-24

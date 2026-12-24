@@ -363,6 +363,10 @@ def test_selling_unknown_cost_lot_is_needs_cost_and_left_out_of_totals(tmp_path:
         assert g["stcg_111a_gain"] == "0.00"
         assert g["estimated_ltcg_112a_tax"] == "0.00"
         assert g["excluded_sales_count"] == 1
+        # One sale with two reasons is one sale, with its value once.
+        (left_out,) = g["tax_quality"]["groups"]
+        assert (left_out["left_out"], left_out["count"], left_out["value"]) == (True, 1, "7240.00")
+        assert len(left_out["labels"]) == 2
         assert len(g["incomplete_rows"]) == 1
         ir = g["incomplete_rows"][0]
         assert ir["isin"] == HDFC

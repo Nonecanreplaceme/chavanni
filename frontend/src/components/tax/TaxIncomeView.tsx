@@ -288,7 +288,9 @@ export const TaxIncomeView: React.FC<{
               tone="warning"
               action={<QualityBadge quality={income.quality} subject="Income quality" compact />}
             >
-              {qualityBrief(income.quality, privacy)}
+              {qualityBrief(income.quality, privacy, { one: "entry", many: "entries" }).map((line) => (
+                <p key={line}>{line}</p>
+              ))}
             </Callout>
           </div>
         )}

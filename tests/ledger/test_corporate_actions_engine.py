@@ -14,6 +14,7 @@ import pytest
 
 from chavanni.core.db.connect import write_tx
 from chavanni.core.ledger.engine import load_ledger
+from chavanni.core.ledger.settlement import DEPOSITORY_TXN_KEY
 from chavanni.core.tax.gains import realized_gains
 from tests.support.corporate_action_world import PAN_A, World
 
@@ -382,3 +383,65 @@ def test_shares_not_yet_credited_are_reported_as_pending(world: World) -> None:
     # On the allotment date and after, nothing is waiting.
     assert world.replay(as_of=date(2021, 1, 10)).pending_bonus_credits == []
     assert world.replay().pending_bonus_credits == []
+
+
+@pytest.mark.parametrize("ratio", ["3", "6", "7"])
+def test_selling_every_share_after_an_uneven_consolidation_leaves_nothing(
+    world: World, ratio: str
+) -> None:
+    inst = world.instrument()
+    n = int(ratio)
+    # 2n + (5n + 1) + (n - 1) shares become exactly 8, though no later lot divides evenly.
+    for day, units in (("2023-04-03", 2 * n), ("2023-05-03", 5 * n + 1), ("2023-06-05", n - 1)):
+        world.buy(world.acc_a, inst, day, str(units), str(units * 100))
+    world.action(inst, "SPLIT", "2024-01-10", "1", ratio)
+    sale = world.sell(world.acc_a, inst, "2025-10-02", "8", "9000")
+    rep = world.replay()
+    assert rep.unmatched_disposals == []
+    assert _units(world.lots(inst)) == D(0)
+    assert sum((m.cost_amount for m in rep.closed_matches if m.sell_event_id == sale), D(0)) == D(800 * n)
+
+
+def test_moving_every_share_after_an_uneven_consolidation_keeps_the_cost(world: World) -> None:
+    inst = world.instrument()
+    other = world.account(PAN_A, "A2")
+    world.buy(world.acc_a, inst, "2023-04-03", "10", "1000")
+    world.buy(world.acc_a, inst, "2023-05-03", "20", "2000")
+    world.action(inst, "SPLIT", "2024-01-10", "1", "3")
+    world.event(world.acc_a, inst, "TRANSFER_OUT", "2025-01-01", "10", "0")
+    world.event(other, inst, "TRANSFER_IN", "2025-01-01", "10", "0")
+    lots = world.lots(inst)
+    assert {lot.account_id for lot in lots} == {other}
+    assert _units(lots) == D(10) and all(lot.cost_known for lot in lots)
+    assert sum((lot.remaining_cost for lot in lots), D(0)) == D(3000)
+
+
+@pytest.mark.parametrize("bought, ratio", [((10, 10, 10), "3"), ((10, 4), "7"), ((30, 10, 20), "3")])
+def test_an_uneven_consolidation_adds_up_across_the_brokers_of_one_demat(
+    world: World, bought: tuple[int, ...], ratio: str
+) -> None:
+    inst = world.instrument()
+    for n, units in enumerate(bought):
+        broker = world.account(PAN_A, f"BR{n}")
+        world.buy(broker, inst, f"2023-04-0{n + 3}", str(units), str(units * 100))
+    world.action(inst, "SPLIT", "2024-01-10", "1", ratio)
+    demat = world.account(PAN_A, "1208160099998888", institution="CDSL")
+    world.event(
+        demat, inst, "TRANSFER_OUT", "2025-10-02", str(D(sum(bought)) / D(ratio)), "0",
+        detail={DEPOSITORY_TXN_KEY: True, "narration": "OFF MARKET TRANSFER"},
+    )
+    rep = world.replay()
+    assert rep.unmatched_disposals == []
+    assert _units(world.lots(inst)) == D(0)
+
+
+def test_a_consolidation_and_a_split_back_give_the_same_shares(world: World) -> None:
+    inst = world.instrument()
+    other = world.account(PAN_A, "A2")
+    world.buy(world.acc_a, inst, "2023-04-03", "10", "1000")
+    world.buy(world.acc_a, inst, "2023-05-03", "20", "2000")
+    world.buy(other, inst, "2023-05-03", "10", "1000")
+    world.action(inst, "SPLIT", "2024-01-10", "1", "7")
+    world.action(inst, "SPLIT", "2024-06-10", "7", "1")
+    assert _units(world.lots(inst, world.acc_a)) == D(30)
+    assert _units(world.lots(inst, other)) == D(10)

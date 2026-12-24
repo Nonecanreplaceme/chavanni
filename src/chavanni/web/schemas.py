@@ -63,6 +63,17 @@ class QualityReasonDto(BaseModel):
     link_label: str | None = None
 
 
+class QualityGroupDto(BaseModel):
+    """Sales or entries that a total treats alike, each counted once whatever its reasons."""
+
+    left_out: bool = Field(
+        description="True when the total leaves them out; false when it counts them unverified."
+    )
+    count: int
+    value: str | None = Field(description="Their rupee value (2 decimals), or null when not known.")
+    labels: list[str] = Field(description="Why, in short plain-language labels.")
+
+
 class QualityDto(BaseModel):
     """The app-wide data-quality state of one figure or total (issue #17).
 
@@ -79,6 +90,14 @@ class QualityDto(BaseModel):
     link_path: str | None = Field(description="The main screen that fixes this figure, or null.")
     link_label: str | None = None
     reasons: list[QualityReasonDto] = Field(default_factory=list)
+    groups: list[QualityGroupDto] = Field(
+        default_factory=list,
+        description=(
+            "For tax and income totals: what is left out and what is counted but not verified. "
+            "Use it to add up items; `reasons` lists an item once for each of its reasons."
+        ),
+    )
+
 
 SCHEME_BASIS_SOURCE_DESC = (
     "Who decided scheme_basis: `user` (your own choice), `amfi` (the AMFI category, and for a mixed "

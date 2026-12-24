@@ -500,6 +500,7 @@ def test_epf_without_year_split_shows_unknown_not_lifetime_ratio(tmp_path: Path)
     assert inc.events[0].tax_bucket == "unknown"
     assert inc.quality.state == "incomplete"
     assert any(r.code == EPF_SPLIT_UNKNOWN for r in inc.quality.reasons)
+    assert [(g.left_out, g.count) for g in inc.quality.groups] == [(True, 1)]
     assert inc.events[0].quality.state == "unknown"
     conn.close()
 

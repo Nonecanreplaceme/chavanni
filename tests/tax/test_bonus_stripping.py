@@ -1632,6 +1632,25 @@ def test_estimate_note_counts_a_sale_in_both_guessed_fund_and_bonus_groups(
     assert "bonus stripping" in note
 
 
+def test_tax_quality_counts_a_sale_once_and_tells_left_out_from_counted(world: World) -> None:
+    fund = world.instrument("mutual_fund", "Mystery Fund", "INF000Z01012")
+    world.buy(world.acc_a, fund, "2025-05-10", "100", "20000")
+    _action(world, fund, ex="2025-06-01", record="2025-06-01")
+    world.sell(world.acc_a, fund, "2025-07-01", "100", "10000")
+    share = world.instrument("equity", "Beta Ltd", "INE000B01019")
+    world.event(
+        world.acc_a, share, "OPENING_LOT", "2025-04-10", "5", "500",
+        detail={"cost_known": False, "acquired_known": False},
+    )
+    world.sell(world.acc_a, share, "2025-07-01", "5", "700")
+    ledger = load_ledger(world.conn, as_of=date(2025, 7, 2))
+    quality = gains_report_quality(ledger, realized_gains(ledger, "2025-26", PAN_A), tax=True)
+    left_out, counted = quality.groups
+    assert (left_out.left_out, left_out.count, left_out.value) == (True, 1, D("700"))
+    assert (counted.left_out, counted.count, counted.value) == (False, 1, D("10000"))
+    assert set(counted.codes) == {"classification_guessed", "bonus_stripping"}
+
+
 # ---------------------------------------------------------------------------------------
 # The shared quality label (#17) names bonus stripping on every figure it changes
 # ---------------------------------------------------------------------------------------

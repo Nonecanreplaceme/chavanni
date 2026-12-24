@@ -55,7 +55,8 @@ function gainsWithExemptionOrder(shown: boolean): GainsResponse {
 function renderPage(
   shown: boolean,
   pack?: { complete: boolean; count: number },
-  changed: Partial<GainsResponse> = {}
+  changed: Partial<GainsResponse> = {},
+  privacy = false
 ) {
   const gains = { ...gainsWithExemptionOrder(shown), ...changed };
   if (pack) {
@@ -76,7 +77,7 @@ function renderPage(
       harvest={null}
       income={null}
       taxLabels={null}
-      privacy={false}
+      privacy={privacy}
       themeKey="light"
       onEditEvent={vi.fn().mockResolvedValue(undefined)}
       onOpenTaxClass={vi.fn()}
@@ -115,6 +116,30 @@ describe("TaxPage exemption left", () => {
     });
     expect(screen.getByText(/Exemption left:/).textContent).toContain("31,700");
     expect(screen.getByText(/Tax-free room left:/).textContent).toContain("—");
+  });
+});
+
+describe("TaxPage banner", () => {
+  it("tells sales that are left out from sales that are counted unverified", () => {
+    const doubtful: Partial<GainsResponse> = {
+      tax_quality: {
+        state: "incomplete",
+        label: "Incomplete",
+        note: null,
+        link_path: null,
+        reasons: [],
+        groups: [
+          { left_out: true, count: 1, value: "107200.00", labels: ["Cost unknown", "Purchase date unknown"] },
+          { left_out: false, count: 4, value: "654285.00", labels: ["Tax reading not verified"] },
+        ],
+      },
+    };
+    const { unmount } = renderPage(false, undefined, doubtful);
+    expect(screen.getByText(/left out/).textContent).toMatch(/^1 sale · ₹1.07 L .*cost.*date/);
+    expect(screen.getByText(/counted/).textContent).toMatch(/^4 sales · ₹6.54 L .*tax reading/);
+    unmount();
+    renderPage(false, undefined, doubtful, true);
+    expect(screen.getByText(/counted/).textContent).toMatch(/^4 sales · ₹•••• /);
   });
 });
 
