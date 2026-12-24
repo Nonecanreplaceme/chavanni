@@ -447,7 +447,7 @@ def test_the_folder_of_a_killed_restore_goes_with_the_next_command(
     cfg = _setup(tmp_path)
     monkeypatch.setenv("CHAVANNI_DATA_DIR", str(cfg.data_dir))
     monkeypatch.setenv("CHAVANNI_CONFIG_DIR", str(cfg.config_dir))
-    folder = cfg.data_dir / ".restore-abc123"
+    folder = cfg.data_dir / ".restore-abc12345"
     folder.mkdir()
     (folder / "chavanni.db").write_bytes(b"partial")
 

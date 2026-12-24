@@ -26,6 +26,7 @@ from chavanni.core.db import full_backup as fb
 from chavanni.core.db.connect import connect_rw
 from chavanni.core.db.migrate import migrate
 from chavanni.core.db.restore import restore_database
+from chavanni.core.installation import installation_id
 from chavanni.core.jobs import run_job
 from chavanni.core.ledger.engine import load_ledger
 from chavanni.core.ledger_export import export_ledger_archive, parse_ledger_export
@@ -146,8 +147,10 @@ def test_lost_computer_is_restored_from_the_folder_with_only_the_passphrase(
     # Everything on the first computer is gone; only the folder and the passphrase are left.
     shutil.rmtree(tmp_path / "home")
     new = Config.load(data_dir=tmp_path / "new" / "data", config_dir=tmp_path / "new" / "cfg")
+    own_id = installation_id(new)
     fb.restore_full_backup(new, folder / summary["kind"] / summary["file"], PASS)
     assert (new.imports_dir / ("a" * 64)).read_bytes() == statement
+    assert installation_id(new) == own_id
     replacement = Install(tmp_path / "new")
     with replacement.db() as conn:
         assert get_secret(conn, new, "cas_password_primary") == "statement password"
@@ -157,7 +160,8 @@ def test_lost_computer_is_restored_from_the_folder_with_only_the_passphrase(
     assert replacement.backup()["status"] == "failed"
     assert replacement.status()["other_installation"] is True
     replacement.use_folder(folder)
-    assert replacement.status()["other_installation"] is False
+    status = replacement.status()
+    assert (status["other_installation"], status["error"]) == (False, None)
     assert replacement.backup()["status"] == "ok"
     assert all(n.endswith(".chavanni-backup") for n in _copies(folder))
     assert {n: (folder / n).read_bytes() for n in kept} == kept

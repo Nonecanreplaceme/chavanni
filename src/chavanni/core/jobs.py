@@ -18,6 +18,7 @@ from chavanni.core.backup_folders import (
     SECOND_MONTHLY_RE,
     SecondBackupError,
     ensure_second_folder_ready,
+    marker_problem,
     prune_own_copies,
     write_second_copy,
 )
@@ -172,8 +173,9 @@ def backup_database(conn: sqlite3.Connection, config: Config) -> dict[str, objec
                 "path": str(folder),
                 "status": "failed",
                 "error": message,
-                # Lets Settings drop this message once the passphrase is entered.
+                # Let Settings drop this message once the passphrase is entered or the folder is marked.
                 "passphrase_needed": encryption is not None and encryption.problem is not None,
+                "folder_not_ready": marker_problem(folder, config) is not None,
                 **previous,
             }
             log.warning("Second backup folder %s failed: %s", folder, message)

@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -185,7 +186,13 @@ def remove_stopped_restore_folders(config: Config) -> None:
     A restore works in its folder under the exclusive lock, so no restore is using one now.
     """
     try:
-        folders = [p for p in config.data_dir.glob(".restore-*") if p.is_dir() and not p.is_symlink()]
+        folders = [
+            path
+            for path in config.data_dir.iterdir()
+            if re.fullmatch(r"\.restore-[a-z0-9_]{8,16}", path.name)
+            and path.is_dir()
+            and not path.is_symlink()
+        ]
     except OSError:
         return
     if os.path.lexists(config.data_dir / RESTORE_JOURNAL_FILENAME):

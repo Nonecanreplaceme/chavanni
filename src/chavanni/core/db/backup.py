@@ -104,6 +104,8 @@ def write_checked_backup(src: sqlite3.Connection, dest: Path, *, busy_timeout: f
 
 def remove_old_partial_copies(directory: Path) -> None:
     """Remove unfinished copies, readable or encrypted, left by a backup that was killed."""
+    if directory.is_symlink():
+        return
     limit = time.time() - _PARTIAL_COPY_MAX_AGE_SECONDS  # a newer one may still be being written
     try:
         paths = list(directory.iterdir())

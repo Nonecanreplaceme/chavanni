@@ -347,7 +347,7 @@ def _main(argv: list[str] | None = None) -> None:
     p_full_backup.add_argument(
         "--overwrite",
         action="store_true",
-        help="Replace the destination file if it already exists",
+        help="Replace an earlier encrypted backup at that path",
     )
 
     p_ext = sub.add_parser("ext", help="Test local WASM plugins offline in the sandbox")
