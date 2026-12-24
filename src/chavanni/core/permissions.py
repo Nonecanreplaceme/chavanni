@@ -181,3 +181,13 @@ def harden_owned_paths(
                 if not p.is_symlink():
                     fix(p)
     return warnings
+
+
+def plain_error(exc: BaseException) -> str:
+    """The error for a person: names the path when Chavanni isn't allowed to use it."""
+    if isinstance(exc, OSError) and exc.filename:
+        if exc.errno in (errno.EACCES, errno.EPERM):
+            return f"Chavanni has no permission to use {exc.filename}. Check who owns it and its permissions."
+        if exc.errno == errno.EROFS:
+            return f"Chavanni can't change {exc.filename}: the disk is read-only."
+    return str(exc)

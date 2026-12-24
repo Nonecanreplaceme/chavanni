@@ -478,7 +478,14 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         var attr: posix_spawnattr_t?
         posix_spawnattr_init(&attr)
         defer { posix_spawnattr_destroy(&attr) }
-        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
+        // This app ignores these signals to handle them itself. The server must not inherit that, or
+        // quitting while it starts does nothing.
+        var defaultSignals = sigset_t()
+        sigemptyset(&defaultSignals)
+        sigaddset(&defaultSignals, SIGTERM)
+        sigaddset(&defaultSignals, SIGINT)
+        posix_spawnattr_setsigdefault(&attr, &defaultSignals)
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF))
 
         var argvStrings = [
             pythonPath,
@@ -671,6 +678,7 @@ final class ChavanniAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             case "error":
                 self.ownsServer = false
                 self.isStartingServer = false
+                if self.isQuitting { return }
                 let msg = evt.message ?? "Chavanni could not start."
                 self.handleStartupError(msg)
             default:

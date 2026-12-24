@@ -55,7 +55,7 @@ uv run chavanni start
 
 `chavanni start` creates or upgrades the database, runs the web app and scheduler together, and opens `http://chavanni.localhost:8765` in your browser already signed in — no separate `migrate`, `auth bootstrap`, `CHAVANNI_COOKIE_SECURE=0`, or `chavanni scheduler` command is needed.
 
-- If port 8765 is busy, `chavanni start` automatically picks a free port.
+- If port 8765 is busy, `chavanni start` takes the next free one, from 8766 to 8774, and then any free port.
 - Running `chavanni start` again while an instance is already running opens that existing instance in your browser.
 - Passkeys are optional in local mode and can be added any time under **Settings → Security & Secrets**.
 - Stop with Ctrl+C.

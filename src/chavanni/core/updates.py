@@ -131,6 +131,14 @@ def _cache_age_seconds(checked_at: object, now: datetime) -> float | None:
     return (now - dt.astimezone(UTC)).total_seconds()
 
 
+def _plain_error(exc: Exception) -> str:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"GitHub answered with error {exc.response.status_code}. Try again later."
+    if isinstance(exc, httpx.TransportError):
+        return "Could not reach GitHub. Check your internet connection and try again."
+    return "GitHub's answer could not be read. Try again later."
+
+
 def check_for_update(
     cfg: Config,
     *,
@@ -214,8 +222,9 @@ def check_for_update(
             _write_cache_atomic(cache_path, cache_entry)
         return result
     except Exception as exc:  # noqa: BLE001 - update checks must never fail app startup
+        error = _plain_error(exc)
         if not force and cached is not None:
-            stale = _result_from_cached(cached, current_version=current_version, error=str(exc))
+            stale = _result_from_cached(cached, current_version=current_version, error=error)
             if stale is not None:
                 return stale
         return {
@@ -225,5 +234,5 @@ def check_for_update(
             "release_url": None,
             "checked_at": checked_at,
             "disabled": False,
-            "error": str(exc),
+            "error": error,
         }

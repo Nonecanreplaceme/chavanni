@@ -62,7 +62,7 @@ Only `chavanni migrate` and long-running services (`start`, `web`, `scheduler`, 
 
 ### The server fails to start because port 8765 is in use.
 
-Choose another port with `--port <number>` and open that URL. Ensure only one web server runs against a data folder; a second refuses to start so in-memory rate limits cannot be split across workers.
+`chavanni start` and the desktop apps take the next free port by themselves. With `chavanni web`, choose another port with `--port <number>` and open that URL. Ensure only one web server runs against a data folder; a second refuses to start so in-memory rate limits cannot be split across workers.
 
 ### Can an AI client see every PAN?
 

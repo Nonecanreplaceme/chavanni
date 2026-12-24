@@ -959,6 +959,59 @@ def test_start_is_an_allowed_upgrade_command_with_checked_pre_migration_backup(
     assert "ready at http://chavanni.localhost:9999" in capsys.readouterr().out
 
 
+def test_quitting_while_starting_stops_at_once_and_leaves_no_record(
+    tmp_path: Path, _fake_spa_static_dir: Path
+) -> None:
+    """The Mac app sends SIGTERM when you quit, maybe before the server handles signals itself."""
+    cfg = Config.load(data_dir=tmp_path / "data", config_dir=tmp_path / "config")
+    cfg.ensure_dirs()
+    migrate(cfg.db_path)
+    child_code = (
+        "import pathlib, time; "
+        "from chavanni.web.routes import spa; "
+        f"spa.STATIC_DIR = pathlib.Path({str(_fake_spa_static_dir)!r}); "
+        "from chavanni.cli import start; "
+        "start.create_app = lambda *a, **k: time.sleep(60); "
+        "from chavanni.cli.main import main; "
+        "main(['start', '--no-browser', '--status-fd', '1'])"
+    )
+    env = {
+        **os.environ,
+        "CHAVANNI_DATA_DIR": str(cfg.data_dir),
+        "CHAVANNI_CONFIG_DIR": str(cfg.config_dir),
+    }
+    proc = subprocess.Popen([sys.executable, "-c", child_code], env=env, stdout=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 15.0
+        while (record := read_runtime_record(cfg)) is None or record.status != "starting":
+            assert proc.poll() is None and time.monotonic() < deadline
+            time.sleep(0.02)
+        proc.terminate()
+        out, _ = proc.communicate(timeout=10)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    assert proc.returncode == 0
+    assert '"ready"' not in out and '"error"' not in out
+    assert read_runtime_record(cfg) is None
+
+
+def test_a_server_told_to_stop_while_starting_opens_no_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def started(self: Any, sockets: Any = None) -> None:
+        self.started = True
+
+    monkeypatch.setattr(start_cli.uvicorn.Server, "startup", started)
+    for should_exit in (False, True):
+        ready: list[bool] = []
+        server = start_cli._StartUvicornServer(
+            start_cli.uvicorn.Config(lambda: None), on_ready=lambda ready=ready: ready.append(True)
+        )
+        server.should_exit = should_exit
+        asyncio.run(server.startup())
+        assert ready == ([] if should_exit else [True])
+
+
 def test_start_reopen_against_live_start_instance_mints_handoff_without_migrating_or_second_server(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1154,6 +1207,37 @@ def test_start_refuses_a_fresh_cross_host_runtime_record_without_migrating(
 def _close_sockets(sockets: list[socket.socket]) -> None:
     for sock in sockets:
         sock.close()
+
+
+def test_a_program_listening_on_all_addresses_keeps_its_port() -> None:
+    """macOS lets us bind 127.0.0.1 beside it, and we would then get its connections."""
+    listeners = [(socket.AF_INET, "0.0.0.0")]
+    if socket.has_dualstack_ipv6():
+        listeners.append((socket.AF_INET6, "::"))
+    for family, host in listeners:
+        with socket.create_server((host, 0), family=family, dualstack_ipv6=host == "::") as other:
+            with pytest.raises(start_cli.StartError, match="already in use"):
+                start_cli.bind_loopback_sockets(int(other.getsockname()[1]))
+
+
+@pytest.mark.parametrize(
+    ("busy", "expected"),
+    [({20000}, 20001), ({20000, 20001, 20002}, 20003), (set(range(20000, 20010)), 54321)],
+)
+def test_a_busy_default_port_moves_to_the_next_free_one(
+    busy: set[int], expected: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Connected apps save the address, so it must not be another random one at each start."""
+
+    def bind(port: int) -> list[Any] | None:
+        if port in busy:
+            return None
+        return [SimpleNamespace(getsockname=lambda: ("127.0.0.1", port or 54321))]
+
+    monkeypatch.setattr(start_cli, "DEFAULT_START_PORT", 20000)
+    monkeypatch.setattr(start_cli, "_try_bind_port", bind)
+    chosen, _sockets, fell_back = start_cli.bind_loopback_sockets()
+    assert (chosen, fell_back) == (expected, True)
 
 
 def test_bind_loopback_falls_back_when_default_port_is_occupied_on_ipv4_or_ipv6(
