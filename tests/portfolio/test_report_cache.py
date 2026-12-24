@@ -778,7 +778,7 @@ def test_event_count_matches_the_events_list(tmp_path: Path) -> None:
         )
     conn.close()
     with client:
-        for bucket, expected in (("all", 1101), ("equity", 1101), ("mutual_fund", 0)):
+        for bucket, expected in (("all", 1101), ("equity", 1101), ("mutual_funds", 0)):
             summary = client.get(f"/api/holdings/summary?bucket={bucket}").json()
             assert summary["ledger_event_count"] == expected
             query = f"/api/events?bucket={bucket}&limit={max(expected, 1)}"
