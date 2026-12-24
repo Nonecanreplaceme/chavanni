@@ -775,7 +775,11 @@ test("a whole import (choose file, answer PAN and conflicts, commit) works with 
     (info) => info.tag === "BUTTON" && info.aria.startsWith("Conflict resolution for row")
   );
   expect(conflict.text).toMatch(/^Skip/);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("option", { name: /^Skip/ })).toBeFocused();
   await page.keyboard.type("Keep");
+  await expect(page.getByRole("option", { name: /^Keep both/ })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect
     .poll(() => activeInfo(page))
     .toMatchObject({ text: expect.stringMatching(/^Keep both/) });

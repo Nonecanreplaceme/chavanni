@@ -11,6 +11,7 @@ import {
   type AppServer,
 } from "./fixtures";
 import { ONE_PAN } from "./testData";
+import { choose } from "./uiChecks";
 
 /** IST calendar date this many days ago; dates are worked out so no year label is written here. */
 function istDaysAgo(days: number): string {
@@ -150,7 +151,7 @@ test("an import after visiting empty Quality and Look-through never shows the ol
   const panField = page.getByLabel(/^PAN for Zerodha/);
   await panField.first().waitFor();
   if ((await panField.first().evaluate((el) => el.tagName)) === "SELECT") {
-    await panField.first().selectOption("__custom__");
+    await choose(panField.first(), /Other PAN/);
   }
   await page.locator('input[aria-label^="PAN for Zerodha"]').fill(ONE_PAN.pan);
   const commit = page.getByRole("button", { name: /^Commit 1 transaction/ });
@@ -253,7 +254,7 @@ test("events without traded units show a dash everywhere and edit without unit f
   await expect(await cellUnder(eventRow(recent, SHARE, "BUY"), "Units")).toHaveText("4.000");
 
   await goTab(page, "Holdings");
-  await page.getByRole("button", { name: /^Ledger events \(/ }).click();
+  await page.getByRole("tab", { name: /^Ledger events \(/ }).click();
   for (const ev of nonUnit) {
     const row = eventRow(page, ev.name, ev.type);
     await expect(await cellUnder(row, "Units")).toHaveText("—");
@@ -294,7 +295,7 @@ test("events without traded units show a dash everywhere and edit without unit f
   await form.getByRole("button", { name: "Cancel" }).click();
 
   // The holding panel follows the same rule in its table and its own edit form.
-  await page.getByRole("button", { name: /^Positions/ }).click();
+  await page.getByRole("tab", { name: /^Positions/ }).click();
   for (const ev of nonUnit) {
     await page.getByRole("row").filter({ hasText: ev.name }).first().click();
     const panel = page.getByRole("complementary", { name: ev.name });
@@ -360,7 +361,7 @@ test("the corporate-action proposer adds one bonus to the Inbox, and approve and
   ).toBeVisible();
 
   await goTab(page, "Inbox");
-  await page.getByRole("button", { name: "To review (1)" }).click();
+  await page.getByRole("tab", { name: "To review (1)" }).click();
   const pending = page.getByRole("region", { name: "Pending review items" });
   await expect(pending.getByRole("button")).toHaveCount(1);
   await pending.getByRole("button", { name: new RegExp(`${BONUS_SHARE.name}: Bonus 1:1`) }).click();
@@ -371,7 +372,7 @@ test("the corporate-action proposer adds one bonus to the Inbox, and approve and
   await expectUnits("20.00");
 
   await goTab(page, "Inbox");
-  await page.getByRole("button", { name: /^To review/ }).click();
+  await page.getByRole("tab", { name: /^To review/ }).click();
   await page
     .getByRole("region", { name: "Resolved review items" })
     .getByRole("button", { name: new RegExp(`${BONUS_SHARE.name}: Bonus 1:1`) })
@@ -395,8 +396,8 @@ test("the plugin dialog keeps keyboard focus and closes on Escape", async ({ pag
     await opener.focus();
     await page.keyboard.press("Enter");
     await expect(dialog).toBeVisible();
-    const close = dialog.getByRole("button", { name: "Close preview" });
-    const last = dialog.getByRole("button", { name: "Close", exact: true });
+    const close = dialog.getByRole("button", { name: "Close", exact: true }).first();
+    const last = dialog.getByRole("button").last();
     await expect(close).toBeFocused();
     if (opener === preview) {
       await expect(page.getByTestId("plugin-preview-output")).toBeVisible({ timeout: 15_000 });

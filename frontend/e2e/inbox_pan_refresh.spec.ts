@@ -1,4 +1,5 @@
 import { expect, signInWithCreateSession, startServer, test, disposeServer, type AppServer } from "./fixtures";
+import { choose } from "./uiChecks";
 
 const LIC_CAS_PDF = Buffer.from(
   "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUg" +
@@ -75,8 +76,8 @@ test("two missing PANs, typed custom PANs, and explicit Preview keep the choices
 
   const selects = page.getByLabel(/^PAN for /);
   await expect(selects).toHaveCount(2);
-  await selects.nth(0).selectOption("__custom__");
-  await selects.nth(1).selectOption("__custom__");
+  await choose(selects.nth(0), /Other PAN/);
+  await choose(selects.nth(1), /Other PAN/);
   expect(previewCalls).toBe(2);
   const licInput = page.getByLabel(/^PAN for LIC Mutual Fund/);
   const zerodhaInput = page.getByLabel(/^PAN for Zerodha/);
