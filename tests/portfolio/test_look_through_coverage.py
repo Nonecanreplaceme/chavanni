@@ -1198,15 +1198,16 @@ def test_a_bond_listed_as_a_share_is_outside_the_base(tmp_path: Path) -> None:
         ("INE000A07018", "Sample Finance Ltd 9% 2030", "630"),
         ("INE000A07026", "Sample Finance Ltd 8% 2031", None),
         ("INE000A25012", "Embassy Office Parks REIT", "50"),
+        ("INF000A01010", "Sample Overseas Fund of Fund", "10"),
     ):
         inst = _inst(conn, isin=isin, name=name)
         _event(conn, acc, inst, "100")
         if px is not None:
             _price(conn, inst, px)
     lt = _report(conn)
-    assert lt.total_value == Decimal("15101.00")
+    assert lt.total_value == Decimal("16101.00")
     assert lt.covered_value == Decimal("10101.00")
-    assert set(_uncovered_by_name(lt)) == {"Embassy Office Parks REIT"}
+    assert set(_uncovered_by_name(lt)) == {"Embassy Office Parks REIT", "Sample Overseas Fund of Fund"}
     conn.close()
 
 

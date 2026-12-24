@@ -17,9 +17,9 @@ from chavanni.core.feeds.historical_equity import HEADERS
 MFAPI_NIFTY50_URL = "https://api.mfapi.in/mf/120716"  # UTI Nifty 50 Index Fund - Direct Growth (TRI proxy)
 NIFTY_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/%5ENSEI?range=10y&interval=1d"
 
-# How old the stored total-return prices may be before the price index replaces them: as far as
-# the comparison steps back for a price (see `twr_and_series`).
-TRI_KEEP_DAYS = 15
+# How old the stored total-return prices may be before the price index replaces them: longer than
+# a long weekend and a failed download, short enough that the comparison stays close to today.
+TRI_KEEP_DAYS = 7
 
 
 def _parse_benchmark_payload(payload: dict) -> tuple[list[tuple[str, str]], str]:

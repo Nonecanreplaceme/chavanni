@@ -45,6 +45,7 @@ from chavanni.core.ledger.models import (
     MfHoldingRow,
     ReplayResult,
     classify_asset_label,
+    is_fund_isin,
 )
 from chavanni.core.ledger.quality import (
     DISCLOSURE_INVALID,
@@ -413,8 +414,9 @@ def _in_base(h: HoldingSummary) -> bool:
         return False
     return (
         h.kind != "equity"
+        or is_fund_isin(h.isin)
         or _is_company_share(h)
-        or _direct_non_company_class(h) in ("trust units", "fund units")
+        or _direct_non_company_class(h) == "trust units"
     )
 
 
@@ -422,7 +424,7 @@ def _direct_non_company_class(h: HoldingSummary) -> str:
     kind = isin_security_kind(h.isin)
     if kind == "trust":
         return "trust units"
-    if kind == "fund_unit":
+    if is_fund_isin(h.isin):
         return "fund units"
     if kind == "not_share":
         return "not a share"

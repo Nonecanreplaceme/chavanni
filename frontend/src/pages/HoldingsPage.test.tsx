@@ -91,7 +91,8 @@ describe("HoldingsPage positions", () => {
         remaining_units: "10",
         unit_cost: "100",
         remaining_cost: "1000",
-        remaining_fees: "0",
+        remaining_fees: "15",
+        cost_with_fees: "1015",
         holding_days: 10,
         term_status: "STCG",
         market_value: "1200",
@@ -121,6 +122,8 @@ describe("HoldingsPage positions", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Open lots/ }));
     expect(screen.getByText("Manual · HOME-1 (••••••234F)")).toBeTruthy();
     expect(screen.getByText("Manual · HOME-1 (••••••111Q)")).toBeTruthy();
+    // The cost of a lot includes its charges, as the holding's cost basis does.
+    expect(screen.getAllByText("₹1,015")).toHaveLength(2);
     fireEvent.click(screen.getByRole("tab", { name: /Ledger events/ }));
     expect(screen.getByText("Manual · HOME-1 (••••••234F)")).toBeTruthy();
     expect(screen.getByText("Manual · HOME-1 (••••••111Q)")).toBeTruthy();
