@@ -549,6 +549,7 @@ def test_zero_added_statement_balance_is_not_an_acquisition_or_cashflow(
     from datetime import UTC, datetime
 
     from chavanni.core import clock
+    from chavanni.core.analytics.overview import compute_overview
     from chavanni.core.analytics.returns import portfolio_cashflows, twr_and_series
     from chavanni.core.ledger.engine import event_facts, load_ledger
     from chavanni.core.ledger.quality import event_quality
@@ -568,12 +569,19 @@ def test_zero_added_statement_balance_is_not_an_acquisition_or_cashflow(
             )
         return inst_id
 
+    def monthly_cashflows(ledger, conn, cfg):
+        return compute_overview(
+            ledger, conn, cfg, pan=PAN, bucket="all", period="1Y", today=date(2025, 12, 10)
+        ).monthly_cashflows
+
     cfg1, c1 = setup(tmp_path / "alone")
     import_file(c1, cfg1, {"raw": zraw, "name": "z.csv"})
     i1 = add_price(c1)
     l1 = load_ledger(c1)
     flows1 = portfolio_cashflows(l1, pan=PAN, instrument_id=i1, current_value=D("1500"))
     twr1 = twr_and_series(l1, date(2025, 1, 10), date(2026, 12, 10), pan=PAN)
+    monthly1 = monthly_cashflows(l1, c1, cfg1)
+    assert [(m.month_key, m.inflow) for m in monthly1 if m.inflow != "0.00"] == [("2025-01", "1000.00")]
     from chavanni.core.analytics.returns import xirr_for_instrument
 
     xirr1 = xirr_for_instrument(l1, i1, pan=PAN, current_value=D("1500"))
@@ -594,6 +602,7 @@ def test_zero_added_statement_balance_is_not_an_acquisition_or_cashflow(
     assert event_quality(l2, opening).reasons == ()
     flows2 = portfolio_cashflows(l2, pan=PAN, instrument_id=i2, current_value=D("1500"))
     assert flows2 == flows1
+    assert monthly_cashflows(l2, c2, cfg2) == monthly1
     twr2 = twr_and_series(l2, date(2025, 1, 10), date(2026, 12, 10), pan=PAN)
     assert twr2.twr_pct == twr1.twr_pct
     xirr2 = xirr_for_instrument(l2, i2, pan=PAN, current_value=D("1500"))
