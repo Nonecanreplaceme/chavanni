@@ -626,6 +626,8 @@ def test_zero_added_statement_balance_is_not_an_acquisition_or_cashflow(
     l3 = load_ledger(c3)
     twr3 = twr_and_series(l3, date(2025, 3, 31), date(2025, 12, 10), pan=PAN)
     assert twr3.twr_pct is not None
+    monthly3 = {m.month_key: m.inflow for m in monthly_cashflows(l3, c3, cfg3)}
+    assert monthly3["2025-06"] == "0.00"
     assert holdings_units(c3, SUMMARY_ISIN) == 100
     c3.close()
 
