@@ -5,7 +5,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 ## [Unreleased]
 
 ### Fixed
-- **Summary:** Monthly Cashflows no longer counts a repeat statement with unchanged holdings as new money in.
+- **Summary:** Monthly Cashflows no longer counts a repeat statement with unchanged holdings as new money in, by [AjanRaj](https://github.com/ajanraj) (#348).
 
 ## [0.6.0] - 2026-12-25
 

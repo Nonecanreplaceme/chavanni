@@ -31,7 +31,7 @@ Rules for coding agents. Each rule lives in one file, so follow the links and do
 
 ## Changelog
 
-Add a line under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md) only when a change is worth telling users about. Skip refactors, tests, docs and fixes to unreleased work. Write one line per change, not per commit, in plain words. If the feature already has an unreleased line, edit that line.
+Add a line under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md) only when a change is worth telling users about. Skip refactors, tests, docs and fixes to unreleased work. Write one line per change, not per commit, in plain words. If the feature already has an unreleased line, edit that line. Always credit an outside contributor on their line, with their name, GitHub link and PR number: `by [Name](https://github.com/handle) (#123)`. When reviewing or merging their PR, check the credit is there.
 
 ## Issues and PRs
 
