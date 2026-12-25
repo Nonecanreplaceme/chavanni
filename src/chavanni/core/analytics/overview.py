@@ -36,6 +36,7 @@ from chavanni.core.ledger.engine import (
     has_scope_events,
     replay_lots,
     scheme_class_on,
+    statement_balance_adds_nothing,
 )
 from chavanni.core.ledger.models import (
     HUNDRED,
@@ -831,7 +832,7 @@ def compute_overview(
     gift_unclear = gift_match.unclear_event_ids if gift_match is not None else frozenset()
     unclear_months: set[str] = set()
     for ev in ledger.events:
-        if ev.id in internal_ids:
+        if ev.id in internal_ids or statement_balance_adds_nothing(ev):
             continue
         acc = ledger.accounts.get(ev.account_id)
         if acc is None or acc.status == "superseded":

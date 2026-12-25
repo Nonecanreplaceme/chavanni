@@ -2,6 +2,11 @@
 
 Notable, user-readable changes for each Chavanni release, newest first. Each version's section is also used as the GitHub Release notes.
 
+## [Unreleased]
+
+### Fixed
+- **Summary:** Monthly Cashflows no longer counts a repeat statement with unchanged holdings as new money in.
+
 ## [0.6.0] - 2026-12-25
 
 ### Added
