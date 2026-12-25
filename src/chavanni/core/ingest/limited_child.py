@@ -73,6 +73,7 @@ try:
     memory = int(header.get("memory_bytes") or 0)
     cpu = int(header.get("cpu_seconds") or 0)
     try:
+        import chavanni  # noqa: F401  (Windows stand-ins)
         import resource
 
         if memory > 0:

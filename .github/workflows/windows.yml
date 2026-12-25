@@ -1,0 +1,45 @@
+name: Windows build (experimental)
+on: [workflow_dispatch, push]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with: {version: "0.13.15"}
+      - uses: pnpm/action-setup@v6
+        with: {version: 12.29.0}
+      - uses: actions/setup-node@v7
+        with: {node-version: 24}
+      - run: pnpm --dir frontend install --frozen-lockfile --allow-build=esbuild
+      - run: pnpm --dir frontend build
+      - name: Assemble portable folder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          uv python install 3.12
+          $py = uv python find --managed-python 3.12
+          Copy-Item (Split-Path $py) dist/Chavanni/python -Recurse
+          uv export --frozen --no-dev --no-emit-project -o req.txt
+          $target = "dist/Chavanni/python/python.exe"
+          uv pip install --python $target --break-system-packages -r req.txt tzdata
+          uv pip install --python $target --break-system-packages --no-deps .
+          Set-Content dist/Chavanni/Chavanni.bat "@echo off`r`n`"%~dp0python\python.exe`" -I -B -m chavanni start`r`npause"
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $env:CHAVANNI_DATA_DIR = "$env:RUNNER_TEMP\data"
+          $env:CHAVANNI_CONFIG_DIR = "$env:RUNNER_TEMP\config"
+          $p = Start-Process dist/Chavanni/python/python.exe '-I -B -m chavanni web --port 8765' -PassThru -NoNewWindow
+          Start-Sleep 30
+          try { Invoke-RestMethod http://localhost:8765/api/health } finally { Stop-Process $p -Force }
+      - uses: actions/upload-artifact@v4
+        with: {name: Chavanni-windows-x64, path: dist/Chavanni}
+      - name: Test suite (reports what still breaks)
+        continue-on-error: true
+        run: |
+          uv sync --python 3.12
+          uv run --with tzdata pytest -n auto
